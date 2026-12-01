@@ -95,6 +95,9 @@ impl GlyphbindApp {
         if self.palette.is_none() {
             ui::shortcuts(ctx, self);
         }
+        // Android draws the app under the status bar: keep the menus below it.
+        #[cfg(target_os = "android")]
+        egui::TopBottomPanel::top("android_status_bar").exact_height(30.0).frame(egui::Frame::none().fill(ctx.style().visuals.panel_fill)).show(ctx, |_| {});
         ui::topbar::show(ctx, self);
         ui::statusbar(ctx, self);
         ui::rail::show(ctx, self);
@@ -132,7 +135,7 @@ pub fn desktop_main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1360.0, 860.0])
-            .with_min_inner_size([980.0, 640.0])
+            .with_min_inner_size([360.0, 480.0])
             .with_drag_and_drop(true)
             .with_title("Glyphbind")
             .with_icon(std::sync::Arc::new(theme::window_icon())),

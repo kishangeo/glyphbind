@@ -597,7 +597,8 @@ fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 }
 
 pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
-    if !app.show_left || app.tool == Tool::Organize {
+    // (Narrow screens: no room beside the page; Organize shows the pages instead.)
+    if !app.show_left || app.tool == Tool::Organize || super::compact(ctx) {
         return;
     }
     SidePanel::left("page_sidebar")

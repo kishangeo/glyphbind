@@ -530,7 +530,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                 if ui.add(egui::Button::new(label).frame(false)).on_hover_text("Toggle light / dark theme").clicked() {
                     app.dark = !app.dark;
                 }
-                if app.session.is_some() {
+                if app.session.is_some() && !super::compact(ctx) {
                     let name = app.file_name();
                     let dirty = if app.is_dirty() { "  ●" } else { "" };
                     ui.label(RichText::new(format!("{name}{dirty}")).strong());
@@ -541,6 +541,12 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     TopBottomPanel::top("tool_bar")
         .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8.0, 5.0)))
         .show(ctx, |ui| {
-            ui.horizontal(|ui| toolbar(ui, ctx, app));
+            if super::compact(ctx) {
+                egui::ScrollArea::horizontal().id_salt("toolbar_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                    ui.horizontal(|ui| toolbar(ui, ctx, app));
+                });
+            } else {
+                ui.horizontal(|ui| toolbar(ui, ctx, app));
+            }
         });
 }

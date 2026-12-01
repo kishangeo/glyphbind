@@ -50,6 +50,12 @@ pub fn primary(ui: &mut Ui, app: &GlyphbindApp, text: &str) -> egui::Response {
 }
 
 /// A full-width secondary button.
+/// A narrow screen (phones, narrow windows): no tool rail or page sidebar, tool panels take the
+/// whole width, the start screen is one column.
+pub fn compact(ctx: &Context) -> bool {
+    ctx.screen_rect().width() < 700.0
+}
+
 pub fn wide(ui: &mut Ui, text: &str) -> egui::Response {
     ui.add_sized([ui.available_width(), 28.0], egui::Button::new(text)).on_hover_text(hover_name(text))
 }

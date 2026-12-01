@@ -6,6 +6,10 @@ use crate::state::{ClickTool, GlyphbindApp, Tool};
 use crate::theme;
 
 pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+    // Narrow screens: the tools are in the Tools menu instead.
+    if super::compact(ctx) {
+        return;
+    }
     // The rail is RAIL_W wide with a 4 px margin: everything in it fits in RAIL_W - 8, so no
     // widget can make the panel's contents wider than its painted background.
     const RAIL_W: f32 = 86.0;

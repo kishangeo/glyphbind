@@ -28,7 +28,11 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
 }
 
 fn card(ui: &mut Ui, app: &GlyphbindApp, icon: &str, title: &str, sub: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(210.0, 130.0), Sense::click());
+    card_sized(ui, app, icon, title, sub, vec2(210.0, 130.0))
+}
+
+fn card_sized(ui: &mut Ui, app: &GlyphbindApp, icon: &str, title: &str, sub: &str, size: egui::Vec2) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = resp.on_hover_text(title);
     let accent = theme::accent(app.dark);
     let hovered = resp.hovered();
@@ -68,30 +72,52 @@ fn centered_row(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
 fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.vertical_centered(|ui| {
-            ui.add_space(70.0);
-            ui.add(egui::Image::new(&theme::logo(ctx)).fit_to_exact_size(vec2(84.0, 84.0)));
-            ui.label(RichText::new("Glyphbind PDF Studio").size(30.0).strong());
+            let narrow = super::compact(ctx);
+            ui.add_space(if narrow { 24.0 } else { 70.0 });
+            ui.add(egui::Image::new(&theme::logo(ctx)).fit_to_exact_size(if narrow { vec2(64.0, 64.0) } else { vec2(84.0, 84.0) }));
+            ui.label(RichText::new("Glyphbind PDF Studio").size(if narrow { 24.0 } else { 30.0 }).strong());
             ui.add_space(4.0);
-            ui.label(RichText::new("Read, organize, edit, comment, fill, protect and export PDFs — offline, in pure Rust.").color(theme::muted(app.dark)));
-            ui.add_space(30.0);
-            let width = 3.0 * 210.0 + 2.0 * 16.0;
-            ui.allocate_ui(vec2(width, 130.0), |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 16.0;
-                    if card(ui, app, "📂", "Open a PDF", "Ctrl+O, or drop a file here") {
-                        actions::request(app, ctx, Pending::Open);
+            ui.label(RichText::new("Read, organize, edit, comment, fill, protect and export PDFs, offline.").color(theme::muted(app.dark)));
+            ui.add_space(if narrow { 18.0 } else { 30.0 });
+            // Narrow screens: one column, as wide as the screen allows.
+            let width = if narrow { (ui.available_width() - 24.0).max(240.0) } else { 3.0 * 210.0 + 2.0 * 16.0 };
+            let open_hint = if cfg!(target_os = "android") { "From your phone's storage" } else { "Ctrl+O, or drop a file here" };
+            let cards = [("📂", "Open a PDF", open_hint, Pending::Open), ("🗐", "Combine files", "Merge several PDFs into one", Pending::Merge), ("📄", "New blank PDF", "Start from an empty page", Pending::New)];
+            if narrow {
+                for (icon, title, sub, p) in cards {
+                    if card_sized(ui, app, icon, title, sub, vec2(width, 118.0)) {
+                        actions::request(app, ctx, p);
                     }
-                    if card(ui, app, "🗐", "Combine files", "Merge several PDFs into one") {
-                        actions::request(app, ctx, Pending::Merge);
-                    }
-                    if card(ui, app, "📄", "New blank PDF", "Start from an empty page") {
-                        actions::request(app, ctx, Pending::New);
-                    }
+                    ui.add_space(4.0);
+                }
+            } else {
+                ui.allocate_ui(vec2(width, 130.0), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 16.0;
+                        for (icon, title, sub, p) in cards {
+                            if card(ui, app, icon, title, sub) {
+                                actions::request(app, ctx, p);
+                            }
+                        }
+                    });
                 });
-            });
+            }
             // Set-up in one line: workspace, offline mode, the manual, saved sessions.
             ui.add_space(22.0);
-            centered_row(ui, "workspace", |ui| {
+            if narrow {
+                // Wrapped rows inside the column.
+                ui.allocate_ui_with_layout(vec2(width, 0.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
+                    ui.set_width(width);
+                    ui.label("Workspace");
+                    let current = app.settings.workspace.clone().unwrap_or_else(|| "Everything".into());
+                    for (name, what, _) in crate::state::WORKSPACES {
+                        if ui.selectable_label(current == name, name).on_hover_text(what).clicked() {
+                            app.settings.workspace = (name != "Everything").then(|| name.to_string());
+                            app.settings.save();
+                        }
+                    }
+                });
+            } else { centered_row(ui, "workspace", |ui| {
                 ui.label("Workspace");
                 let current = app.settings.workspace.clone().unwrap_or_else(|| "Everything".into());
                 for (name, what, _) in crate::state::WORKSPACES {
@@ -100,7 +126,7 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                         app.settings.save();
                     }
                 }
-            });
+            }); }
             ui.add_space(4.0);
             centered_row(ui, "setup", |ui| {
                 let mut off = app.settings.offline;
@@ -175,13 +201,22 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             let col = width.min(ui.available_width());
             ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_width(col);
-                egui::Grid::new("what_you_can_do").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                if narrow {
+                    // One column: the tool's name, its description under it.
                     for tool in &Tool::ALL[1..] {
                         ui.label(RichText::new(format!("{}  {}", tool.icon(), tool.label())).strong());
                         ui.add(egui::Label::new(RichText::new(tool.hint()).color(theme::muted(app.dark))).wrap());
-                        ui.end_row();
+                        ui.add_space(6.0);
                     }
-                });
+                } else {
+                    egui::Grid::new("what_you_can_do").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                        for tool in &Tool::ALL[1..] {
+                            ui.label(RichText::new(format!("{}  {}", tool.icon(), tool.label())).strong());
+                            ui.add(egui::Label::new(RichText::new(tool.hint()).color(theme::muted(app.dark))).wrap());
+                            ui.end_row();
+                        }
+                    });
+                }
             });
             ui.add_space(30.0);
         });

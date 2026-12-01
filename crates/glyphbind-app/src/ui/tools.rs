@@ -17,13 +17,39 @@ use crate::actions;
 use crate::state::{ClickTool, GlyphbindApp, JobResult, Tool, PAPER};
 use crate::theme;
 
+/// Narrow screens: the full-width tool panel can be slid away to see the page (a small button
+/// brings it back). Remembered per frame in egui's memory, reset when the tool changes.
+const PANEL_HIDDEN: &str = "tool_panel_hidden";
+
 pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     if app.tool == Tool::View {
         return;
     }
+    if super::compact(ctx) {
+        let key = egui::Id::new(PANEL_HIDDEN);
+        let (hidden, for_tool): (bool, Option<Tool>) = ctx.data(|d| d.get_temp(key)).unwrap_or((false, None));
+        let hidden = hidden && for_tool == Some(app.tool);
+        if hidden {
+            // A button over the page's bottom-right corner opens the panel again.
+            egui::Area::new(egui::Id::new("tool_panel_reopen")).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -44.0]).order(egui::Order::Foreground).show(ctx, |ui| {
+                let b = egui::Button::new(RichText::new(format!("{}  {}", app.tool.icon(), app.tool.label())).size(16.0).color(egui::Color32::WHITE)).fill(theme::accent(app.dark)).rounding(22.0).min_size(egui::vec2(0.0, 44.0));
+                if ui.add(b).on_hover_text("Show the tool panel").clicked() {
+                    ctx.data_mut(|d| d.insert_temp(key, (false, Some(app.tool))));
+                }
+            });
+            return;
+        }
+    }
     // Never more than about half the window, whatever a panel's contents ask for.
     let max_w = (ctx.screen_rect().width() * 0.5).max(320.0);
-    SidePanel::right("tool_panel").resizable(true).default_width(320.0).min_width(280.0).max_width(max_w).show(ctx, |ui| {
+    // Narrow screens: the panel covers the page (the close button returns to it).
+    let panel = if super::compact(ctx) {
+        let w = ctx.screen_rect().width();
+        SidePanel::right("tool_panel").resizable(false).exact_width(w)
+    } else {
+        SidePanel::right("tool_panel").resizable(true).default_width(320.0).min_width(280.0).max_width(max_w)
+    };
+    panel.show(ctx, |ui| {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(app.tool.icon()).size(20.0).color(theme::accent(app.dark)));
@@ -32,6 +58,11 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                 if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Close tool").clicked() {
                     app.tool = Tool::View;
                     app.click_tool = ClickTool::None;
+                }
+                // Narrow screens: slide the panel away to see (and use) the page.
+                if super::compact(ui.ctx()) && ui.button("Show page").on_hover_text("Show the page; the tool stays on").clicked() {
+                    let tool = app.tool;
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(PANEL_HIDDEN), (true, Some(tool))));
                 }
             });
         });

@@ -63,7 +63,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
         .open(&mut is_open)
         .collapsible(false)
         .resizable(false)
-        .fixed_size([screen.width().min(720.0) - 24.0, screen.height() * 0.8])
+        .fixed_size([(screen.width() - 24.0).min(696.0), screen.height() * 0.8])
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.spacing_mut().interact_size.y = 40.0;
@@ -80,7 +80,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                         dir = parent.to_path_buf();
                     }
                 }
-                ui.label(RichText::new(dir.display().to_string()).small().color(crate::theme::muted(app.dark)));
+                ui.add(egui::Label::new(RichText::new(dir.display().to_string()).small().color(crate::theme::muted(app.dark))).truncate());
             });
             ui.separator();
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match list(&dir) {
@@ -88,18 +88,21 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                     ui.label("No folders or PDF files here.");
                 }
                 Ok(entries) => {
-                    for (p, is_dir) in entries {
-                        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        let text = if is_dir { format!("📁  {name}") } else { format!("📄  {name}") };
-                        let r = ui.add_sized([ui.available_width(), 44.0], egui::Button::new(RichText::new(text).size(16.0)).frame(false));
-                        if r.clicked() {
-                            if is_dir {
-                                dir = p;
-                            } else {
-                                chosen = Some(p);
+                    // Full-width rows, text on the left, folders first.
+                    ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+                        ui.spacing_mut().button_padding = egui::vec2(10.0, 12.0);
+                        for (p, is_dir) in entries {
+                            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            let text = if is_dir { RichText::new(format!("🗀  {name}")).size(16.0).strong() } else { RichText::new(format!("🗋  {name}")).size(16.0) };
+                            if ui.add(egui::Button::new(text).frame(false).truncate()).clicked() {
+                                if is_dir {
+                                    dir = p;
+                                } else {
+                                    chosen = Some(p);
+                                }
                             }
                         }
-                    }
+                    });
                 }
                 Err(e) => {
                     ui.label(RichText::new(format!("This folder cannot be read ({e}).")).strong());

@@ -1,6 +1,6 @@
 //! Screenshot mode, for the website's gallery only: built with `--features demo` (release
 //! builds never have it). `GLYPHBIND_DEMO` sets up one screen once the document is shown, e.g.
-//! `tool=Organize;dark=1;page=3;palette=redact`. Keys: tool, dark, page, zoom, left (0/1),
+//! `tool=Organize;dark=1;page=3;palette=redact`. Keys: size (WxH), tool, dark, page, zoom, left (0/1),
 //! grid (thumbnail scale), palette (Ctrl+K query), manual_search, full_check (1),
 //! compare (path of the newer version), highlight (words, comma-separated), status.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
@@ -17,6 +17,10 @@ pub fn apply(app: &mut GlyphbindApp, ctx: &egui::Context) {
         // The theme first, so the first frames already have it.
         if let Some(d) = value("dark") {
             app.dark = d == "1";
+        }
+        // size=393x851: the window's inner size in points (a phone is about 393 wide).
+        if let Some((w, h)) = value("size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
         }
     }
     if n != WAIT_FRAMES {

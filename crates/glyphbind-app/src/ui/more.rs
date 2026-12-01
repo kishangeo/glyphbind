@@ -315,6 +315,9 @@ pub fn batch(ui: &mut Ui, app: &mut GlyphbindApp) {
 /// View → Split view: a second view of the document beside the first, at its own page.
 pub fn split_view(ctx: &egui::Context, app: &mut GlyphbindApp) {
     let Some(mut page) = app.split_page else { return };
+    if super::compact(ctx) {
+        return;
+    }
     let total = app.page_count().max(1);
     // Following: the second view keeps its distance from the main view's page.
     if let Some(off) = app.split_follow {
