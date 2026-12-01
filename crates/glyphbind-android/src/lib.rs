@@ -1,0 +1,27 @@
+//! Glyphbind on Android: NativeActivity calls `android_main`, which starts the same app as the
+//! desktop program. Settings and temporary files go to the app's private storage; documents are
+//! opened with Glyphbind's own file browser and saved in Documents/Glyphbind.
+//! On other systems this crate is empty.
+//! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+
+    // Glyphbind keeps settings under $HOME/.config and temporary files in the temp folder:
+    // point both at the app's private storage.
+    if let Some(dir) = app.internal_data_path() {
+        std::env::set_var("HOME", &dir);
+        let tmp = dir.join("tmp");
+        let _ = std::fs::create_dir_all(&tmp);
+        std::env::set_var("TMPDIR", tmp);
+    }
+    let options = eframe::NativeOptions {
+        event_loop_builder: Some(Box::new(move |builder| {
+            builder.with_android_app(app);
+        })),
+        ..Default::default()
+    };
+    let _ = glyphbind_app::run_with(options, Vec::new());
+}

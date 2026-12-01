@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata (software centres, Flathub). Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in> -->
+<component type="desktop-application">
+  <id>in.kishantiwari.glyphbind</id>
+  <name>Glyphbind</name>
+  <summary>Read, edit, annotate and sign PDF files</summary>
+  <developer id="in.kishantiwari">
+    <name>Kishan Tiwari</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0 OR MIT</project_license>
+  <description>
+    <p>
+      Glyphbind is a fast PDF editor for research documents: comments and highlights, page
+      organisation, forms, digital signatures, redaction, OCR, accessibility checks,
+      comparison, LaTeX/SyncTeX support and conversion to and from other formats.
+      Everything runs on your computer.
+    </p>
+  </description>
+  <launchable type="desktop-id">glyphbind.desktop</launchable>
+  <provides>
+    <binary>glyphbind-app</binary>
+    <binary>glyphbind</binary>
+    <mediatype>application/pdf</mediatype>
+  </provides>
+  <categories>
+    <category>Office</category>
+    <category>Viewer</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-11-30"/>
+  </releases>
+</component>

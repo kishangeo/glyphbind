@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Glyphbind
+GenericName=PDF Editor
+Comment=Read, edit, annotate and sign PDF files
+Exec=glyphbind-app %F
+Icon=glyphbind
+Terminal=false
+Categories=Office;Viewer;Graphics;
+MimeType=application/pdf;x-scheme-handler/glyphbind;
+Keywords=PDF;editor;annotate;sign;OCR;
+StartupWMClass=glyphbind

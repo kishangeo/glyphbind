@@ -1,0 +1,151 @@
+//! Settings kept between sessions: theme, author, OCR language, last folder,
+//! recent files and where each file was left (page and zoom).
+//! Stored as JSON in %APPDATA%\Glyphbind\settings.json.
+//! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+
+const MAX_RECENT: usize = 12;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub dark: Option<bool>,
+    pub author: Option<String>,
+    pub ocr_lang: Option<String>,
+    pub last_dir: Option<PathBuf>,
+    /// Folder indexed by the Library tool.
+    pub library_root: Option<PathBuf>,
+    /// Night reading (inverted page colours).
+    pub night: bool,
+    /// Page colour scheme (index into render_worker::SCHEMES; 0 = the document's own).
+    #[serde(default)]
+    pub page_colours: u8,
+    /// Floating toolbar over selected text (None = default, shown).
+    pub selection_toolbar: Option<bool>,
+    /// Offline mode: no network connections at all (see glyphbind_core::net).
+    pub offline: bool,
+    /// Interface size (1.0 = 100 %); None = 100 %. Larger text is also sharper on
+    /// displays at 100 % Windows scaling.
+    pub ui_scale: Option<f32>,
+    /// Reload the open file when it changes on disk (e.g. recompiled LaTeX); None = on.
+    pub auto_reload: Option<bool>,
+    /// Workspace preset: which tools the left rail shows (None = all).
+    pub workspace: Option<String>,
+    /// Keyboard preset: None = Acrobat-style, Some("vim") = j/k, gg/G, /, n/N, Ctrl+D/U.
+    pub keymap: Option<String>,
+    /// Saved reading sessions: a name and its tabs (where each was left), the active one last.
+    pub sessions: Vec<(String, Vec<Recent>)>,
+    /// Optional local AI: model server on this computer and model name (None = off).
+    pub ai_endpoint: Option<String>,
+    pub ai_model: Option<String>,
+    /// Inverse search: the editor command, %f = file, %l = line (None = VS Code).
+    pub synctex_editor: Option<String>,
+    /// Commands pinned to the toolbar, in order (see ui::commands).
+    pub toolbar: Vec<String>,
+    pub recent: Vec<Recent>,
+}
+
+/// A recently opened file and where it was left.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Recent {
+    pub path: PathBuf,
+    pub page: u32,
+    pub zoom: f32,
+    pub fit_width: bool,
+    pub fit_page: bool,
+}
+
+fn file() -> PathBuf {
+    crate::actions::settings_dir().join("settings.json")
+}
+
+/// Folder that PDF open dialogs start in.
+static LAST_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn last_dir() -> Option<PathBuf> {
+    LAST_DIR.lock().ok()?.clone()
+}
+
+pub fn set_last_dir(dir: Option<&Path>) {
+    if let (Ok(mut d), Some(dir)) = (LAST_DIR.lock(), dir) {
+        *d = Some(dir.to_path_buf());
+    }
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        Self::load_from(&file())
+    }
+
+    fn load_from(path: &Path) -> Self {
+        let s: Settings = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        set_last_dir(s.last_dir.as_deref());
+        s
+    }
+
+    pub fn save(&self) {
+        let _ = self.save_to(&file());
+    }
+
+    fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // Write then rename, so a crash never leaves a half-written file.
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self).unwrap_or_default())?;
+        std::fs::rename(tmp, path)
+    }
+
+    /// Moves `entry` to the top of the recent list (replacing an older entry for the same file).
+    pub fn remember(&mut self, entry: Recent) {
+        self.recent.retain(|r| !same_file(&r.path, &entry.path));
+        self.recent.insert(0, entry);
+        self.recent.truncate(MAX_RECENT);
+    }
+
+    pub fn find(&self, path: &Path) -> Option<&Recent> {
+        self.recent.iter().find(|r| same_file(&r.path, path))
+    }
+
+    pub fn forget(&mut self, path: &Path) {
+        self.recent.retain(|r| !same_file(&r.path, path));
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_and_recent_order() {
+        let path = std::env::temp_dir().join(format!("glyphbind-settings-{}.json", std::process::id()));
+        let r = |p: &str, page| Recent { path: PathBuf::from(p), page, zoom: 1.0, fit_width: true, fit_page: false };
+        let mut s = Settings { dark: Some(true), author: Some("Kishan Tiwari".into()), ..Default::default() };
+        for i in 0..15 {
+            s.remember(r(&format!("C:\\papers\\p{i}.pdf"), 1));
+        }
+        assert_eq!(s.recent.len(), MAX_RECENT);
+        s.remember(r("c:\\PAPERS\\p10.pdf", 7)); // same file, other case: moves to the top
+        assert_eq!(s.recent.len(), MAX_RECENT);
+        assert_eq!(s.recent[0].page, 7);
+        s.save_to(&path).unwrap();
+        let back = Settings::load_from(&path);
+        assert_eq!((back.dark, back.author.as_deref()), (Some(true), Some("Kishan Tiwari")));
+        assert_eq!(back.find(Path::new("C:\\papers\\p10.pdf")).map(|r| r.page), Some(7));
+        // Older or damaged files still load.
+        std::fs::write(&path, b"{\"dark\": false}").unwrap();
+        assert!(Settings::load_from(&path).recent.is_empty());
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(Settings::load_from(&path).dark.is_none());
+        std::fs::remove_file(&path).ok();
+    }
+}

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Glyphbind alternative: stacked pages with a bookmark ribbon. Author: Kishan Tiwari -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#EEF2FF"/>
+  <!-- back page -->
+  <rect x="150" y="84" width="236" height="300" rx="22" fill="#A5B4FC" transform="rotate(8 268 234)"/>
+  <!-- front page -->
+  <rect x="122" y="112" width="236" height="300" rx="22" fill="#FFFFFF" stroke="#4F46E5" stroke-width="12"/>
+  <!-- text lines; the first is the heading -->
+  <rect x="156" y="160" width="120" height="20" rx="10" fill="#4F46E5"/>
+  <rect x="156" y="206" width="168" height="14" rx="7" fill="#C7D2FE"/>
+  <rect x="156" y="238" width="168" height="14" rx="7" fill="#C7D2FE"/>
+  <rect x="156" y="270" width="140" height="14" rx="7" fill="#C7D2FE"/>
+  <rect x="156" y="318" width="168" height="14" rx="7" fill="#C7D2FE"/>
+  <rect x="156" y="350" width="110" height="14" rx="7" fill="#C7D2FE"/>
+  <!-- ribbon -->
+  <path d="M300 100 H340 V230 L320 212 L300 230 Z" fill="#F59E0B"/>
+</svg>

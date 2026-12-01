@@ -1,0 +1,175 @@
+//! Glyphbind: the app itself, shared by the desktop program (main.rs) and the Android app
+//! (crates/glyphbind-android). Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+mod actions;
+#[cfg(feature = "demo")]
+mod demo;
+mod dialog;
+mod filebrowser;
+mod manual;
+mod openwith;
+mod print;
+mod recovery;
+mod render_worker;
+mod settings;
+mod state;
+mod texsync;
+mod theme;
+mod ui;
+#[cfg(test)]
+mod ui_tests;
+
+use state::{GlyphbindApp, Pending};
+
+impl eframe::App for GlyphbindApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.frame(ctx);
+    }
+}
+
+impl GlyphbindApp {
+    /// One frame of the whole interface (also driven headless by the interface tests).
+    pub fn frame(&mut self, ctx: &egui::Context) {
+        if self.applied_dark != Some(self.dark) {
+            theme::apply(ctx, self.dark);
+            self.applied_dark = Some(self.dark);
+        }
+        let scale = self.settings.ui_scale.unwrap_or(1.0).clamp(0.8, 2.0);
+        if (ctx.zoom_factor() - scale).abs() > 0.001 {
+            ctx.set_zoom_factor(scale);
+        }
+        self.poll_snapshot();
+        self.poll_jobs();
+        #[cfg(feature = "demo")]
+        demo::apply(self, ctx);
+        texsync::poll(self);
+        // Autosave: copy unsaved edits for crash recovery every couple of minutes.
+        if self.is_dirty() && self.edits != self.autosaved_edits && self.last_autosave.elapsed() >= recovery::INTERVAL {
+            if let Some(s) = &self.session {
+                recovery::write(s.document.clone(), s.path.clone());
+            }
+            self.autosaved_edits = self.edits;
+            self.last_autosave = std::time::Instant::now();
+        }
+        if self.is_dirty() {
+            ctx.request_repaint_after(recovery::INTERVAL);
+        }
+        // Forget the speech process once it has finished reading.
+        if self.speech.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
+            self.speech = None;
+        }
+
+        // Closing the window with unsaved changes asks first.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_quit {
+            if !self.is_dirty() {
+                if let Some(i) = self.dirty_background_tab() {
+                    self.switch_tab(i);
+                }
+            }
+            if self.is_dirty() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending = Some(Pending::Quit);
+            }
+        }
+
+        // Drop a PDF anywhere on the window to open it.
+        let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if let Some(path) = dropped.into_iter().find(|p| p.extension().is_some_and(|e| ["pdf", "xps", "oxps"].iter().any(|x| e.eq_ignore_ascii_case(x)))) {
+            actions::request(self, ctx, Pending::OpenPath(path));
+        }
+
+        let title = format!("{}{} — Glyphbind", if self.is_dirty() { "● " } else { "" }, if self.session.is_some() { self.file_name() } else { "Welcome".into() });
+        if ctx.data(|d| d.get_temp::<String>(egui::Id::new("title"))) != Some(title.clone()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("title"), title));
+        }
+
+        // Full-screen mode takes the whole window and the keyboard.
+        if self.presenting.is_some() {
+            ui::present::show(ctx, self);
+            return;
+        }
+        // The palette takes the keyboard while it is open.
+        ui::commands::palette_window(ctx, self);
+        manual::search_window(ctx, self);
+        if self.palette.is_none() {
+            ui::shortcuts(ctx, self);
+        }
+        ui::topbar::show(ctx, self);
+        ui::statusbar(ctx, self);
+        ui::rail::show(ctx, self);
+        if self.session.is_some() {
+            ui::sidebar::show(ctx, self);
+            ui::tools::show(ctx, self);
+            ui::more::split_view(ctx, self);
+            ui::more::preview_window(ctx, self);
+        }
+        ui::workspace::show(ctx, self);
+        ui::dialogs::show(ctx, self);
+        ui::commands::customize_window(ctx, self);
+        filebrowser::show(ctx, self);
+    }
+}
+
+/// The desktop program: hands a forward search or a glyphbind:// link to a window that is already
+/// open, else opens a window with the files on the command line.
+pub fn desktop_main() -> eframe::Result<()> {
+    // Forward search into a window that is already open: hand it over and stop.
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if let (Some((tex, line)), Some(pdf)) = (texsync::parse_forward(&args), args.iter().find(|a| a.to_string_lossy().to_lowercase().ends_with(".pdf"))) {
+            if texsync::hand_over(std::path::Path::new(pdf), &tex, line) {
+                return Ok(());
+            }
+        }
+        // A glyphbind:// link: an open window takes it if there is one.
+        if let Some((pdf, page)) = args.iter().find_map(|a| glyphbind_core::review::parse_deep_link(&a.to_string_lossy())) {
+            if texsync::hand_over(&pdf, std::path::Path::new(texsync::PAGE_REQUEST), page.unwrap_or(1)) {
+                return Ok(());
+            }
+        }
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1360.0, 860.0])
+            .with_min_inner_size([980.0, 640.0])
+            .with_drag_and_drop(true)
+            .with_title("Glyphbind")
+            .with_icon(std::sync::Arc::new(theme::window_icon())),
+        ..Default::default()
+    };
+    run_with(options, std::env::args_os().skip(1).collect())
+}
+
+/// Starts the app with these window options; `args` are files to open (and `--forward FILE:LINE`).
+pub fn run_with(options: eframe::NativeOptions, args: Vec<std::ffi::OsString>) -> eframe::Result<()> {
+    eframe::run_native(
+        "Glyphbind",
+        options,
+        Box::new(|cc| {
+            let mut app = GlyphbindApp::new(cc);
+            // `glyphbind-app file.pdf` (also how "Open with" passes the file).
+            // Every file given opens in its own tab (Explorer passes several when many are opened).
+            let forward = texsync::parse_forward(&args);
+            let skip = args.iter().position(|a| a == "--forward");
+            for (i, path) in args.iter().enumerate() {
+                if skip.is_some_and(|s| i >= s && i <= s + 2) && (Some(i) == skip || forward.is_some()) {
+                    continue;
+                }
+                match glyphbind_core::review::parse_deep_link(&path.to_string_lossy()) {
+                    Some((pdf, page)) => {
+                        app.open_path(pdf);
+                        if let Some(p) = page.filter(|p| app.session.is_some() && *p <= app.page_count()) {
+                            app.select_page(p);
+                        }
+                    }
+                    None => app.open_path(path.into()),
+                }
+            }
+            if let Some((tex, line)) = forward {
+                texsync::forward_search(&mut app, &tex, line);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}

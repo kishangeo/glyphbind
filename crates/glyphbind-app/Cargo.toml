@@ -1,0 +1,35 @@
+[package]
+name = "glyphbind-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "glyphbind_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "glyphbind-app"
+path = "src/main.rs"
+
+[features]
+# Screenshot mode for the website's gallery (see src/demo.rs). Never in release builds.
+demo = []
+
+[dependencies]
+glyphbind-core = { path = "../glyphbind-core" }
+eframe = { workspace = true }
+egui = { workspace = true }
+lopdf = { workspace = true }
+image = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# No file-dialog library on Android: src/dialog.rs stands in for it there.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs", "Win32_System_LibraryLoader"] }
+

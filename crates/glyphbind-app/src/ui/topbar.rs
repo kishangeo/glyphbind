@@ -1,0 +1,546 @@
+//! Menu bar and quick-action toolbar. Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use egui::{Context, RichText, TopBottomPanel, Ui};
+
+use super::{zoom_by, ZOOM_STEP};
+use crate::actions;
+use crate::state::{ClickTool, GlyphbindApp, LeftTab, Pending, Tool, ViewMode};
+use crate::theme;
+
+fn item(ui: &mut Ui, enabled: bool, text: &str, shortcut: &str) -> bool {
+    let b = egui::Button::new(text).shortcut_text(shortcut);
+    let resp = ui.add_enabled(enabled, b);
+    // Right-click a menu entry → "Add to toolbar".
+    if let Some(cmd) = super::commands::by_menu_text(text) {
+        super::commands::pin_menu(&resp, &cmd.id);
+    }
+    let clicked = resp.clicked();
+    if clicked {
+        ui.close_menu();
+    }
+    clicked
+}
+
+fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    let has = app.session.is_some();
+    ui.menu_button("File", |ui| {
+        if item(ui, true, "📄  New blank PDF", "Ctrl+N") {
+            actions::request(app, ctx, Pending::New);
+        }
+        if item(ui, true, "📂  Open…", "Ctrl+O") {
+            actions::request(app, ctx, Pending::Open);
+        }
+        ui.menu_button("🕘  Open recent", |ui| {
+            let recent = app.settings.recent.clone();
+            if recent.is_empty() {
+                ui.label(RichText::new("No recent files yet").italics());
+            }
+            for r in recent {
+                if ui.button(actions::display_name(&r.path)).on_hover_text(format!("{}\nLast at page {}", r.path.display(), r.page)).clicked() {
+                    ui.close_menu();
+                    actions::open_recent(app, ctx, r.path);
+                }
+            }
+            if !app.settings.recent.is_empty() {
+                ui.separator();
+                if ui.button("Clear list").on_hover_text("Forget all recent files").clicked() {
+                    app.settings.recent.clear();
+                    app.settings.save();
+                    ui.close_menu();
+                }
+            }
+        });
+        if item(ui, true, "🗐  Combine files…", "") {
+            actions::request(app, ctx, Pending::Merge);
+        }
+        if item(ui, true, "📄  Create PDF from Office file…", "") {
+            actions::create_from_office(app, ctx);
+        }
+        if item(ui, true, "📄  Create PDF from XPS file…", "") {
+            actions::create_from_xps(app, ctx);
+        }
+        if item(ui, true, "🌐  Create PDF from web page…", "") {
+            app.web_url = Some("https://".into());
+        }
+        if item(ui, true, "📠  Scan from scanner…", "") {
+            actions::scan(app, ctx, false);
+        }
+        super::more::file_menu(ui, app);
+        super::more::print_menu(ui, app);
+        super::more::sessions_menu(ui, app);
+        if item(ui, true, "📋  Create PDF from clipboard…", "") {
+            actions::create_from_clipboard(app);
+        }
+        if item(ui, true, "🖼  Create PDF from images…", "") {
+            if app.is_dirty() {
+                app.status_message = "Save or close the current document first.".into();
+            } else {
+                actions::images_to_pdf(app);
+            }
+        }
+        ui.separator();
+        if item(ui, has, "💾  Save", "Ctrl+S") {
+            actions::save(app);
+        }
+        if item(ui, has, "Save as…", "Ctrl+Shift+S") {
+            actions::save_as(app);
+        }
+        ui.separator();
+        if item(ui, has, "🖶  Print…", "Ctrl+P") {
+            actions::print(app, ui.ctx());
+        }
+        if item(ui, true, "🗂  Create PDF Portfolio…", "") {
+            actions::create_portfolio(app);
+        }
+        if item(ui, has, "✉  Send by e-mail…", "") {
+            actions::send_by_email(app, ui.ctx());
+        }
+        if item(ui, has, "📤  Export…", "") {
+            app.tool = Tool::Export;
+        }
+        if item(ui, has, "🔒  Protect…", "") {
+            app.tool = Tool::Protect;
+        }
+        if item(ui, has, "ℹ  Properties", "") {
+            app.tool = Tool::Inspect;
+        }
+        ui.separator();
+        if item(ui, has, "Close", "Ctrl+W") {
+            actions::request(app, ctx, Pending::Close);
+        }
+        if item(ui, true, "Exit", "") {
+            actions::request(app, ctx, Pending::Quit);
+        }
+    });
+    ui.menu_button("Edit", |ui| {
+        let undo = app.undo.last().map(|(_, l)| format!("⟲  Undo {l}"));
+        let redo = app.redo.last().map(|(_, l)| format!("⟳  Redo {l}"));
+        if item(ui, undo.is_some(), undo.as_deref().unwrap_or("⟲  Undo"), "Ctrl+Z") {
+            app.undo();
+        }
+        if item(ui, redo.is_some(), redo.as_deref().unwrap_or("⟳  Redo"), "Ctrl+Y") {
+            app.redo();
+        }
+        ui.add_enabled_ui(!app.undo.is_empty() || !app.redo.is_empty(), |ui| {
+            ui.menu_button("🕘  History", |ui| {
+                // Newest at the top; click any step to go back (or forward) to just after it.
+                let mut go = None;
+                for (i, (_, l)) in app.redo.iter().enumerate() {
+                    if ui.button(RichText::new(format!("⟳ {l}")).weak()).on_hover_text("Undone — click to redo up to here").clicked() {
+                        go = Some(-(app.redo.len() as isize - i as isize));
+                    }
+                }
+                ui.label(RichText::new("▶ now").strong());
+                for (i, (_, l)) in app.undo.iter().enumerate().rev() {
+                    if ui.button(l).on_hover_text("Click to undo back to before this edit").clicked() {
+                        go = Some((app.undo.len() - i) as isize);
+                    }
+                }
+                if let Some(n) = go {
+                    app.travel(n);
+                    ui.close_menu();
+                }
+            });
+        });
+        ui.separator();
+        if item(ui, has, "✓  Check spelling…", "F7") {
+            app.tool = Tool::Comment;
+            app.spell_open = true;
+        }
+        if item(ui, has, "🔍  Find…", "Ctrl+F") {
+            app.left_tab = LeftTab::Search;
+            app.show_left = true;
+            app.focus_search = true;
+        }
+        if item(ui, has, "Select all pages", "Ctrl+A") {
+            app.selection = (1..=app.page_count()).collect();
+            app.tool = Tool::Organize;
+        }
+        if item(ui, has, "Edit metadata…", "") {
+            app.tool = Tool::Inspect;
+        }
+        ui.separator();
+        if item(ui, has, "🔡  Select text", "") {
+            app.click_tool = ClickTool::SelectText;
+        }
+        if item(ui, has, "📏  Measure lengths and areas", "") {
+            app.click_tool = ClickTool::Measure;
+            app.tool = Tool::Measure;
+        }
+    });
+    ui.menu_button("View", |ui| {
+        if item(ui, true, "⌨  Command palette…", "Ctrl+K") {
+            app.palette = Some((String::new(), 0));
+        }
+        let offline = app.settings.offline;
+        if ui
+            .button(if offline { "✈  Offline mode ✔" } else { "✈  Offline mode" })
+            .on_hover_text("No internet connections at all: reference lookups, timestamps, revocation checks, OCR language downloads and web pages are refused while this is on")
+            .clicked()
+        {
+            app.settings.offline = !offline;
+            glyphbind_core::net::set_offline(!offline);
+            app.settings.save();
+            app.status_message = if offline { "Offline mode off: online features work again.".into() } else { "Offline mode on: Glyphbind will not connect to the internet.".into() };
+            ui.close_menu();
+        }
+        if ui.button("🛠  Customize toolbar…").on_hover_text("Choose which commands appear on the toolbar").clicked() {
+            app.show_customize = true;
+            ui.close_menu();
+        }
+        ui.menu_button("🔠  Interface size", |ui| {
+            let cur = app.settings.ui_scale.unwrap_or(1.0);
+            for (s, label) in [(0.9, "90 %"), (1.0, "100 %"), (1.1, "110 %"), (1.25, "125 %"), (1.5, "150 %")] {
+                if ui.selectable_label((cur - s).abs() < 0.01, label).on_hover_text("Size of menus, panels and text (not the page zoom). Larger is also sharper on screens at 100 % scaling.").clicked() {
+                    app.settings.ui_scale = (s != 1.0).then_some(s);
+                    app.settings.save();
+                    ui.close_menu();
+                }
+            }
+        });
+        let night = crate::render_worker::NIGHT.load(std::sync::atomic::Ordering::Relaxed);
+        if ui.add(egui::Button::new(if night { "🌙  Night reading ✔" } else { "🌙  Night reading" })).on_hover_text("Light text on dark pages for reading in the dark (pictures keep their colours unless you untick that below)").clicked() {
+            crate::render_worker::NIGHT.store(!night, std::sync::atomic::Ordering::Relaxed);
+            app.page_view.clear();
+            app.strip.reset();
+            app.settings.night = !night;
+            app.settings.save();
+            ui.close_menu();
+        }
+        {
+            use std::sync::atomic::Ordering::Relaxed;
+            let mut keep = crate::render_worker::KEEP_PICTURES.load(Relaxed);
+            if ui.checkbox(&mut keep, "Keep pictures in colour").on_hover_text("Night reading and page colours leave photos, plots and micrographs as they are").changed() {
+                crate::render_worker::KEEP_PICTURES.store(keep, Relaxed);
+                app.page_view.clear();
+                app.strip.reset();
+            }
+        }
+        ui.menu_button("🎨  Page colours", |ui| {
+            let current = crate::render_worker::SCHEME.load(std::sync::atomic::Ordering::Relaxed) as usize;
+            for (i, (name, _, _)) in crate::render_worker::SCHEMES.iter().enumerate() {
+                if ui.selectable_label(current == i, *name).on_hover_text("Text and drawings in these colours, for easier reading (night reading overrides it)").clicked() {
+                    crate::render_worker::SCHEME.store(i as u8, std::sync::atomic::Ordering::Relaxed);
+                    app.page_view.clear();
+                    app.strip.reset();
+                    app.settings.page_colours = i as u8;
+                    app.settings.save();
+                    ui.close_menu();
+                }
+            }
+        });
+        ui.separator();
+        if item(ui, has, "Zoom in", "Ctrl++") {
+            zoom_by(app, ZOOM_STEP);
+        }
+        if item(ui, has, "Zoom out", "Ctrl+-") {
+            zoom_by(app, 1.0 / ZOOM_STEP);
+        }
+        if item(ui, has, "Actual size", "Ctrl+1") {
+            app.fit_width = false;
+            app.fit_page = false;
+            app.zoom = 1.0;
+        }
+        if item(ui, has, "Fit page", "Ctrl+0") {
+            app.fit_width = false;
+            app.fit_page = true;
+        }
+        if item(ui, has, "Fit width", "") {
+            app.fit_page = false;
+            app.fit_width = true;
+        }
+        ui.separator();
+        if item(ui, has, "Single page", "") {
+            app.view_mode = ViewMode::Rendered;
+        }
+        if item(ui, has, "Continuous scroll", "") {
+            app.view_mode = ViewMode::Continuous;
+        }
+        if item(ui, has, "Two pages", "") {
+            app.view_mode = ViewMode::TwoPage;
+        }
+        if item(ui, has, "Reflow (text only, wraps to the window)", "") {
+            app.view_mode = ViewMode::Text;
+        }
+        if item(ui, has, "🖵  Full screen", "Ctrl+L") {
+            super::present::enter(ui.ctx(), app);
+        }
+        ui.menu_button("🧰  Reading tools", |ui| {
+            if item(ui, has, "◫  Split view", "") {
+                app.split_page = if app.split_page.is_some() { None } else { Some(app.selected_page) };
+                ui.close_menu();
+            }
+            if item(ui, has, "⬚  Marquee zoom (drag a box)", "") {
+                app.click_tool = crate::state::ClickTool::ZoomBox;
+                ui.close_menu();
+            }
+            if item(ui, has, "🔍  Loupe (magnify a spot)", "") {
+                app.click_tool = crate::state::ClickTool::Loupe;
+                ui.close_menu();
+            }
+            ui.checkbox(&mut app.show_pan_zoom, "Pan & Zoom window").on_hover_text("Single-page view: a small picture of the page with the visible part outlined");
+            ui.horizontal(|ui| {
+                let mut on = app.auto_scroll.is_some();
+                if ui.checkbox(&mut on, "Automatically scroll").on_hover_text("Continuous view; Esc stops").changed() {
+                    app.auto_scroll = on.then_some(40.0);
+                    if on {
+                        app.view_mode = ViewMode::Continuous;
+                    }
+                }
+                if let Some(speed) = app.auto_scroll.as_mut() {
+                    ui.add(egui::DragValue::new(speed).range(5.0..=400.0).suffix(" pt/s"));
+                }
+            });
+            if item(ui, has, "📷  Snapshot (copy an area as a picture)", "") {
+                app.click_tool = crate::state::ClickTool::Snapshot;
+                ui.close_menu();
+            }
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut app.show_grid, "Grid and pointer position");
+                ui.add(egui::DragValue::new(&mut app.grid_mm).range(1.0..=100.0).suffix(" mm"));
+            });
+        });
+        ui.menu_button("⚙  LaTeX, SyncTeX and keys", |ui| {
+            {
+                let mut on = app.settings.auto_reload.unwrap_or(true);
+                if ui.checkbox(&mut on, "Reload when the file changes").on_hover_text("For LaTeX / Typst: the page and zoom are kept; never while you have unsaved edits").changed() {
+                    app.settings.auto_reload = Some(on);
+                    app.settings.save();
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Ctrl+click opens the source in").on_hover_text("SyncTeX inverse search; %f = file, %l = line. Forward search: glyphbind-app paper.pdf --forward paper.tex:LINE");
+                    let mut cmd = app.settings.synctex_editor.clone().unwrap_or_else(|| crate::texsync::DEFAULT_EDITOR.into());
+                    if ui.add(egui::TextEdit::singleline(&mut cmd).desired_width(170.0)).changed() {
+                        app.settings.synctex_editor = Some(cmd);
+                        app.settings.save();
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label("Keys");
+                let vim = app.settings.keymap.as_deref() == Some("vim");
+                if ui.selectable_label(!vim, "Acrobat").clicked() {
+                    app.settings.keymap = None;
+                    app.settings.save();
+                }
+                if ui.selectable_label(vim, "Vim").on_hover_text("j / k scroll, Ctrl+D / Ctrl+U half a page, h / l page, gg / G first / last, / search, n / N next / previous hit").clicked() {
+                    app.settings.keymap = Some("vim".into());
+                    app.settings.save();
+                }
+            });
+        });
+        ui.separator();
+        if item(ui, has, if app.speech.is_some() { "⏹  Stop reading" } else { "🔊  Read page aloud" }, "") {
+            actions::toggle_read_aloud(app);
+        }
+        if app.speech.is_some() {
+            if item(ui, has, if app.speech_paused { "▶  Resume reading" } else { "⏸  Pause reading" }, "") {
+                actions::pause_speech(app);
+            }
+        } else if item(ui, has, "🔊  Read to end of document", "") {
+            actions::read_to_end(app);
+        }
+        if item(ui, true, if app.show_left { "Hide side panel" } else { "Show side panel" }, "") {
+            app.show_left = !app.show_left;
+        }
+        ui.separator();
+        if item(ui, true, if app.dark { "☀  Light theme" } else { "🌙  Dark theme" }, "") {
+            app.dark = !app.dark;
+        }
+    });
+    ui.menu_button("Tools", |ui| {
+        for t in Tool::ALL {
+            if item(ui, has, &format!("{}  {}", t.icon(), t.label()), "") {
+                app.tool = t;
+            }
+        }
+    });
+    ui.menu_button("Help", |ui| {
+        if item(ui, true, "📖  User manual", "F1") {
+            actions::open_manual(app);
+        }
+        if item(ui, true, "🔎  Search the user manual…", "Shift+F1") {
+            app.manual_search = Some(String::new());
+        }
+        if item(ui, true, "💾  Save the user manual as PDF…", "") {
+            crate::manual::save_copy(app);
+        }
+        if item(ui, true, "⌨  Keyboard shortcuts", "") {
+            app.show_shortcuts = true;
+        }
+        if item(ui, true, "🩺  Diagnostics…", "") {
+            app.doctor = Some(glyphbind_core::doctor::run());
+        }
+        ui.separator();
+        if !crate::openwith::packaged() && ui.button("📌  Add Glyphbind to \"Open with\" for PDFs").on_hover_text("For your account only. Windows: right-click a PDF → Open with → Glyphbind; tick \"Always\" to make it the default. Linux: becomes the default PDF program.").clicked() {
+            app.status_message = match crate::openwith::register() {
+                Ok(()) => "Glyphbind is now in the \"Open with\" menu for PDF files (right-click a PDF → Open with).".into(),
+                Err(e) => format!("⚠ Could not register: {e}"),
+            };
+            ui.close_menu();
+        }
+        if !crate::openwith::packaged() && ui.button("Remove from \"Open with\"").on_hover_text("Undo the registration").clicked() {
+            app.status_message = match crate::openwith::unregister() {
+                Ok(()) => "Removed Glyphbind from the \"Open with\" menu.".into(),
+                Err(e) => format!("⚠ {e}"),
+            };
+            ui.close_menu();
+        }
+        ui.separator();
+        if item(ui, true, "About Glyphbind", "") {
+            app.show_about = true;
+        }
+    });
+}
+
+fn icon(ui: &mut Ui, enabled: bool, glyph: &str, tip: &str) -> bool {
+    ui.add_enabled(enabled, egui::Button::new(RichText::new(glyph).size(16.0)).frame(false).min_size(egui::vec2(30.0, 28.0)))
+        .on_hover_text(tip)
+        .clicked()
+}
+
+fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    let has = app.session.is_some();
+    // Right-click on an empty part of the toolbar.
+    let bg = ui.interact(ui.available_rect_before_wrap(), egui::Id::new("toolbar_background"), egui::Sense::click());
+    bg.context_menu(|ui| {
+        if ui.button("🛠  Customize toolbar…").clicked() {
+            app.show_customize = true;
+            ui.close_menu();
+        }
+    });
+    if icon(ui, true, "📂", "Open (Ctrl+O)") {
+        actions::request(app, ctx, Pending::Open);
+    }
+    if icon(ui, has, "💾", "Save (Ctrl+S)") {
+        actions::save(app);
+    }
+    ui.separator();
+    if icon(ui, !app.undo.is_empty(), "⟲", "Undo (Ctrl+Z)") {
+        app.undo();
+    }
+    if icon(ui, !app.redo.is_empty(), "⟳", "Redo (Ctrl+Y)") {
+        app.redo();
+    }
+    if !has {
+        return;
+    }
+    ui.separator();
+
+    let n = app.page_count();
+    if icon(ui, app.selected_page > 1, "⏴", "Previous page (←)") {
+        app.select_page(app.selected_page - 1);
+    }
+    let resp = ui.add(egui::TextEdit::singleline(&mut app.page_input).desired_width(34.0).horizontal_align(egui::Align::Center));
+    if resp.lost_focus() {
+        match app.page_input.trim().parse::<u32>() {
+            Ok(p) if (1..=n).contains(&p) => app.select_page(p),
+            _ => app.page_input = app.selected_page.to_string(),
+        }
+    }
+    ui.label(format!("/ {n}"));
+    if icon(ui, app.selected_page < n, "⏵", "Next page (→)") {
+        app.select_page(app.selected_page + 1);
+    }
+    ui.separator();
+
+    if icon(ui, true, "➖", "Zoom out (Ctrl+-)") {
+        zoom_by(app, 1.0 / ZOOM_STEP);
+    }
+    egui::ComboBox::from_id_salt("zoom")
+        .width(78.0)
+        .selected_text(if app.fit_width { "Fit width".to_string() } else if app.fit_page { "Fit page".to_string() } else { format!("{:.0}%", app.zoom * 100.0) })
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(app.fit_width, "Fit width").clicked() {
+                app.fit_width = true;
+                app.fit_page = false;
+            }
+            if ui.selectable_label(app.fit_page, "Fit page").clicked() {
+                app.fit_page = true;
+                app.fit_width = false;
+            }
+            for z in [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0] {
+                if ui.selectable_label(false, format!("{:.0}%", z * 100.0)).clicked() {
+                    app.fit_width = false;
+                    app.fit_page = false;
+                    app.zoom = z;
+                }
+            }
+        });
+    if icon(ui, true, "➕", "Zoom in (Ctrl++)") {
+        zoom_by(app, ZOOM_STEP);
+    }
+    ui.separator();
+    let select_on = app.click_tool == ClickTool::SelectText;
+    if ui.add(egui::SelectableLabel::new(select_on, RichText::new("🔡").size(16.0))).on_hover_text("Select text").clicked() {
+        app.click_tool = if select_on { ClickTool::None } else { ClickTool::SelectText };
+    }
+    let measure_on = app.click_tool == ClickTool::Measure;
+    if ui.add(egui::SelectableLabel::new(measure_on, RichText::new("📏").size(16.0))).on_hover_text("Measure lengths and areas").clicked() {
+        app.click_tool = if measure_on { ClickTool::None } else { ClickTool::Measure };
+        if !measure_on {
+            app.tool = Tool::Measure;
+        }
+    }
+    let cont = app.view_mode == ViewMode::Continuous;
+    if ui.add(egui::SelectableLabel::new(cont, RichText::new("☰").size(16.0))).on_hover_text("Continuous scroll").clicked() {
+        app.view_mode = if cont { ViewMode::Rendered } else { ViewMode::Continuous };
+    }
+    let speaking = app.speech.is_some();
+    if ui.add(egui::SelectableLabel::new(speaking, RichText::new("🔊").size(16.0))).on_hover_text("Read page aloud").clicked() {
+        actions::toggle_read_aloud(app);
+    }
+    ui.separator();
+    if icon(ui, true, "↺", "Rotate page left") {
+        let p = app.target_pages();
+        app.edit(|d| glyphbind_core::pages::rotate_pages(d, &p, -90).map(|_| format!("Rotated {} page(s) left", p.len())));
+    }
+    if icon(ui, true, "↻", "Rotate page right") {
+        let p = app.target_pages();
+        app.edit(|d| glyphbind_core::pages::rotate_pages(d, &p, 90).map(|_| format!("Rotated {} page(s) right", p.len())));
+    }
+
+    super::commands::pinned_buttons(ui, ctx, app);
+
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut app.search_query)
+                .hint_text("🔍  Find in document (Ctrl+F)")
+                .desired_width(240.0),
+        );
+        if app.focus_search {
+            resp.request_focus();
+            app.focus_search = false;
+        }
+        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            app.start_search(ctx);
+        }
+    });
+}
+
+pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+    super::commands::take_pin_request(ctx, app);
+    TopBottomPanel::top("menu_bar").show(ctx, |ui| {
+        egui::menu::bar(ui, |ui| {
+            ui.label(RichText::new("📘 Glyphbind").strong().color(theme::accent(app.dark)));
+            ui.add_space(6.0);
+            menus(ui, ctx, app);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if app.dark { "☀" } else { "🌙" };
+                if ui.add(egui::Button::new(label).frame(false)).on_hover_text("Toggle light / dark theme").clicked() {
+                    app.dark = !app.dark;
+                }
+                if app.session.is_some() {
+                    let name = app.file_name();
+                    let dirty = if app.is_dirty() { "  ●" } else { "" };
+                    ui.label(RichText::new(format!("{name}{dirty}")).strong());
+                }
+            });
+        });
+    });
+    TopBottomPanel::top("tool_bar")
+        .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8.0, 5.0)))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| toolbar(ui, ctx, app));
+        });
+}

@@ -1,0 +1,32 @@
+# Builds and tests Glyphbind on Windows, macOS and Linux on every push and pull request.
+# Releases are made by release.yml.
+# Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+name: build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux build packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libwayland-dev libx11-dev
+      - name: Build
+        run: cargo build --release --locked -p glyphbind-app -p glyphbind-cli
+      - name: Test
+        # Tests that need Tesseract, Office or the internet skip themselves when absent.
+        run: cargo test --release --locked --workspace
+      - name: Command line smoke test
+        shell: bash
+        run: |
+          ./target/release/glyphbind --help
+          ./target/release/glyphbind inspect docs/USER_MANUAL.pdf

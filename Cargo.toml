@@ -1,0 +1,96 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/glyphbind-core",
+    "crates/glyphbind-app",
+    "crates/glyphbind-cli",
+    "crates/glyphbind-android",
+]
+# Plain `cargo build` / `cargo test` leave out the Android wrapper (built with cargo-apk).
+default-members = [
+    "crates/glyphbind-core",
+    "crates/glyphbind-app",
+    "crates/glyphbind-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0 OR MIT"
+authors = ["Glyphbind Contributors"]
+repository = "https://github.com/kishangeo/glyphbind"
+
+[workspace.dependencies]
+lopdf = "0.47"
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+regex = "1.13"
+aes = "0.8"
+cbc = "0.1"
+tiff = "0.11"
+qrcode = { version = "0.14", default-features = false }
+eframe = "0.29"
+egui = "0.29"
+rfd = "0.15"
+hayro = "0.9"
+getrandom = "0.4"
+png = "0.18"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp"] }
+moxcms = "*"
+ttf-parser = "0.25"
+crc32fast = "1"
+flate2 = "1"
+rsa = { version = "0.9", features = ["sha2"] }
+sha2 = { version = "0.10", features = ["oid"] }
+sha1 = "0.10"
+x509-cert = { version = "0.2", features = ["builder", "pem"] }
+cms = { version = "0.2", features = ["builder"] }
+der = { version = "0.7", features = ["pem"] }
+const-oid = { version = "0.9", features = ["db"] }
+spki = "0.7"
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std", "pkcs8"] }
+p384 = { version = "0.13", default-features = false, features = ["ecdsa", "std", "pkcs8"] }
+pkcs8 = { version = "0.10", features = ["encryption", "pem", "std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+p12-keystore = "0.4"
+ureq = "3"
+boa_engine = "0.22"
+datamatrix = "0.3"
+fax = "0.2"
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+mail-parser = "0.9"
+hayro-jbig2 = { version = "0.4", default-features = false, features = ["std", "simd"] }
+hayro-ccitt = { version = "0.5", default-features = false }
+hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std", "simd"] }
+rxing = { version = "0.9", default-features = false, features = ["encoders", "decoders", "pdf417", "qrcode", "encoding_rs"] }
+openjp2 = { version = "0.7", default-features = false, features = ["image"] }
+clap = { version = "4.5", features = ["derive"] }
+
+# Dependencies (RSA key generation, scrypt, image codecs) are very slow unoptimized.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Test builds keep line numbers only: full debug info made target/ grow to 30 GB.
+[profile.dev]
+debug = "line-tables-only"
+
+# Release: no symbol table in the .exe, thin cross-crate optimisation.
+[profile.release]
+strip = "symbols"
+lto = "thin"
+
+# The JavaScript engine (form scripts only) is built for size: it was about a quarter of
+# the executable, and form scripts are tiny.
+[profile.release.package.boa_engine]
+opt-level = "s"
+[profile.release.package.boa_parser]
+opt-level = "s"
+[profile.release.package.boa_ast]
+opt-level = "s"
+[profile.release.package.boa_interner]
+opt-level = "s"
+[profile.release.package.boa_gc]
+opt-level = "s"
+[profile.release.package.boa_string]
+opt-level = "s"

@@ -1,0 +1,334 @@
+//! Central area: welcome screen, page viewer (with click-to-place tools) and the
+//! Organize grid. Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use egui::{vec2, CentralPanel, Context, CursorIcon, RichText, ScrollArea, Sense, Stroke, Ui};
+
+use super::sidebar::{thumb_cell, LABEL_H, PAD, THUMB_H, THUMB_W};
+use crate::actions;
+use crate::state::{GlyphbindApp, Pending, Tool, ViewMode};
+use crate::theme;
+
+pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+    let frame = egui::Frame::central_panel(&ctx.style()).fill(theme::canvas(app.dark)).inner_margin(0.0);
+    CentralPanel::default().frame(frame).show(ctx, |ui| {
+        tab_bar(ui, ctx, app);
+        if app.overview.is_none() {
+            welcome(ui, ctx, app);
+        } else if app.tool == Tool::Organize {
+            organize_grid(ui, ctx, app);
+        } else if app.view_mode == ViewMode::Text {
+            reflow_view(ui, app);
+        } else if matches!(app.view_mode, ViewMode::Continuous | ViewMode::TwoPage) && app.click_tool == crate::state::ClickTool::None {
+            let cols = if app.view_mode == ViewMode::TwoPage { 2 } else { 1 };
+            super::viewer::continuous(ui, app, cols);
+        } else {
+            super::viewer::single(ui, app);
+        }
+    });
+}
+
+fn card(ui: &mut Ui, app: &GlyphbindApp, icon: &str, title: &str, sub: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(210.0, 130.0), Sense::click());
+    let resp = resp.on_hover_text(title);
+    let accent = theme::accent(app.dark);
+    let hovered = resp.hovered();
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        12.0,
+        ui.visuals().window_fill,
+        Stroke::new(if hovered { 2.0_f32 } else { 1.0 }, if hovered { accent } else { ui.visuals().window_stroke.color }),
+    );
+    painter.text(rect.left_top() + vec2(20.0, 34.0), egui::Align2::LEFT_CENTER, icon, egui::FontId::proportional(28.0), accent);
+    painter.text(rect.left_top() + vec2(20.0, 78.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(16.0), ui.visuals().text_color());
+    painter.text(rect.left_top() + vec2(20.0, 102.0), egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(12.0), theme::muted(app.dark));
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    resp.clicked()
+}
+
+/// A row centred in the available width: laid out once to measure it (remembered from the
+/// previous frame under `id`), then indented by half the space left over.
+fn centered_row(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+    let key = egui::Id::new(("centered_row", id));
+    let width: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(0.0);
+    let avail = ui.available_width();
+    let r = ui.horizontal(|ui| {
+        ui.add_space(((avail - width) / 2.0).max(0.0));
+        let inner = ui.horizontal(|ui| add(ui));
+        inner.response.rect.width()
+    });
+    if (r.inner - width).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(key, r.inner));
+        ui.ctx().request_repaint();
+    }
+}
+
+fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        ui.vertical_centered(|ui| {
+            ui.add_space(70.0);
+            ui.add(egui::Image::new(&theme::logo(ctx)).fit_to_exact_size(vec2(84.0, 84.0)));
+            ui.label(RichText::new("Glyphbind PDF Studio").size(30.0).strong());
+            ui.add_space(4.0);
+            ui.label(RichText::new("Read, organize, edit, comment, fill, protect and export PDFs — offline, in pure Rust.").color(theme::muted(app.dark)));
+            ui.add_space(30.0);
+            let width = 3.0 * 210.0 + 2.0 * 16.0;
+            ui.allocate_ui(vec2(width, 130.0), |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    if card(ui, app, "📂", "Open a PDF", "Ctrl+O, or drop a file here") {
+                        actions::request(app, ctx, Pending::Open);
+                    }
+                    if card(ui, app, "🗐", "Combine files", "Merge several PDFs into one") {
+                        actions::request(app, ctx, Pending::Merge);
+                    }
+                    if card(ui, app, "📄", "New blank PDF", "Start from an empty page") {
+                        actions::request(app, ctx, Pending::New);
+                    }
+                });
+            });
+            // Set-up in one line: workspace, offline mode, the manual, saved sessions.
+            ui.add_space(22.0);
+            centered_row(ui, "workspace", |ui| {
+                ui.label("Workspace");
+                let current = app.settings.workspace.clone().unwrap_or_else(|| "Everything".into());
+                for (name, what, _) in crate::state::WORKSPACES {
+                    if ui.selectable_label(current == name, name).on_hover_text(what).clicked() {
+                        app.settings.workspace = (name != "Everything").then(|| name.to_string());
+                        app.settings.save();
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            centered_row(ui, "setup", |ui| {
+                let mut off = app.settings.offline;
+                if ui.checkbox(&mut off, "Offline mode").on_hover_text("No internet connections at all (Crossref, timestamps, revocation checks, web pages)").changed() {
+                    app.settings.offline = off;
+                    glyphbind_core::net::set_offline(off);
+                    app.settings.save();
+                }
+                if ui.button("📖 User manual").clicked() {
+                    actions::open_manual(app);
+                }
+                let sessions = app.settings.sessions.clone();
+                for (name, tabs) in sessions.iter().take(3) {
+                    if ui.button(format!("🗂 {name}")).on_hover_text("Reopen this reading session").clicked() {
+                        let missing = app.restore_session(tabs);
+                        if !missing.is_empty() {
+                            app.status_message = format!("⚠ Not found: {}", missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+                        }
+                    }
+                }
+            });
+            if !app.settings.recent.is_empty() {
+                ui.add_space(30.0);
+                ui.label(RichText::new("Recent files").strong());
+                ui.add_space(6.0);
+                let mut open = None;
+                let mut forget = None;
+                // A fixed-width column, centred like the cards above; long names are cut
+                // short (the full path is in the tooltip) so they cannot widen it.
+                let col = width.min(ui.available_width());
+                ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.set_width(col);
+                    egui::Frame::none().fill(ui.visuals().faint_bg_color).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                        let inner = col - 20.0;
+                        ui.set_width(inner);
+                        for r in app.settings.recent.iter().take(8) {
+                            ui.allocate_ui_with_layout(vec2(inner, 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("×").on_hover_text("Remove from recent files").clicked() {
+                                    forget = Some(r.path.clone());
+                                }
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.label("📄");
+                                    let name = actions::display_name(&r.path);
+                                    let shown: String = if name.chars().count() > 58 { format!("{}…", name.chars().take(57).collect::<String>()) } else { name };
+                                    let link = egui::Label::new(RichText::new(shown).strong().color(ui.visuals().hyperlink_color)).sense(Sense::click());
+                                    let resp = ui.add(link).on_hover_text(r.path.display().to_string());
+                                    if resp.hovered() {
+                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    }
+                                    if resp.clicked() {
+                                        open = Some(r.path.clone());
+                                    }
+                                    let folder = r.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                                    ui.add(egui::Label::new(RichText::new(format!("page {} · {folder}", r.page)).small().color(theme::muted(app.dark))).truncate());
+                                });
+                            });
+                        }
+                    });
+                });
+                if let Some(p) = forget {
+                    app.settings.forget(&p);
+                    app.settings.save();
+                }
+                if let Some(p) = open {
+                    actions::open_recent(app, ctx, p);
+                }
+            }
+            ui.add_space(36.0);
+            ui.label(RichText::new("What you can do").strong());
+            ui.add_space(6.0);
+            // Left-aligned in the same centred column as the recent files.
+            let col = width.min(ui.available_width());
+            ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(col);
+                egui::Grid::new("what_you_can_do").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
+                    for tool in &Tool::ALL[1..] {
+                        ui.label(RichText::new(format!("{}  {}", tool.icon(), tool.label())).strong());
+                        ui.add(egui::Label::new(RichText::new(tool.hint()).color(theme::muted(app.dark))).wrap());
+                        ui.end_row();
+                    }
+                });
+            });
+            ui.add_space(30.0);
+        });
+    });
+}
+
+fn organize_grid(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    let Some(overview) = app.overview.clone() else { return };
+    egui::Frame::none().inner_margin(egui::Margin::symmetric(16.0, 10.0)).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{} pages", overview.page_count)).strong());
+            ui.label(
+                RichText::new("Click to select · Ctrl/Shift-click for several · drag to reorder · double-click to open · Del deletes")
+                    .small()
+                    .color(theme::muted(app.dark)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(egui::Slider::new(&mut app.grid_scale, 0.45..=1.6).show_value(false).text("Size")).on_hover_text("Smaller thumbnails show more pages at once (Ctrl + mouse wheel also works)");
+            });
+        });
+    });
+    // Ctrl + wheel over the grid resizes the thumbnails.
+    if ui.rect_contains_pointer(ui.max_rect()) {
+        let (zoom, wheel) = ui.input(|i| (i.modifiers.command, i.raw_scroll_delta.y));
+        if zoom && wheel != 0.0 {
+            app.grid_scale = (app.grid_scale * if wheel > 0.0 { 1.1 } else { 1.0 / 1.1 }).clamp(0.45, 1.6);
+        }
+    }
+    app.thumbs.poll(ctx);
+    let s = app.grid_scale;
+    let cell = vec2(THUMB_W * s + 2.0 * PAD, PAD + THUMB_H * s + LABEL_H);
+    let cols = ((ui.available_width() - 24.0) / cell.x).floor().max(1.0) as usize;
+    let rows = overview.pages.len().div_ceil(cols);
+    ScrollArea::vertical().id_salt("organize").auto_shrink(false).show_rows(ui, cell.y, rows, |ui, range| {
+        for row in range {
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                for info in overview.pages.iter().skip(row * cols).take(cols) {
+                    thumb_cell(ui, app, info, cell, false);
+                }
+            });
+        }
+    });
+}
+
+
+/// Open documents as tabs (shown when more than one is open).
+fn tab_bar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    if app.tabs.len() < 2 {
+        return;
+    }
+    let mut switch = None;
+    let mut close = None;
+    let mut dropped = None;
+    egui::Frame::none().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(6.0, 3.0)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        egui::ScrollArea::horizontal().id_salt("tabs").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for i in 0..app.tabs.len() {
+                    let active = i == app.active_tab;
+                    let (name, dirty, path) = match &app.tabs[i] {
+                        Some(t) => (t.name(), t.session.dirty, t.session.path.clone()),
+                        None => (app.file_name(), app.is_dirty(), app.session.as_ref().and_then(|s| s.path.clone())),
+                    };
+                    let label = format!("{}{}", if dirty { "● " } else { "" }, if name.chars().count() > 32 { format!("{}…", name.chars().take(31).collect::<String>()) } else { name.clone() });
+                    let tip = path.map(|p| p.display().to_string()).unwrap_or_else(|| "Not saved yet".into());
+                    let resp = ui.selectable_label(active, RichText::new(label).strong()).on_hover_text(format!("{tip}
+(drop page thumbnails here to copy them to the end of this document)"));
+                    if resp.clicked() {
+                        switch = Some(i);
+                    }
+                    // Page thumbnails dragged from the sidebar: copied into this tab.
+                    if !active {
+                        if resp.dnd_hover_payload::<u32>().is_some() {
+                            ui.painter().rect_stroke(resp.rect.expand(2.0), 4.0, egui::Stroke::new(2.0_f32, crate::theme::accent(app.dark)));
+                        }
+                        if let Some(p) = resp.dnd_release_payload::<u32>() {
+                            dropped = Some((i, *p));
+                        }
+                    }
+                    if ui.small_button("×").on_hover_text(format!("Close {name}")).clicked() {
+                        close = Some(i);
+                    }
+                    ui.separator();
+                }
+            });
+        });
+    });
+    if let Some((tab, page)) = dropped {
+        let pages = if app.selection.contains(&page) { app.target_pages() } else { vec![page] };
+        app.status_message = match app.copy_pages_to_tab(tab, &pages) {
+            Ok(m) => m,
+            Err(e) => format!("⚠ {e}"),
+        };
+    }
+    if let Some(i) = switch {
+        app.switch_tab(i);
+    }
+    if let Some(i) = close {
+        app.switch_tab(i);
+        actions::request(app, ctx, crate::state::Pending::Close);
+    }
+}
+
+/// Reflow: the current page's text as paragraphs that wrap to the window, sized by the
+/// zoom, with page buttons. Images and layout are left out.
+fn reflow_view(ui: &mut egui::Ui, app: &mut GlyphbindApp) {
+    let key = (app.doc_serial, app.edits, app.selected_page);
+    if app.reflow.as_ref().map(|r| r.0) != Some(key) {
+        let paras = app.session.as_ref().map(|s| glyphbind_core::text::reflow_paragraphs(&s.document, app.selected_page)).unwrap_or_default();
+        app.reflow = Some((key, paras));
+    }
+    let size = (15.0 * app.zoom).clamp(9.0, 40.0);
+    let total = app.page_count();
+    let mut go = None;
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        if ui.add_enabled(app.selected_page > 1, egui::Button::new("◀ Previous page")).clicked() {
+            go = Some(app.selected_page - 1);
+        }
+        ui.label(format!("Page {} of {total} · reflowed text (images and layout left out)", app.selected_page));
+        if ui.add_enabled(app.selected_page < total, egui::Button::new("Next page ▶")).clicked() {
+            go = Some(app.selected_page + 1);
+        }
+    });
+    ScrollArea::vertical().id_salt(("reflow", app.selected_page)).auto_shrink(false).show(ui, |ui| {
+        let width = ui.available_width().min(size * 40.0);
+        let side = ((ui.available_width() - width) / 2.0).max(16.0);
+        egui::Frame::none().inner_margin(egui::Margin { left: side, right: side, top: 12.0, bottom: 40.0 }).show(ui, |ui| {
+            ui.set_max_width(width);
+            let paras = app.reflow.as_ref().map(|r| r.1.clone()).unwrap_or_default();
+            if paras.is_empty() {
+                ui.label("No text on this page (a scanned page needs OCR first).");
+            }
+            for (text, heading) in paras {
+                let rich = egui::RichText::new(text).size(if heading { size * 1.3 } else { size });
+                ui.add(egui::Label::new(if heading { rich.strong() } else { rich }).wrap());
+                ui.add_space(size * 0.6);
+            }
+            if let Some(p) = (app.selected_page < total).then_some(app.selected_page + 1) {
+                if ui.button("Next page ▶").clicked() {
+                    go = Some(p);
+                }
+            }
+        });
+    });
+    if let Some(p) = go {
+        app.select_page(p);
+    }
+}

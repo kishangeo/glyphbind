@@ -1,0 +1,978 @@
+# Glyphbind User Manual
+
+Author: Kishan Tiwari (kishantiwari@iitkgp.ac.in)
+
+Glyphbind is a PDF editor for research documents. This manual explains every part of
+the program: reading, editing, commenting, forms and signatures, scans and OCR,
+measurement on images, the paper library, references, export, print production and
+the command-line tool.
+
+## 1. Getting started
+
+### 1.1 Opening documents
+
+- **File → Open** (Ctrl+O), or drag a PDF onto the window.
+- **File → Open recent** lists the last twelve files; the start screen shows the last eight.
+  A file that has been moved or deleted is removed from the list.
+- Each file reopens at the page and zoom where you left it.
+- Opening a second file adds a **tab**; the first stays open (see 1.4).
+- Several PDFs selected in Explorer and opened together open one tab each.
+
+To open PDFs from Explorer with Glyphbind, choose **Help → Add Glyphbind to "Open with" for PDFs**.
+Then right-click a PDF → **Open with** → **Glyphbind**, and tick "Always use this app" if you want
+it to be the default. The registration is for your Windows account only and can be undone
+with **Help → Remove from "Open with"**.
+
+**This manual is built into Glyphbind.** **Help → User manual** (F1) opens it in a tab;
+**Help → Search the user manual** (Shift+F1) finds a word or phrase in it and opens the manual
+at the page you pick, with the matches highlighted; **Help → Save the user manual as PDF** puts
+a copy wherever you like. In the command palette (Ctrl+K), typing a topic such as "redact"
+also lists the manual's sections about it.
+
+### 1.2 The window
+
+| Area | What it is |
+|---|---|
+| Menu bar | File, Edit, View, Tools, Help |
+| Toolbar | Open, save, undo/redo, page navigation, zoom, view modes, select, measure, read aloud, rotate, your pinned buttons, and the search box |
+| Tool rail (left edge) | The tools: Read, Measure, Library, Organize, Edit, Comment, Fill & Sign, Redact, Protect, Compare, Scan & OCR, Certificates, Batch, Print Production, Optimize, Export, Inspect |
+| Side panel | Page thumbnails, bookmarks, attachments, comments and search results (tabs at its top) |
+| Tool panel (right) | The options of the tool chosen in the rail |
+| Status bar | Messages, PDF version, page size, zoom; while work runs in the background, "N running" lists each job and how long it has run (a batch run can be cancelled there) |
+
+Hover over any button to see its name.
+
+### 1.3 Saving
+
+- **File → Save** (Ctrl+S) and **Save as** (Ctrl+Shift+S). Glyphbind writes the new file first
+  and then replaces the old one, so a failed save never leaves a half-written file.
+- A **●** before the file name (title bar and tab) means there are unsaved changes.
+- **File → Print** (Ctrl+P) opens the Windows print dialog: choose the printer, the pages and
+  the number of copies. Glyphbind draws the pages itself (up to 300 dpi), including unsaved
+  edits, highlights and notes; pages larger than the paper are shrunk to fit.
+- **Ctrl+K** opens the command palette: type part of any command or tool name ("measure",
+  "two pages", "grayscale") and press Enter.
+- **View → Offline mode** stops Glyphbind from connecting to the internet at all. Reference
+  lookups, timestamps, online revocation checks, OCR language downloads and web pages are then
+  refused with a message; everything else works as usual.
+- **Undo / Redo**: Ctrl+Z / Ctrl+Y (the last 30 steps; fewer for very large files, at least 3, so that undo copies stay under about 1.5 GB of memory).
+  **Edit → History** lists the steps, newest first: click one to go back to just before it
+  (undone steps stay listed above "now" and can be redone the same way).
+- **Autosave**: every two minutes unsaved changes are copied to a recovery folder. If
+  Glyphbind or Windows stops unexpectedly, the next start offers **Recover** or **Discard**.
+  Recovered work opens as unsaved changes; the original file is untouched until you save.
+
+### 1.4 Tabs
+
+- Every open document has a tab above the page. Click a tab to switch; **×** closes it.
+- Ctrl+Tab / Ctrl+Shift+Tab move between tabs; Ctrl+W closes the current tab.
+- Each tab keeps its own page, zoom, undo history, measurements and search results.
+- Opening a file that is already open switches to its tab.
+- Closing a tab or quitting asks about every tab with unsaved changes.
+
+## 2. Reading
+
+**Layers** (◫ tab in the left panel): documents with layers (optional content) list them here.
+Untick a layer to hide it; this is saved as how the document opens. **Flatten layers** keeps
+what is shown as ordinary content and removes hidden layers' content.
+
+### 2.1 Views and zoom
+
+**Page colours** (View menu): Sepia, Yellow on black, Green on black or White on blue, for
+easier reading. Text and drawings take those colours (images become two-tone). Night reading
+overrides it. The choice is remembered.
+
+**Reflow** (View → Reflow) shows the page's text as paragraphs that wrap to the window, in
+reading order (columns one after the other), with words hyphenated at line ends joined again
+and headings set larger. Zoom changes the text size. Images and layout are left out. Use it to
+read on a narrow window or a small screen.
+
+**Full screen** (View → Full screen, Ctrl+L) shows one page at a time on black, for
+presenting. Next page: →, ↓, Space, Enter, Page Down or a click. Previous page: ←, ↑,
+Backspace, Page Up or a right-click. Home and End go to the first and last page; Esc leaves.
+Pages play the transitions set for them (Organize → Page transitions) and move on by
+themselves when a page has a time set.
+
+- **View** menu: Single page, Continuous scroll, Two pages, Text layer only.
+- Zoom: Ctrl++ / Ctrl+-, Ctrl+mouse wheel, the zoom box on the toolbar, Fit width,
+  Fit page (Ctrl+0), Actual size (Ctrl+1).
+- Pages: ← / → or Page Up / Page Down, Home / End, or type a number in the page box.
+- **Night reading** (View menu or right-click on a page): light text on dark pages. Images are
+  inverted too. Glyphbind remembers the choice.
+- **Light / dark theme**: the ☀ button at the top right, or View menu.
+- **Read page aloud** (🔊): reads the current page with Windows' voice; click again to stop.
+  **Read to end of document** reads from the current page on; while reading, **Pause** and
+  **Resume** are in the View menu.
+
+**View → Reading tools → Loupe** magnifies the spot you click (2–10 × the page view), rendered sharp rather than
+enlarged pixels, in a small window: useful for fine detail in micrographs and maps. **View → Reading tools →
+Pan & Zoom window** (single-page view) shows the whole page with the visible part outlined in
+red; click or drag in it to move, ➖ ➕ to zoom. **View → Reading tools → Automatically scroll** glides down
+the document in the continuous view at the speed you set; Esc stops it.
+
+**View → Reading tools → Grid and pointer position** draws lines every so many millimetres (10 mm unless
+you change it) and shows where the pointer is on the page, in millimetres from the top-left
+corner. **View → Reading tools → Snapshot** (also in Edit → Images): drag over any area, such as a figure, a
+micrograph or a table, and it is copied as a 300 dpi picture to paste into Word, PowerPoint
+or an image editor.
+
+### 2.2 Selecting and copying text
+
+- With no tool chosen, **drag over text** to select it. The selection follows reading order,
+  so a drag that continues past the end of a column carries on in the next column.
+- **Ctrl+C** copies. A click on the page clears the selection.
+- A small **floating toolbar** appears over the page (it does not move the page):
+  copy, highlight, underline, strike out, highlight with a note, find in document,
+  mark for redaction, and **Replace…**.
+- **Right-click** on a page for the same actions plus: select all text on the page, copy the
+  page's text, add a sticky note at that spot, zoom, fit width, rotate the page, measure,
+  night reading. The floating toolbar can be switched off at the bottom of this menu.
+- Scanned pages have no text until OCR has been run (section 6).
+
+### 2.3 Searching
+
+Search options: **Whole words**, **Match case**, and also searching **Bookmarks** and
+**Comments** (their hits are listed first), and **Attachments** (attached PDFs and text
+files; a hit names the file and its page).
+
+- Type in the search box (Ctrl+F) and press Enter. Results are listed in the side panel's
+  search tab and highlighted on the page.
+- To search all your PDFs at once, use the Library (section 9).
+
+### 2.4 Clickable citations
+
+In papers with a reference list, point at a citation such as "[12]", "(27, 28)" or
+"Sharp et al. 1999": it is underlined and the full reference appears. Click to jump to the
+reference (outlined for a few seconds); **↩ Back to page N** returns.
+
+Works for numbered and author–year styles. Citations broken across two lines in author–year
+papers are not found; documents over 400 pages are not scanned.
+
+## 3. Customizing the toolbar
+
+Anything you use often can get its own toolbar button:
+
+- **Right-click** a tool in the left rail, an entry in the File / Edit / View menus, or a tool
+  button inside a panel (Highlight, Sticky note, Measure length…) → **📌 Add to toolbar**.
+- The pinned buttons appear after the built-in ones. **Drag** a pinned button to move it;
+  **right-click** it to move it left or right or remove it.
+- **View → Customize toolbar…** (or right-click an empty part of the toolbar) lists every
+  command by group with tick boxes; the left column shows your toolbar in order.
+
+## 4. Measuring (SEM / BSE images, maps)
+
+Open the **Measure** tool (rail, or 📏 on the toolbar).
+
+1. **Find scale bar** (quickest): Glyphbind looks for a label such as "50 µm" (in the page's
+   text, or read from the micrograph with Tesseract) and the bar next to it, outlines what it
+   found in green on the page and lists it with the value filled in. **Check the value against
+   the figure**, correct it if needed, and press **Use**. A value read from an image is only
+   offered when two readings agree and it is a usual scale value (1, 2, 2.5, 3, 4 or 5 × a
+   power of ten); labels it cannot read reliably are skipped rather than guessed, so some bars
+   (very small data-bar text, for example) still need step 2.
+2. **Calibrate** by hand: type the length written on the scale bar, e.g. `50 µm`, `0.5 mm`, `200 nm`,
+   press **📐 Calibrate** and drag along the scale bar from end to end. Zoom in first; hold
+   **Shift** to keep the line straight.
+3. **Length**: drag across a feature.
+4. **Area**: click around an outline, then press **Finish**. Areas also give the perimeter and
+   the equivalent-circle diameter.
+
+Every page has its own scale (images often differ in magnification); **Use on all pages**
+applies one scale everywhere. Without a scale, values are millimetres on the page.
+
+The panel lists all measurements and a summary such as
+"Lengths (µm): n = 24, mean 3.2 ± 0.8 (1σ), median 3.1, range 1.9–5.0".
+**📋 Copy as CSV** gives a table for Excel or Origin. **📌 Save as comments** puts the
+measurements in the PDF as measurement comments: dimension lines and outlined areas with their
+value and scale, which Acrobat lists with its own measuring tools.
+
+**Geospatial maps.** On a geo-registered map, the pointer shows latitude and longitude, and
+Measure gives great-circle distances (km or m) and areas on the Earth. Maps are geo-registered
+either as ISO 32000 viewports or in the older OGC LGIDict form. **Find location** (type
+`21.27, 78.58` or `21°16'N 78°35'E`) goes to that place on the map. **Register a map**: for a
+north-up map whose corner coordinates you know, type the top-left and bottom-right corners and
+drag over the map area. Acrobat and GIS programs read it the same way. Geographic
+(latitude/longitude), UTM and Transverse Mercator maps are supported (the datum is taken as
+WGS 84). Other projections, such as Lambert or Albers, are not.
+
+## 5. Organizing, editing and commenting
+
+### 5.1 Organize
+
+Page thumbnails in a grid: drag to reorder; select (Ctrl+A for all) and rotate, delete
+(Delete key), extract, split, insert pages from another file, a blank page or the scanner,
+replace pages, crop, page labels (i, ii, 1, 2 …) and Bates numbers.
+
+**Split** works three ways: every n pages, by file size (each file at most so many MB; a
+single larger page gets a file of its own), or at the top-level bookmarks (one file per
+chapter, named after it, with any pages before the first chapter in a "front" file).
+
+**Clean up pages** (Organize panel):
+- **Remove blank pages**: pages with no text and almost no ink (scanner dust is ignored).
+- **Turn sideways and upside-down pages**: Tesseract reads which way the text runs (300 dpi,
+  only when it is sure). On a test with one page sideways and one upside down, exactly those two
+  were turned.
+- **Split at separator sheets**: a page with a QR code saying "split", or a blank page, divides
+  a scanned batch into separate documents.
+- **Cut pages into** n across × m down (2 × 1 splits scanned two-page spreads), **One long
+  page**, and **Fit to A4 / Letter**. These open as a new document.
+
+**Page templates**: make the current page a hidden template, then add copies of it wherever
+needed (a continuation sheet of a form). **Import a page as a layer…** draws another PDF's
+page on this one as a layer you can show or hide in the Layers panel.
+
+**Print layouts** (in the Organize panel) make a new PDF to print:
+- **Pages per sheet**: for example 2 across × 1 down, or 2 × 2, with an optional frame. The
+  sheet turns to landscape when the grid is wider than tall.
+- **Booklet**: pairs of pages ordered for saddle stitching. Print it double-sided, flipping on
+  the short edge, and fold the stack.
+- **Poster**: each page enlarged (for example 200 %) over A4 or Letter tiles that overlap by a
+  little, each tile labelled with its row and column.
+
+Comments and filled-in fields are drawn into the layout.
+
+**Page transitions** (at the bottom of the Organize panel): the effect used when the selected
+pages appear in full-screen mode. The effects are Fade, Dissolve, Wipe, Push, Cover, Uncover,
+Split, Box, Blinds, Glitter and Fly. Set a direction and duration, and optionally a time
+after which the next page comes up. Acrobat plays the same transitions. Glyphbind draws
+Dissolve and Glitter as a fade.
+
+### 5.2 Edit
+
+- **Replace text**: select text, open **Replace…** on the floating toolbar, type the new text,
+  press **Replace**. Glyphbind writes it in the document's own font when that font already
+  contains every letter; otherwise in Helvetica.
+- **Replace paragraph** rewraps the new text to the paragraph's width and line spacing. If the new
+  text is longer, it is set slightly smaller (down to 60 %) so it does not run into the text below;
+  the status bar says how much.
+- **Images**: select, move, resize, replace, delete, save; save all images of the document.
+- **Links**: the web links of the document are listed (click a page number to go there);
+  **Remove all links** deletes every link.
+- **Add**: text, images, links (to a web address or a page), video and sound clips,
+  watermarks, headers and footers.
+- **🔗 Link web addresses, DOIs and e-mails** makes every address printed in the text
+  clickable: web addresses, DOIs (to https://doi.org/…) and e-mail addresses. Addresses broken over two
+  lines, as in reference lists, are joined. Text that already has a link is left alone.
+
+**Images** (Edit → Images on the page): besides replace, save and delete, a selected image can
+be flipped (⇔ ⇕) or turned a quarter (⟲ ⟳) about its centre.
+
+**👁 Preview** (beside Recolour, Watermark and Downsample): the current page before and after,
+in a window with a slider that wipes between them; nothing changes until you apply it.
+
+**Overlay, colours, pictures** (Edit panel): **Overlay a PDF / Underlay a PDF** puts another
+PDF's pages over or under every page (letterhead, form background, a draft layer). **Invert
+colours**, or **Recolour** all text and drawing in one colour on another (high contrast).
+**Remove all pictures**, and **Make it look scanned** (a copy of slightly turned, grainy page
+pictures, for offices that insist on "a scan").
+
+### 5.3 Comment
+
+**Articles** (Bookmarks panel → Articles): an article is a chain of boxes, column to column and
+page to page, that readers follow in order. Click a part to go to it, 🗑 to delete an article,
+or type a title and **Draw a new article…**: drag a box around each part in reading order,
+then **✔ Finish**. Acrobat follows the same threads.
+
+**Destinations** (Bookmarks panel → Destinations): named places that links and other documents can
+point to. Add one at the current page, click one to go there, or 🗑 delete it.
+
+**⌫ Pencil eraser** (Comment → Drawing): drag across a pencil drawing to rub out that part.
+Strokes are split where you cut them. A drawing with nothing left is removed.
+
+**📎 Attach a file as a comment**: pick any file (a spreadsheet of data, a spectrum, an
+image), then click where its paper clip should go. The file travels inside the PDF. It is
+listed in the attachments panel with its page, where 💾 saves it and 🗑 removes it.
+
+**Export comments (FDF)…** saves just the comments in a small FDF file (Acrobat's format) to
+send back to the author. **Import comments…** takes an FDF file or a reviewer's copy of the PDF
+and adds their comments on the right pages, skipping ones already there. Command line:
+`glyphbind comments paper.pdf --export notes.fdf` and `--import notes.fdf --output out.pdf`.
+
+In the comment list, each comment has a **Status** menu (Accepted, Rejected, Cancelled,
+Completed, None) and a ☐ / ☑ check mark, saved in the file the way Acrobat does. Filter the
+list by type, reviewer and status, or show only unchecked comments. **Summarize comments…**
+saves a PDF listing every comment page by page with author, date and status.
+
+Stamps include SIGN HERE, INITIAL HERE, WITNESS, RECEIVED, ACCEPTED, REJECTED and REVISED. With *Add my name, date and time*, the comment author's name and the local time are printed under the stamp (a dynamic stamp).
+
+**Spelling** (Edit → Check spelling, or F7) opens at the top of the Comment tool. It uses the
+spelling dictionaries built into Windows: the same ones as Word and Edge, including words you
+added there. The language is your Windows language (e.g. en-IN), and you can choose another. It
+checks comments and form fields, and the page text when *Also the page text* is ticked. In the
+page text, words hyphenated across lines or columns are joined, and these are skipped: parts of
+web and e-mail addresses, formula-like words (MgSiO3), capitalised words (names, places) unless
+you include them, and words broken by ligatures the font does not decode. Click a word to see
+it on the page. A suggestion button corrects a comment or field. **Add** puts the word in your
+Windows dictionary, and **Ignore** hides it. On a 13-page paper the check takes about 3 seconds.
+
+Sticky notes, text boxes, callouts, highlight / underline / strike-out, freehand drawing,
+rectangles, ellipses, lines, arrows, polygons, clouds, insert marks, stamps (standard or
+your own image) and replies. The side panel's comment tab lists all comments.
+
+- **Merge reviewers' comments**: import the comments from reviewers' copies.
+- **Comment list (.csv)** and **Flatten** (burn comments into the page).
+- **Export → Reading notes** writes all highlights with the text they mark (section 10).
+
+## 6. Scans and OCR
+
+**Straighten a photographed page** (Scan & OCR tool): for a page photographed at an angle.
+**Find the sheet** detects it against a darker background and flattens it into a rectangle.
+**Click 4 corners** lets you click top-left, top-right, bottom-right, bottom-left yourself. The
+text layer is dropped, so recognise the text again afterwards.
+
+**Check recognised text** (Scan & OCR tool) reads the pages again and lists the words
+Tesseract was unsure of (below a confidence you choose, 70 % by default). Click one to see it
+on the page, type the correct word and press ✔. The hidden text layer is corrected and the scan
+image stays as it is. On a scanned 1994 Meteoritics paper, the doubtful words were mostly
+mineral formulas and the page header.
+
+The **Scan & OCR** tool:
+
+- **Scan** from a scanner (Windows WIA), as a new document or inserted pages.
+- **Straighten** skewed scans and **clean up** (whiten the background, remove specks).
+- **Recognize text (OCR)** with Tesseract, so scanned pages can be searched, selected and
+  copied. The page image is not changed; an invisible text layer is added over it.
+  Several pages are recognised at the same time.
+
+### 6.1 Languages
+
+- Tick every language that appears on the pages. With more than one, Glyphbind puts the
+  other language before English, because Tesseract relies mostly on the first one.
+- **⬇ Add a language…** downloads one (1–5 MB) from the Tesseract project: German, French,
+  Russian, Spanish, Italian, Portuguese, Dutch, Polish, Czech, Swedish, Ukrainian, Turkish,
+  Greek, Latin, Chinese (simplified and traditional), Japanese, Korean, Hindi, Bengali,
+  Arabic, Persian. **×** removes a downloaded language.
+- Without the right language, letters such as ä, ß or Cyrillic come out wrong.
+
+OCR needs Tesseract: `winget install UB-Mannheim.TesseractOCR`.
+
+## 7. Forms, signatures and security
+
+### 7.1 Fill & Sign
+
+Fill text fields, check boxes, radio buttons and lists; create fields; import and export
+form data (XFDF); draw a signature.
+
+**Barcode field** (Fill & Sign → Create fields): choose QR code, Data Matrix or PDF417 (a wide, flat code; drag out a wide box), then drag out the field. With no text typed, the code
+holds every field's name and value and is redrawn whenever the form is filled, so a returned
+paper copy can be read back with a scanner or phone. With text (a DOI, a web address) it holds
+that text. **Arrange fields**: tick fields, then align them (left, right, top, bottom, centre),
+space them evenly, or give them the same width or height as the first one ticked.
+
+**Date field** and **Image field** (Create fields): a date field accepts a date typed in
+any usual way (30/11/2025, 2025-11-30, 30 Nov 2025) and writes it in its pattern, chosen
+under Field format. It refuses dates that do not exist. An image field is a button that shows
+a picture: **Choose image…** next to it in the field list puts a PNG or JPEG in it, fitted to
+the box. In Acrobat, clicking it asks for a picture.
+
+**🔍 Detect form fields** (Create fields) finds the places to fill in on a flat form and
+creates named fields there. It finds fill-in lines and underscores, empty boxes, table cells
+with the label printed at the top, check boxes (named after the text beside them), "$" amount
+cells, and rows of digit boxes (one comb field). It works on the selected pages, or all pages.
+On four IRS forms it found about four in five of the real fields. Check the result: an empty
+table cell on an instruction page also becomes a field.
+
+**Tab order** (Fill & Sign): the order Tab moves through the fields on every page is by
+row, by column, by structure (tags), or the order the fields were added.
+
+**Field properties** (as in Acrobat's Properties dialog): choose a field and set its tooltip
+(also read by screen readers), read-only, required, multi-line (text wraps), a character
+limit, alignment, font size (0 fits the box), border and fill colours, and a default value.
+**Apply** redraws the field. Command line: `form --prop "Notes=multiline:yes"`.
+
+**JavaScript.** Forms written for Acrobat run their scripts in Glyphbind:
+custom calculation, validation, keystroke and format scripts, document-level scripts, and
+buttons with JavaScript actions (**▶ Click** in the field list). Scripts can use
+`this.getField("name").value`, `event.value` / `event.rc`, `app.alert`, `util.printf`,
+`util.printd`, `resetForm`, `AFSimple_Calculate`, `AFNumber_Format`, `AFRange_Validate` and the
+other AF functions. They run in a built-in engine (Boa) with a limit on runaway loops, and see
+only the form's fields, so they cannot reach your files or the network. Under **Field format
+and calculation**, **Custom script** sets a field's own calculation. The **JavaScript** section
+lists and edits document scripts and has a **Console**: type a script, press **▶ Run**, and see
+its output. Changes it makes to fields are kept. Scripts can also show or hide fields (`display.hidden`,
+`display.visible`), make them read-only or required, and a check box's own action runs when
+you tick it, so dynamic forms behave as in Acrobat.
+
+**Field format and calculation**: choose a text field and set its format. Formats are
+**Number** (decimals, currency symbol, thousands separator), **Percentage**, or **Date**
+(dd/mm/yyyy, mmm d, yyyy, yyyy-mm-dd HH:MM…). Set its calculation: **Sum**, **Product**,
+**Average**, **Minimum** or **Maximum** of ticked fields, or an **Expression** such as
+`price * qty + shipping`. Calculated fields update whenever a field is filled. **Calculation
+order** lists them top to bottom. Move a field below the fields it uses, as in Acrobat's
+"Set field calculation order". These are stored as Acrobat's own form scripts
+(AFNumber_Format, AFDate_FormatEx, AFSimple_Calculate, simplified field notation), so the
+form works the same in Acrobat. Glyphbind works them out itself and runs no other JavaScript.
+
+**Duplicate a field across pages**: choose a field and the pages (e.g. a sample ID on every
+page); the copies are the same field, so they always show the same value.
+
+**Merge filled forms into a spreadsheet…** (Form data) takes the returned copies of a form
+and writes one row per file and one column per field (.xlsx or .csv).
+
+For paper forms without fields, choose a mark (✔ check mark, ✖ cross, ● dot, ◯ circle or
+— line), its size and colour, then **Click to place the mark** and click on the page.
+
+**🔓 Unlock read-only fields** clears the read-only flag of every field.
+
+**Highlight fields** tints every form field on the page (required ones outlined in red).
+**🧹 Clear form** puts every field back to its default value, or empties it; on the command
+line, `glyphbind form in.pdf --clear --output out.pdf`.
+
+**Document actions** (Fill & Sign → JavaScript): scripts for Document Will Close, Will Save,
+Did Save, Will Print and Did Print, as Acrobat's Set Document Actions. **Page actions** set
+scripts for when the current page opens or closes (Acrobat's Page Properties → Actions). Glyphbind stores them
+for Acrobat and other readers. It does not run them itself.
+
+### 7.2 Certificates (digital signatures)
+
+- Create a digital ID, or import a .pfx / .p12 file; export your ID.
+- Sign visibly or invisibly; add a trusted timestamp. A file that is unchanged since
+  opening is signed by appending, so earlier signatures stay valid.
+- **Certify as the author** (before anyone else signs) and choose what is allowed afterwards:
+  *no changes*, *filling in forms and signing*, or *forms, signing and commenting*. Changes
+  outside that level show the certification as broken. At *no changes*, Glyphbind also refuses
+  to add further signatures. Acrobat shows such a file as certified (blue ribbon).
+- Opening a signed file shows a bar: valid, changed after signing, trusted or not.
+- **Signature field (to sign later)** (Fill & Sign → Create fields) places an empty signature
+  field, e.g. for an examiner. The Certificates tool lists empty signature fields, and
+  **✍ Sign "…"** signs in that field with your digital ID.
+- **View signed version** (for a signature followed by later changes) opens the document
+  exactly as it was signed, in a new tab. **Compare with current** lists the text changed
+  since. **Clear all signatures** removes the signatures but keeps empty signature fields to
+  sign again.
+- Trust list, Windows' certificate authorities, revocation checks (asks the certificate authority's OCSP
+  service, else downloads its revocation list), and issuing IDs for
+  colleagues from your own ID.
+- **Add long-term validation data…** saves a copy of a signed file with each signer's
+  certificate chain and the signed revocation answers stored inside it (PAdES-LTV). The
+  signatures stay valid, and **Check revocation** can then answer from the file itself:
+  offline, and years later when the certificates have expired.
+
+**Document timestamp** (Certificates): a trusted timestamp for the whole file (RFC 3161), proving
+it existed unchanged at that moment, without anyone signing it. Glyphbind checks such timestamps
+too, including timestamp servers that sign with elliptic-curve (ECDSA) keys.
+
+**Digital IDs in Windows (store, smart card)** → **Show them** lists the IDs Windows keeps,
+including smart cards and USB tokens, and **Sign…** signs with one. The private key never leaves
+Windows, which asks for the card's PIN itself. On the command line: `glyphbind store-ids` and
+`glyphbind sign in.pdf out.pdf --store "Your Name"`.
+
+### 7.3 Protect and Redact
+
+- **Protect**: AES-256 passwords and permissions; remove hidden information (scripts,
+  metadata, attachments).
+- **Security policies** (top of the Protect tool): save the password settings or the
+  certificate recipients, with their permissions, under a name. **Apply** then protects any
+  document the same way in one click. Saved passwords are encrypted by Windows for your account
+  only, never written as plain text. With *Save passwords* unticked, the policy uses the
+  passwords you type each time. Policies are kept in `%APPDATA%\Glyphbind\policies.json`. They
+  are also offered as Batch steps (`policy=NAME` in a recipe), and from the command line as
+  `protect --policy NAME`, `policies`, `policy-add` and `policy-remove`.
+- **Encrypt with certificates** (Protect tool): instead of sharing a password, add the people
+  who may open the file. Use **Add my ID** and **Add certificate files…** for colleagues' .cer
+  files. Each of them opens the file with their own digital ID; the permissions above apply to
+  them. Add your own ID, or you cannot open the saved file yourself. When you open such a file,
+  a *Digital ID required* window asks for your .pfx and its password.
+- **Redact**: mark text (select it → Mark for redaction) or areas, then **Apply**. The text
+  and images under the marks are removed from the file, not just covered.
+- **Text on boxes**: print a code on every redacted area, e.g. a U.S. FOIA exemption
+  ((b)(6)) or Privacy Act code from the **Codes** list, or any text you type. It is sized to
+  fit each box.
+- **Search & Redact**: choose a pattern (e-mail addresses, phone numbers, credit card numbers,
+  social security numbers, dates, web addresses, DOIs, or your own regular expression) and press
+  **Mark all**. Every match on every page is marked. Check the marks (click one to go to its page,
+  × to drop it) before **Apply**. Card numbers must pass the card checksum. Number patterns are
+  skipped when they are part of a longer run of numbers, so page ranges and ISSNs in a reference
+  list are not taken for phone numbers.
+
+## 8. Compare
+
+**Save report…** writes an HTML summary of every changed line (removed in red, added in green).
+
+Compare two versions: a text comparison page by page (added and removed lines) and a
+visual comparison that overlays the pages and marks the pixels that differ.
+
+## 9. Library: search all your PDFs
+
+The **Library** tool keeps a full-text index of a folder and all its subfolders.
+
+1. **Choose folder…**, then **Build index**. The first run reads every PDF (about 6 minutes for
+   3,000 papers); later **Update index** only reads new or changed files.
+2. **Search**: every word must appear; put a phrase in "quotes". Results show the file, the
+   page of the first match and a snippet. Click a result to open it at that page with the
+   words highlighted.
+3. **Find duplicates**: identical files, files with the same DOI or the same text, and PDFs
+   that contain another paper in full (binders). Nothing is deleted; **📂** shows a file in
+   Explorer.
+
+Files over 250 MB are indexed by name and checksum only (reading them needs more memory
+than most PCs have free). Scanned PDFs need OCR before their text can be found.
+
+## 10. Export
+
+- **XML…** writes XML 1.0 following the document's tags (one element per tag, with its text
+  and alternate text). An untagged document gives one part per page with its paragraphs.
+- **Tables on this page: Copy as Markdown / Copy as LaTeX (booktabs)** (Export panel); on the
+  command line, `glyphbind tables paper.pdf tables.md` or `tables.tex`.
+- **CBZ comic…, EPUB e-book…, Slide-show video…**: pages as pictures in a CBZ, the text as an
+  EPUB 3 e-book (by sections; passes the W3C EPUBCheck validator), or an AVI video showing each
+  page for a few seconds. **Photos on this page as pictures…** saves each photo of a scan of
+  several photos as its own picture.
+- **JPEG 2000…** saves the current page as a .jp2 image (about 20:1 compression). On the
+  command line, `convert file.pdf out.jp2 --pages 1-5` writes one image per page.
+- **File → Create PDF from XPS file…** (or open or drop an .xps file) converts XPS and OpenXPS documents (for example from
+  Windows' "Microsoft XPS Document Writer"). Text stays searchable text in the document's own
+  fonts, with gradients as real gradients.
+- **File → Create PDF from Markdown, SVG, e-mail, EPUB or CBZ…**: Markdown (with tables and
+  footnotes), SVG drawings, e-mails (.eml: headers, body, inline pictures, and attachments
+  attached to the PDF), EPUB e-books (chapters in reading order, with pictures) and CBZ comics.
+  The first four are laid out by Edge or Chrome, as web pages are. CBR comics (RAR) are not
+  read: repack them as CBZ.
+- **File → Open and repair a damaged PDF…** rebuilds a broken cross-reference table from the
+  objects in the file. **File → Rename the file from its title** names it after the title in
+  its properties, or the largest text on page 1.
+- **File → Print with options**: odd pages only, even pages only, in grayscale, or just an area
+  you drag over.
+- **File → Create PDF from clipboard…** makes a PDF of a copied picture (a screenshot, a
+  figure copied from another program) or, failing that, of copied text, wrapped on A4 pages.
+- **Web capture** (File → Create from web page): **Also capture linked pages** follows the
+  page's links 1–3 levels deep (on the same site unless you untick it, at most 50 pages). The
+  result is one PDF with a bookmark per web page.
+
+- **HTML by bookmarks…** writes one web page per section (the first bookmark level with several
+  entries), plus `index.html`, with Contents / previous / next links.
+- **File → Create PDF Portfolio…** puts any files (PDFs, spreadsheets, images, data) into one
+  PDF with a cover page listing them. Acrobat shows it as a portfolio. In Glyphbind the files
+  are in the attachments panel, where 📂 opens a PDF member in a new tab.
+
+- **TIFF…** (all chosen pages in one multi-page file), **PostScript…** and **EPS…** (the current
+  page, for layout programs) save the pages as images at the chosen resolution. **File → Send
+  by e-mail…** opens a new message in your mail program (e.g. Thunderbird or Outlook) with the
+  document attached as it is now.
+
+| Export | Result |
+|---|---|
+| Pages as PNG | Chosen resolution and pages |
+| Word, RTF, HTML, text | Text in reading order with headings |
+| Excel | The text of every page laid out in rows and columns |
+| PowerPoint | One slide per page |
+| **Tables → Excel / CSV** | Every table found in the paper, one worksheet each; numbers become numbers |
+| **Figures with captions** | Each "Fig. N" as a PNG (200 dpi), plus a Markdown file of all captions |
+| **Reading notes → Markdown / Word** | Highlights with the text they mark, notes and replies, page by page |
+| Save pages as a new PDF, split into files, PDF from images | |
+
+## 11. Inspect: properties, references and media
+
+- **Document**: file facts, Fast Web View, JavaScript, counts of bookmarks, comments and fields.
+- **Reference (DOI)**: the DOI is read from the paper. **🔍 Look up** fetches the details from
+  Crossref (only the DOI is sent). Without a DOI, **Search by title** shows candidates; press
+  **Use** on the right one. Then copy a citation, BibTeX or RIS, save a .bib file,
+  **Rename file** to `Author_Year_Journal_Title.pdf`, or **Fill document properties**.
+- **Video, sound & 3D**: lists media in the PDF; ▶ plays it, 💾 saves it.
+- **Initial view**: how the file opens in Acrobat and other viewers. You can set the
+  navigation panel (bookmarks, pages, attachments, full screen), the page layout (single,
+  continuous, two-up, cover page), the magnification and the page to open at. You can also show the
+  document title instead of the file name, and resize, centre or hide parts of the window.
+- **Accessibility full check** (top of the Inspect tool): Acrobat's 32 rules in seven
+  groups (document, page content, forms, alternate text, tables, lists, headings). Each rule
+  is passed, failed, needs a manual check, or not applicable. **Fix** sets the tab order, shows
+  the title or sets the language, and **Save report…** writes an HTML report.
+- **Tags**: the structure tree. Select a tag to go to its page, change its type (e.g. P →
+  H2), set its alternate text, or remove it (what it holds moves up to its parent).
+  **Draw boxes in reading order** (the Reading Order tool): choose a type (P, H1, Figure,
+  Table… or Artifact) and draw a box around content. What is inside becomes one tag of that
+  type, after the existing ones, so drawing boxes one after another sets the reading order.
+  **To artifact** changes a tag to an artifact. Its content stays on the page but is marked
+  as decoration that screen readers skip. Use it for page numbers, running heads and
+  ornaments.
+- **Preflight profiles**: Basic, Print (press-ready), Archive (PDF/A-like), Web and e-mail,
+  and Accessibility, each a list of checks with limits. These include image resolution, RGB,
+  spot colours, transparency, hairlines, fonts, trim box, comments, form fields, layers, title,
+  tags, language and PDF version. **Edit…** makes your own profile: tick checks, set limits and
+  warning or error. Your profiles are kept in `%APPDATA%\Glyphbind\preflight_profiles.json`.
+- **Metadata**, **preflight** and **accessibility** checks,- **Metadata**, **preflight** and **accessibility** checks, **auto-tagging** (headings,
+  paragraphs, lists, tables, figures) and alternative text for figures, document JavaScript.
+
+## 12. Print production and standards
+
+**Set page boxes**: the trim box (finished size), bleed box (artwork beyond the trim), art
+box and crop box, as margins inside the media box, for chosen pages. **Show page boxes on
+the page** draws them: trim green, bleed blue, art red, crop black. Command line:
+`glyphbind boxes in.pdf --set TrimBox=9,9,9,9 --output out.pdf`.
+
+- **Convert to CMYK** through a press profile (Coated FOGRA39 and others installed with Windows):
+  text, drawings, images and gradients. Spot colours stay as they are, because they print as their own ink.
+- **Convert to grayscale**; **ink separations** and total ink coverage against a limit, separated
+  through the chosen press profile (estimated from screen colours if none is installed).
+- **Embed fonts** the PDF uses but does not contain (from Windows' fonts, including OpenType
+  .otf fonts and font collections such as Cambria).
+- **PDF/A-2b** (archiving), **PDF/X-4** (print, with a press profile), **PDF/E-1** (engineering).
+- **Convert all spot colours to process** (Ink manager): each spot colour is printed with
+  the process inks its own definition gives (exponential, sampled, stitched and PostScript-
+  calculator tint functions are evaluated). Text and drawings are converted; images and
+  gradients drawn in spot colours keep them.
+- **Ink manager**: the spot colours (Separation / DeviceN inks, e.g. PANTONE) used in the
+  document, their process fallback and the pages that use them.
+- **Printer marks**: crop, bleed and registration marks, colour bars (C, M, Y, K, overprints, black
+  tints) and page information (file, page, date) around each page's trim box. Marks print on every
+  plate. The page grows to make room, and the TrimBox and BleedBox are set (bleed 0–10 mm, 3 mm by
+  default). Artwork beyond the bleed is hidden. Marks go on the selected pages, or every page.
+- **Fix hairlines**: line widths below a minimum (0.25 pt by default), including zero-width lines,
+  are raised to it so they do not vanish on a press.
+- **Optimize**: lossless clean-up, image downsampling, **Fast Web View** (opens page 1 first
+  over the web), and **Audit space usage**, a table of what the file's bytes are spent on (images,
+  fonts, page content, comments and fields, metadata, tags, bookmarks…).
+- **Black-and-white scans (JBIG2 / CCITT G4)** (Optimize): scanned text pages become black and
+  white, compressed with lossless JBIG2 or fax compression (CCITT Group 4), whichever is smaller
+  for each page; often 5–10 times smaller than before. On a 1992 journal scan, the 11 text
+  pages took 395 KB as JBIG2 against 539 KB as G4 (27 % less). A page counts as a
+  scanned text page when its image covers at least half the page and is mostly paper and ink;
+  photos and small pictures are left alone. Batch step `monochrome`.
+- **Grain statistics** (Measure): with three or more values, a small histogram sits under the
+  count, mean, median, spread and range.
+- **Remove invalid links and bookmarks** (Optimize): links and bookmarks that point to
+  missing pages or destinations, and named destinations nothing uses. **Content stream
+  audit** counts the drawing operations by kind.
+
+## 13. Batch processing
+
+The **Batch** tool runs the same steps over many files: remove hidden content, optimize,
+downsample images, watermark, page numbers, flatten comments, embed fonts, PDF/A,
+password, Fast Web View and OCR. Each file is written as `<name>_processed.pdf` in the folder
+you choose; the originals are never changed and a failing file does not stop the others.
+A running batch can be cancelled from the status bar ("N running" → Cancel): it stops after
+the file being processed, and the files already finished are kept.
+
+**Ready-made actions** (the first list under Steps) are Acrobat's six predefined actions:
+- **Make Accessible**: OCR, detect form fields, tag, language, tab order.
+- **Archive Documents**: embed fonts, PDF/A.
+- **Publish Sensitive Information**: redact e-mail addresses and phone numbers, remove hidden
+  information, optimize.
+- **Optimize for Web and Mobile**: downsample, optimize, Fast Web View.
+- **Optimize Scanned Documents**: OCR, optimize.
+- **Prepare for Distribution**: remove hidden information, watermark, page numbers.
+
+Pick one and adjust its steps if needed. On the command line, use
+`glyphbind batch --action "Make Accessible" --out-dir out *.pdf`. Recipes can also use the steps
+`tag=en`, `detect-fields` and `redact=email` (or phone, card, ssn, date, url, doi).
+
+**Save recipe…** writes the steps to a text file, one per line, so the same steps can be
+loaded again later (**Load recipe…**) or run from the command line with
+`glyphbind batch --recipe`. Passwords are never saved in a recipe. A recipe looks like this:
+
+```
+# Clean up downloaded papers
+remove-hidden
+ocr=eng
+downsample=150:80
+watermark=DRAFT
+page-numbers
+```
+
+## 14. The command line
+
+`glyphbind.exe` does the same work from scripts. `glyphbind <command> --help` explains each
+command; every command writes a new file and leaves the input unchanged.
+
+| Group | Commands |
+|---|---|
+| Read | `inspect`, `preflight`, `text`, `search`, `scale-bars`, `compare` (alias `diff`, exit code 1 when different), `verify` (`--revocation`) |
+| Pages | `merge`, `split`, `split-by` (`--every N`, `--size-mb X`, `--bookmarks`), `rotate`, `bates`, `impose` (`--n-up 2x2 --border`, `--booklet`, `--poster 200 --tile a4 --overlap 18`) |
+| Signatures and encryption | `sign` (`--certify 1/2/3`), `verify`, `ltv`, `protect --policy`, `policies`, `policy-add`, `policy-remove`, `encrypt-cert` (`--cert` per recipient, `--allow print,copy,…`), `decrypt-cert` (`--id my.pfx`) |
+| Edit and protect | `redact` (`--text`, `--pattern` email / phone / card / ssn / date / url / doi, `--regex`, `--dry-run`), `links`, `initial-view`, `sanitize`, `protect`, `unlock`, `sign`, `ltv` |
+| Optimize and standards | `optimize`, `space`, `ocr`, `languages`, `pdfa`, `pdfx`, `cmyk`, `grayscale`, `embed-fonts`, `tag`, `marks`, `hairlines` |
+| Export | `convert` (.docx .xlsx .html .rtf .txt, and .tif .ps .eps at `--dpi`), `tables`, `notes`, `figures`, `merge-forms` |
+| Check | `spell` (`--page-text`, `--lang en-GB`), `ocr-suspects` (`--below 70`), `inks`, `access-check` (`--report`, `--fix`), `tags`, `preflight --profile NAME` (`--list`), `content-audit` |
+| Clean and convert | `layers` (`--hide`, `--show`, `--flatten`), `web-links` (`--remove-all`), `clean-links` `spots-to-process`, `perspective` (`--corners`), `comments-summary`, `duplicate-field`, `text --reflow`, `compare --report`, `tags --artifact N`, `search --attachments` |
+| Forms and pages | `recognize-fields`, `js` (`--run`, `--file`, `--list`, `--add NAME=F.js`, `--field NAME=C:F.js`), `form` (`--set`, `--format date:dd/mm/yyyy`, `--calc total=SUM:a,b`, `--calc total=expr:price*qty`, `--order`, `--image`), `transition` (`--style Push --seconds 1 --advance 5`) |
+| Batch | `batch --action "Archive Documents"`, `barcode --kind datamatrix` / `pdf417` |
+| Comments | `comments` (`--export F.fdf`, `--import F.fdf|F.pdf`) |
+| Print | `boxes` (`--set TrimBox=L,B,R,T`) |
+| Pages (clean-up) | `blank-pages`, `auto-rotate`, `split-separators` (`--marker`, `--blank`), `split-grid --grid 2x1`, `long-page`, `scale-paper --paper a4`, `template` (`--make`, `--spawn`, `--remove`, `--list`), `import-layer` |
+| Convert and edit | `to-pdf` (.md .svg .eml .epub .cbz .html), `export` (.cbz .epub .avi), `overlay` (`--under`, `--repeat`), `recolour` (`--invert`, `--text`, `--background`), `remove-images`, `scan-look`, `unlock-fields`, `uncompress`, `repair`, `extract-photos`, `rename` (`--apply`), `discard`, `transparency` |
+| Signing and standards | `timestamp` (`--server`), `store-ids`, `sign --store NAME`, `pdfa-check` |
+| Research | `synctex` (`--forward F.tex:L`, `--inverse P,X,Y`), `comments --export F.md/F.xfdf/F.csv`, `comments --import F.xfdf`, `tables F.pdf out.md/out.tex`, `plugin-check` |
+| Automation | `watch FOLDER --out-dir DIR --recipe R.txt` (or `--action`, `--once`) |
+| Images | `images FILE FOLDER` (JPEG and JPEG 2000 as they are; JBIG2, fax and other images as PNG) |
+| Maps, signatures, web | `geo` (`--at 1:X,Y`, `--find "LAT, LON"`, `--distance`, `--register 1:X0,Y0,X1,Y1 --corners "TL;BR"`), `signed-version` (`--signature N`, `--clear`), `web-capture` (`--levels`, `--max`, `--any-site`), `from-xps`, `tags --region 1:X0,Y0,X1,Y1 --as H1`, `convert` to `.xml` / `.jp2` |
+| Forms and packaging | `barcode` (`--text` or the form's data), `merge-forms`, `portfolio`, `html-split` |
+| References and library | `cite`, `library index / search / duplicates` |
+| Many files | `batch` |
+
+Examples:
+
+```
+glyphbind cite paper.pdf --format bibtex >> references.bib
+glyphbind ocr scan.pdf scan_searchable.pdf --lang deu+eng
+glyphbind tables paper.pdf tables.xlsx
+glyphbind library index D:\Papers
+glyphbind library search "\"post-stishovite\" raman"
+glyphbind batch --steps ocr,embed-fonts,pdfa --out-dir archived *.pdf
+glyphbind batch --recipe cleanup.txt --out-dir cleaned *.pdf
+glyphbind redact form.pdf --pattern email --pattern phone --dry-run
+glyphbind links paper.pdf paper_linked.pdf
+glyphbind spell manuscript.pdf --page-text
+glyphbind portfolio "Katol project.pdf" paper.pdf data.xlsx images\*.png
+glyphbind ocr-suspects old_scan.pdf --pages 1-3
+glyphbind merge-forms returned.xlsx forms\*.pdf
+glyphbind redact report.pdf public.pdf --pattern email --label "(b)(6)"
+glyphbind marks poster.pdf poster_marks.pdf --bleed 3
+glyphbind sign thesis.pdf thesis_certified.pdf --id me.pfx --password ... --certify 2
+glyphbind encrypt-cert data.pdf data_locked.pdf --cert supervisor.cer --cert me.cer
+glyphbind initial-view thesis.pdf thesis_out.pdf --mode UseOutlines --zoom FitH --title true
+glyphbind diff old.pdf new.pdf
+glyphbind ltv signed.pdf signed_LTV.pdf
+```
+
+Set the environment variable `GLYPHBIND_OFFLINE=1` to keep the command line off the internet.
+
+## 15. Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+K | Command palette: type part of any command's name, Enter runs it; it also lists matching sections of this manual |
+| Shift+F1 | Search the user manual |
+| Ctrl+O | Open |
+| Ctrl+N | New blank PDF |
+| Ctrl+S / Ctrl+Shift+S | Save / Save as |
+| Ctrl+W | Close the tab |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+P | Print |
+| Ctrl+Z / Ctrl+Y | Undo / Redo |
+| Ctrl+C | Copy the selected text |
+| Ctrl+F | Find |
+| Ctrl+L | Full screen (Esc leaves) |
+| Ctrl++ / Ctrl+- / Ctrl+wheel | Zoom |
+| Ctrl+0 / Ctrl+1 | Fit page / Actual size |
+| ← → Page Up / Page Down | Previous / next page |
+| Home / End | First / last page |
+| Ctrl+A, Delete (Organize) | Select all pages, delete selected pages |
+| Esc | Leave the current tool, clear the selection |
+| Shift while dragging (Measure) | Keep the line straight |
+
+## 16. Where Glyphbind keeps its data
+
+Everything is in `%APPDATA%\Glyphbind`:
+
+| Item | Contents |
+|---|---|
+| `settings.json` | Theme, night reading, offline mode, author name, OCR languages, recent files and positions, library folder, pinned toolbar buttons |
+| `library.bin` | The library index |
+| `recovery\` | Copies of unsaved work (removed after a normal save, close or quit) |
+| `tessdata\` | OCR languages you added |
+| `trusted\` | Certificates you trust |
+
+Deleting `settings.json` restores the default settings.
+
+## 17. Troubleshooting
+
+**Deep zoom**: past the largest picture your graphics card takes in one piece, the page is shown
+slightly soft instead of being re-drawn sharper; use the Loupe for fine detail.
+
+**Help → Diagnostics** (or `glyphbind doctor`) lists what Glyphbind found for the features
+that use other programs: Tesseract and its OCR languages, spelling dictionaries, Edge or
+Chrome, Microsoft Office, installed fonts, and whether offline mode is on. It also runs quick
+self-tests of the page renderer and the JavaScript engine. **Copy report** puts it all on the
+clipboard, for a bug report.
+
+| Problem | What to do |
+|---|---|
+| Text cannot be selected or found | The page is a scan: run OCR (section 6) |
+| OCR says Tesseract is not found | Install it, then press **Look again** in the OCR panel |
+| Accented or non-Latin letters are wrong after OCR | Add and tick the document's language (6.1) |
+| A citation is not clickable | It may be split across two lines, or the paper has no recognisable reference list |
+| The DOI lookup fails | It needs internet (and **View → Offline mode** off); check the DOI, or use **Search by title** |
+| A very large PDF keeps fewer undo steps | By design: undo copies stay under about 1.5 GB of memory (at least 3 steps) |
+| A binder over 250 MB is not searchable in the Library | Index the individual papers instead (they are found anyway) |
+| "Recover unsaved changes?" appears | Glyphbind did not close normally last time; choose Recover or Discard |
+
+## 18. Research and power tools
+
+### 18.1 Split view, workspaces and reading comfort
+
+**View → Reading tools → Split view** shows a second page beside the first, with its own page number, for
+comparing a figure with its discussion. Tick **Follow** to keep it the same number of pages
+ahead of (or behind) the main view as you read, e.g. the References always beside the text.
+
+**Workspaces**: the picker at the top of the left rail shows only the tools for a kind of work:
+Reading, Research & SEM, Legal & forms, or Prepress & PDF/UA (Everything shows all). Every
+command is still reachable from the menus and Ctrl+K.
+
+**Scrollbar markers** (continuous view): small ticks beside the scrollbar show where search hits
+(amber), comments (blue) and redaction marks (red) are; click one to go there.
+
+**Night reading** now leaves pictures (photos, plots, micrographs) in their own colours; untick
+**View → Keep pictures in colour** to invert them too.
+
+**View → Interface size** makes menus, panels and their text 90–150 % of normal (the page zoom
+is separate). On a screen at 100 % Windows scaling, 110 % or 125 % gives larger, sharper text.
+
+**The pointer over the page** is drawn by Glyphbind in a colour that shows on the page under it:
+black on light paper and white on dark paper (night reading, dark page colours, dark figures),
+with a thin outline of the other colour. Selected text is shaded deep blue on light paper and
+light blue on dark paper, whatever the app's own theme.
+
+**Keys**: View → LaTeX, SyncTeX and keys switches between Acrobat-style keys and Vim-style keys: j / k scroll,
+Ctrl+D / Ctrl+U half a page, h / l previous / next page, gg / G first / last page, / search,
+n / N the next / previous page with a search hit.
+
+### 18.2 LaTeX and Typst: SyncTeX and auto-reload
+
+**LaTeX and Typst**: Glyphbind reloads the PDF when your compiler rewrites it, keeping the page
+and zoom (never while you have unsaved edits; View → LaTeX, SyncTeX and keys → Reload when the file changes). With
+SyncTeX (`pdflatex -synctex=1`), **Ctrl+click** on the page opens that line of the source in your
+editor (View → LaTeX, SyncTeX and keys: the command, VS Code by default, `%f` file and `%l` line), and your editor's
+forward search runs `glyphbind-app paper.pdf --forward paper.tex:LINE`, which shows the place
+in the open window with a short flash. Command line: `glyphbind synctex paper.pdf --forward
+paper.tex:42` or `--inverse 3,200,450`. **View → Reading tools → Marquee zoom**: drag a box, and the view zooms
+until the box fills it.
+
+### 18.3 Selection bar, comment summaries and XFDF
+
+**Selected text** (the floating bar): besides copy, highlight and search, **M↓** copies it as a
+Markdown quote with its source, **❝** copies "the quote" (Author et al. Year, p. N), **📚** finds
+it in your Library, and **📖** looks the word up.
+
+**Comment summaries and XFDF** (Comment panel): **Summary as Markdown, by page / author /
+colour** writes every highlight (with the text it marks) and note; **Export / Import comments
+(XFDF)** exchanges comments with Acrobat and PDF-XChange (highlights, underlines, strike-outs,
+notes, text boxes, rectangles, ellipses, lines and drawings; replies are not imported).
+
+### 18.4 Signatures and initials
+
+**My signatures and initials** (Fill & Sign): draw one on the pad, or take a photo of it signed
+on paper (the paper is removed and only the ink kept); then click it and click on the page to
+place it. They are kept in Glyphbind's settings folder, on this computer only.
+
+Saving edits **over a digitally signed file** breaks its signatures, so Glyphbind asks first and
+offers to save a copy under a new name instead, keeping the signed original.
+
+### 18.5 Redaction audit report
+
+**Redaction audit report** (Redact panel, after applying): one page listing each redacted page,
+the number of areas, the label (e.g. FOIA (b)(6)), when and by whom.
+
+### 18.6 Watched folders
+
+**Watched folder**: with steps chosen, **Watch a folder with these steps…** processes every PDF
+that lands in a folder (once it has finished copying) into a results folder, until you stop it.
+
+### 18.7 Plugins
+
+**Plugins**: put files in `%APPDATA%\Glyphbind\plugins` (Inspect → Open plugin folder adds two
+examples). A `.patterns` file holds redaction patterns, one `Label = regular expression` per
+line; they appear in the Redact panel with **Mark all**. A `.js` file defines `check(doc)`, which
+returns a list of problems; `doc` has `pages`, `text` (per page), `title`, `author`, `subject`,
+`keywords`, `unembeddedFonts`, `fields` and `comments`. Scripts run in the built-in engine with
+no file, network or system access, and a runaway loop is stopped. Inspect → **Run plugin
+checks**, or `glyphbind plugin-check paper.pdf`.
+
+Plugins can also **export** and **transform**: a script that defines `exportDoc(doc)` returning
+`{ext, text}` appears in the Export panel as "Export with …" (your own formats); one that
+defines `metadata(doc)` returning `{title, author, subject, keywords}` appears in Inspect as
+"Set properties with …".
+
+### 18.8 Reading sessions
+
+**File → Reading sessions**: name the files you have open and save them as a session; later one
+click reopens all of them, each at its page and zoom. The welcome screen lists your last few
+sessions, with the workspace picker, offline mode and the manual.
+
+### 18.9 Local AI (optional)
+
+**Library → Local AI**: with a model server running on this computer (for example Ollama,
+`http://localhost:11434`), Glyphbind can summarise the open document, answer a question from
+passages it finds in your Library (citing them), and, in Inspect → Tags, draft alt text for the
+figures on a page from the picture and its caption (a model that reads pictures, such as llava,
+is needed for that). Only addresses on this computer are accepted, so nothing leaves it; check
+the drafts before relying on them.
+
+**Compare → click a change**: an added or changed line in the comparison list is outlined on the
+page when you click it.
+
+**Accessibility → Full check**: when figures have no alternate text, a numbered button for
+each one is listed; click it to go to its page with the figure outlined.
+
+**Preview before straightening**: in Scan & OCR, "Find the sheet" and "Straighten skewed pages"
+have a Preview button that shows the current page before and after, with a wipe slider, without
+changing the document.
+
+**The interface font** is Inter (bundled, SIL Open Font License).
+
+### 18.10 Links from your notes (Obsidian, Markdown)
+
+**Comments → Summary as Markdown** with **Links back to the pages** ticked gives every comment a
+`glyphbind://open?file=…&page=…` link, and the summary a link to the PDF itself. Paste the
+summary into Obsidian or any Markdown notes: clicking a link opens the PDF in Glyphbind at that
+page (in the window already open, if there is one). `glyphbind comments paper.pdf --export
+notes.md` writes the same summary from the command line. Save the PDF before exporting, so the
+links know where it is.
+
+### 18.11 Sections and the page grid
+
+**The status bar** shows where the current page is in the document's bookmarks, for example
+"2 Methods › 2.2 EBSD › 2.2.1 Maps"; click a section to go to its first page.
+
+**Organize** shows every page as a grid: the **Size** slider (or Ctrl + mouse wheel) makes the
+thumbnails smaller to see 40 or more pages at once. Point at a page for rotate (⟲ ⟳) and
+delete (🗑) buttons; they act on all the selected pages when the page is one of them.
+
+## 19. Installing Glyphbind
+
+### 19.1 Windows
+
+- **Installer** (`Glyphbind-<version>-x64-setup.exe`, or `-arm64-` for ARM computers):
+  installs for your account without administrator rights (or for everyone when run as
+  administrator), with a Start menu entry. It can add Glyphbind to "Open with" for PDF
+  files and put the `glyphbind` command-line tool on PATH. Uninstall from Settings → Apps.
+- **Microsoft Store**: search for Glyphbind. Updates come through the Store.
+- **Portable zip**: unzip anywhere and run `glyphbind-app.exe`; nothing is installed. Help →
+  "Add Glyphbind to Open with" registers it for PDF files and `glyphbind://` links.
+
+### 19.2 macOS
+
+Open the `.dmg` and drag Glyphbind into Applications. It runs on Apple Silicon and Intel Macs
+(macOS 11 or newer). If macOS says the app cannot be checked, right-click it → **Open** once.
+Open PDFs with File → Open or by dragging them onto the window: a PDF double-clicked in Finder,
+and a `glyphbind://` link, start Glyphbind but do not open the file yet (the window library it
+uses does not receive Finder's "open this file" message). The command-line tool is inside the app:
+`/Applications/Glyphbind.app/Contents/Resources/bin/glyphbind`.
+
+### 19.3 Linux
+
+- **AppImage**: make it executable (`chmod +x Glyphbind-*.AppImage`) and run it.
+- **.deb** (Debian, Ubuntu, Mint): `sudo apt install ./glyphbind_<version>_amd64.deb`.
+- **tar.gz**: unpack it and run `./install.sh` to install for your account, with a menu entry.
+- **Flatpak**: from Flathub, once it is published there.
+
+### 19.4 Android (first version)
+
+Download `Glyphbind-android.apk` on the phone or tablet and open it; Android asks once to allow
+installing apps from your browser. It runs on Android 8 and newer. The interface is the desktop
+one, so it is most comfortable on a tablet.
+
+- **Open** shows Glyphbind's own file browser (Glyphbind, Download, Documents, the whole phone).
+  To see files outside Glyphbind's folder, allow it in Settings → Apps → Glyphbind →
+  Permissions → Files and media → *Allow management of all files*.
+- **Saving** writes to *Documents/Glyphbind* under the suggested name (a number is added
+  instead of overwriting). Commands that need a second file (compare, insert pages from a file,
+  import comments) do not work on Android yet: they open the file browser instead.
+- Not on Android: printing, read aloud, e-mail, OCR (no Tesseract), spelling, scanner input,
+  Office conversion and the system certificate store.
+
+### 19.5 What differs between systems
+
+The editor itself is the same everywhere. A few features use helpers from the system:
+
+| Feature | Windows | macOS | Linux |
+|---|---|---|---|
+| Printing | print dialog | default printer (CUPS) | default printer (`lp`, CUPS) |
+| Spelling | Windows spell checker | Hunspell (`brew install hunspell` and a dictionary) | Hunspell (`hunspell` and a dictionary package) |
+| Read aloud | Windows voices | the system voice (`say`) | `espeak-ng` |
+| Send by e-mail | your mail program | Mail | your mail program (`xdg-email`) |
+| Copy an area as a picture, PDF from clipboard | built in | built in | `wl-clipboard` (Wayland) or `xclip` (X11) |
+| Signing with certificates from the system store | yes | no (use a .pfx / .p12 file) | no (use a .pfx / .p12 file) |
+| OCR | Tesseract | Tesseract (`brew install tesseract`) | `tesseract-ocr` |
+
+Settings, plugins and profiles are kept in `%APPDATA%\Glyphbind` (Windows),
+`~/Library/Application Support/Glyphbind` (macOS) or `~/.config/Glyphbind` (Linux).

@@ -1,0 +1,453 @@
+//! OCR via an installed Tesseract: scanned pages get an invisible, searchable
+//! text layer on top of the original image (the page itself is not changed).
+//! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use lopdf::content::Content;
+use lopdf::{Dictionary, Document, Object, Stream};
+
+use crate::error::{GlyphbindError, Result};
+use crate::inspect::{deref, inherited_attr};
+
+/// Resolution pages are rendered at for recognition.
+pub const OCR_DPI: f32 = 300.0;
+
+/// Tesseract on PATH or in its usual Windows install folders.
+pub fn find_tesseract() -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "tesseract.exe" } else { "tesseract" };
+    let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).map(|d| d.join(exe)).collect())
+        .unwrap_or_default();
+    for base in ["C:\\Program Files\\Tesseract-OCR", "C:\\Program Files (x86)\\Tesseract-OCR"] {
+        candidates.push(Path::new(base).join(exe));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(Path::new(&local).join("Programs").join("Tesseract-OCR").join(exe));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Languages that can be downloaded: Tesseract code and name.
+pub const LANGUAGES: &[(&str, &str)] = &[
+    ("eng", "English"), ("deu", "German"), ("fra", "French"), ("rus", "Russian"), ("spa", "Spanish"),
+    ("ita", "Italian"), ("por", "Portuguese"), ("nld", "Dutch"), ("pol", "Polish"), ("ces", "Czech"),
+    ("swe", "Swedish"), ("ukr", "Ukrainian"), ("tur", "Turkish"), ("ell", "Greek"), ("lat", "Latin"),
+    ("chi_sim", "Chinese (simplified)"), ("chi_tra", "Chinese (traditional)"), ("jpn", "Japanese"),
+    ("kor", "Korean"), ("hin", "Hindi"), ("ben", "Bengali"), ("ara", "Arabic"), ("fas", "Persian"),
+];
+
+/// The language's name, e.g. "deu" → "German".
+pub fn language_name(code: &str) -> String {
+    LANGUAGES.iter().find(|(c, _)| *c == code).map(|(_, n)| n.to_string()).unwrap_or_else(|| code.to_string())
+}
+
+/// Glyphbind's own language folder (%APPDATA%\Glyphbind	essdata): Tesseract's
+/// folder in Program Files cannot be written without administrator rights.
+pub fn user_tessdata() -> PathBuf {
+    crate::data_dir().join("tessdata")
+}
+
+/// The folder Tesseract should read languages from: Glyphbind's, once a language was added.
+fn tessdata_arg() -> Option<PathBuf> {
+    let d = user_tessdata();
+    d.join("eng.traineddata").is_file().then_some(d)
+}
+
+pub(crate) fn with_tessdata(cmd: &mut Command) {
+    if let Some(d) = tessdata_arg() {
+        cmd.arg("--tessdata-dir").arg(d);
+    }
+}
+
+/// Sets up Glyphbind's language folder from Tesseract's own (English, orientation
+/// data and the output settings), once.
+fn prepare_user_tessdata(tesseract: &Path) -> Result<PathBuf> {
+    let dir = user_tessdata();
+    std::fs::create_dir_all(dir.join("configs"))?;
+    let installed = tesseract.parent().map(|p| p.join("tessdata")).ok_or_else(|| GlyphbindError::InvalidArgument("Tesseract folder not found".into()))?;
+    for f in ["eng.traineddata", "osd.traineddata"] {
+        if !dir.join(f).is_file() && installed.join(f).is_file() {
+            std::fs::copy(installed.join(f), dir.join(f))?;
+        }
+    }
+    for e in std::fs::read_dir(installed.join("configs")).into_iter().flatten().flatten() {
+        let to = dir.join("configs").join(e.file_name());
+        if !to.exists() {
+            let _ = std::fs::copy(e.path(), to);
+        }
+    }
+    Ok(dir)
+}
+
+/// Downloads a language (Tesseract's compact "fast" models, 1–5 MB each) from the
+/// tesseract-ocr project on GitHub into Glyphbind's language folder.
+pub fn download_language(tesseract: &Path, code: &str) -> Result<()> {
+    if !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || code.is_empty() {
+        return Err(GlyphbindError::InvalidArgument(format!("Not a language code: {code}")));
+    }
+    crate::net::allowed("downloading an OCR language")?;
+    let dir = prepare_user_tessdata(tesseract)?;
+    let url = format!("https://github.com/tesseract-ocr/tessdata_fast/raw/main/{code}.traineddata");
+    let mut resp = ureq::get(&url).header("User-Agent", "Glyphbind/0.1 (desktop PDF editor)").call().map_err(|e| GlyphbindError::InvalidArgument(match e {
+        ureq::Error::StatusCode(404) => format!("No Tesseract language called {code}"),
+        e => format!("Download failed: {e}"),
+    }))?;
+    let data = resp.body_mut().with_config().limit(200 << 20).read_to_vec().map_err(|e| GlyphbindError::InvalidArgument(format!("Download failed: {e}")))?;
+    if data.len() < 100_000 {
+        return Err(GlyphbindError::InvalidArgument(format!("The download of {code} looks incomplete ({} bytes)", data.len())));
+    }
+    let tmp = dir.join(format!("{code}.traineddata.part"));
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(tmp, dir.join(format!("{code}.traineddata")))?;
+    Ok(())
+}
+
+/// Removes a downloaded language (English stays).
+pub fn remove_language(code: &str) -> Result<()> {
+    if code == "eng" || code == "osd" {
+        return Err(GlyphbindError::InvalidArgument("English is always kept".into()));
+    }
+    let f = user_tessdata().join(format!("{code}.traineddata"));
+    if f.is_file() {
+        std::fs::remove_file(f)?;
+    }
+    Ok(())
+}
+
+/// Languages Tesseract can use (e.g. "eng", "deu"), including downloaded ones.
+pub fn tesseract_languages(tesseract: &Path) -> Vec<String> {
+    let mut cmd = Command::new(tesseract);
+    cmd.arg("--list-langs");
+    with_tessdata(&mut cmd);
+    hide_window(&mut cmd);
+    cmd.output()
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .skip(1)
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty() && l != "osd")
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn hide_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
+/// Runs Tesseract on a PNG in sparse-text mode (labels scattered over a figure) and
+/// returns its TSV report: one line per word with its box, in pixels of the PNG.
+pub fn recognize_tsv(tesseract: &Path, png: &[u8]) -> Result<String> {
+    recognize_tsv_with(tesseract, png, "eng", "11")
+}
+
+/// Tesseract's word table (TSV) for a PNG, in `lang` with page segmentation `psm`.
+pub fn recognize_tsv_with(tesseract: &Path, png: &[u8], lang: &str, psm: &str) -> Result<String> {
+    static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let img = std::env::temp_dir().join(format!("glyphbind-labels-{}-{n}.png", std::process::id()));
+    std::fs::write(&img, png)?;
+    let mut cmd = Command::new(tesseract);
+    cmd.arg(&img).arg("stdout");
+    with_tessdata(&mut cmd);
+    cmd.args(["--psm", psm, "-l", lang, "tsv"]);
+    cmd.env("OMP_THREAD_LIMIT", "1");
+    hide_window(&mut cmd);
+    let res = cmd.output();
+    let _ = std::fs::remove_file(&img);
+    let res = res?;
+    if !res.status.success() {
+        return Err(GlyphbindError::InvalidArgument(format!("Tesseract failed: {}", String::from_utf8_lossy(&res.stderr).trim())));
+    }
+    Ok(String::from_utf8_lossy(&res.stdout).into_owned())
+}
+
+/// A word OCR was unsure of (Acrobat's "Recognize Text → Correct recognized text").
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Suspect {
+    pub page: u32,
+    pub text: String,
+    /// Tesseract's confidence, 0–100.
+    pub confidence: f32,
+    /// Where the word is (user space).
+    pub rect: [f64; 4],
+}
+
+/// Words on `pages` that Tesseract reads with less than `below` % confidence. The pages
+/// are read again at 300 dpi in `lang`, so this works on any scanned page, whether or
+/// not it was recognised before.
+pub fn ocr_suspects(doc: &lopdf::Document, snapshot: &crate::render::RenderSnapshot, tesseract: &Path, pages: &[u32], lang: &str, below: f32) -> Result<Vec<Suspect>> {
+    let mut out = Vec::new();
+    for &page in pages {
+        let img = snapshot.render_page(page, 300.0 / 72.0)?;
+        let tsv = recognize_tsv_with(tesseract, &img.to_png()?, lang, "3")?;
+        for line in tsv.lines().skip(1) {
+            let c: Vec<&str> = line.split('\t').collect();
+            if c.len() < 12 || c[0] != "5" {
+                continue;
+            }
+            let (Ok(l), Ok(t), Ok(w), Ok(h), Ok(conf)) = (c[6].parse::<f64>(), c[7].parse::<f64>(), c[8].parse::<f64>(), c[9].parse::<f64>(), c[10].parse::<f32>()) else { continue };
+            let text = c[11].trim();
+            if conf < 0.0 || conf >= below || !text.chars().any(char::is_alphanumeric) {
+                continue;
+            }
+            let (iw, ih) = (img.width as f64, img.height as f64);
+            let rect = crate::stamp::page_frac_rect(doc, page, (l / iw, t / ih), ((l + w) / iw, (t + h) / ih))?;
+            out.push(Suspect { page, text: text.to_string(), confidence: conf, rect });
+        }
+    }
+    Ok(out)
+}
+
+/// Corrects a word in the hidden OCR text layer: the old text in `rect` goes (the scan
+/// image stays) and `with` is written invisibly in its place.
+pub fn correct_ocr_word(doc: &mut lopdf::Document, page: u32, rect: [f64; 4], with: &str) -> Result<()> {
+    // A little inside the box, so neighbouring words are not caught.
+    let inner = [rect[0] + 0.5, rect[1] + 0.5, rect[2] - 0.5, rect[3] - 0.5];
+    crate::text::remove_text(doc, page, &[inner])?;
+    crate::stamp::add_invisible_text(doc, page, rect, with)
+}
+
+/// Runs Tesseract on a PNG and returns the one-page searchable PDF it writes.
+pub fn recognize_png(tesseract: &Path, png: &[u8], lang: &str) -> Result<Vec<u8>> {
+    static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("glyphbind-ocr-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let img = dir.join("page.png");
+    std::fs::write(&img, png)?;
+    let out = dir.join("page");
+    let mut cmd = Command::new(tesseract);
+    cmd.arg(&img).arg(&out);
+    with_tessdata(&mut cmd);
+    cmd.args(["--dpi", &format!("{OCR_DPI}"), "-l", lang, "pdf"]);
+    // Pages run in parallel; one thread per Tesseract keeps them from competing.
+    cmd.env("OMP_THREAD_LIMIT", "1");
+    hide_window(&mut cmd);
+    let res = cmd.output()?;
+    let pdf = out.with_extension("pdf");
+    let bytes = std::fs::read(&pdf);
+    let _ = std::fs::remove_dir_all(&dir);
+    match bytes {
+        Ok(b) if res.status.success() => Ok(b),
+        _ => Err(GlyphbindError::InvalidArgument(format!("Tesseract failed: {}", String::from_utf8_lossy(&res.stderr).trim()))),
+    }
+}
+
+/// Recognises `pages` (rendered from `snapshot`) on several pages at once.
+/// `done` counts finished pages for a progress display. Returns (page, OCR PDF) in page order.
+pub fn recognize_pages(tesseract: &Path, snapshot: &crate::render::RenderSnapshot, pages: &[u32], lang: &str, done: &std::sync::atomic::AtomicUsize) -> Result<Vec<(u32, Vec<u8>)>> {
+    use std::sync::atomic::Ordering;
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 6).min(pages.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::with_capacity(pages.len()));
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&p) = pages.get(i) else { break };
+                let r = snapshot.render_page(p, OCR_DPI / 72.0).and_then(|img| img.to_png()).and_then(|png| recognize_png(tesseract, &png, lang)).map_err(|e| format!("page {p}: {e}"));
+                results.lock().unwrap().push((p, r));
+                done.fetch_add(1, Ordering::Relaxed);
+            });
+        }
+    });
+    let mut out = Vec::new();
+    let mut results = results.into_inner().unwrap();
+    results.sort_by_key(|r| r.0);
+    for (p, r) in results {
+        out.push((p, r.map_err(GlyphbindError::InvalidArgument)?));
+    }
+    Ok(out)
+}
+
+/// Lays the text of a Tesseract output PDF (one page, rendered from `page` as it is
+/// displayed) over `page` as an invisible layer. Images in the OCR page are dropped,
+/// so the original page content is what stays visible.
+pub fn apply_ocr_layer(doc: &mut Document, page: u32, ocr_pdf: &[u8]) -> Result<()> {
+    let mut ocr = Document::load_mem(ocr_pdf)?;
+    let ocr_page = *ocr.get_pages().get(&1).ok_or_else(|| GlyphbindError::InvalidArgument("OCR output has no page".into()))?;
+    let [_, _, ow, oh] = crate::inspect::page_box(&ocr, ocr_page, b"MediaBox").unwrap_or([0.0, 0.0, 1.0, 1.0]);
+
+    // Content without image drawing.
+    let res = match inherited_attr(&ocr, ocr_page, b"Resources").map(|o| deref(&ocr, o)) {
+        Some(Object::Dictionary(d)) => d.clone(),
+        _ => Dictionary::new(),
+    };
+    let images: Vec<Vec<u8>> = match res.get(b"XObject").map(|o| deref(&ocr, o)) {
+        Ok(Object::Dictionary(x)) => x
+            .iter()
+            .filter(|(_, v)| deref(&ocr, v).as_stream().is_ok_and(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image".as_slice())))
+            .map(|(k, _)| k.clone())
+            .collect(),
+        _ => vec![],
+    };
+    let ops: Vec<_> = Content::decode(&ocr.get_page_content(ocr_page))?
+        .operations
+        .into_iter()
+        .filter(|op| !(op.operator == "Do" && op.operands.first().and_then(|n| n.as_name().ok()).is_some_and(|n| images.iter().any(|i| i == n))))
+        .collect();
+    let content = Content { operations: ops }.encode()?;
+
+    // Bring the OCR document's objects (fonts) across, then build a form from its page.
+    ocr.renumber_objects_with(doc.max_id + 1);
+    let res = match inherited_attr(&ocr, ocr_page_after_renumber(&ocr)?, b"Resources").map(|o| deref(&ocr, o)) {
+        Some(Object::Dictionary(d)) => {
+            let mut d = d.clone();
+            d.remove(b"XObject");
+            d
+        }
+        _ => Dictionary::new(),
+    };
+    for (id, obj) in std::mem::take(&mut ocr.objects) {
+        let skip = matches!(obj.type_name().unwrap_or(b""), b"Catalog" | b"Pages" | b"Page")
+            || obj.as_stream().is_ok_and(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image".as_slice()));
+        if !skip {
+            doc.objects.insert(id, obj);
+        }
+    }
+    doc.max_id = doc.max_id.max(ocr.max_id);
+    let mut form = Stream::new(
+        Dictionary::from_iter(vec![
+            ("Type", Object::Name(b"XObject".to_vec())),
+            ("Subtype", Object::Name(b"Form".to_vec())),
+            ("BBox", Object::Array(vec![0.into(), 0.into(), Object::Real(ow as f32), Object::Real(oh as f32)])),
+            ("Resources", Object::Dictionary(res)),
+        ]),
+        content,
+    );
+    let _ = form.compress();
+    let form_id = doc.add_object(form);
+
+    let pages = doc.get_pages();
+    let total = pages.len() as u32;
+    let page_id = *pages.get(&page).ok_or(GlyphbindError::InvalidPage { page, total })?;
+    let (_, m, w, h) = crate::stamp::page_frame(doc, page_id);
+    let (sx, sy) = (w / ow.max(1e-6), h / oh.max(1e-6));
+    let name = format!("GBocr{}", form_id.0);
+    let ops = format!("q {} {} {} {} {} {} cm {sx:.6} 0 0 {sy:.6} 0 0 cm /{name} Do Q\n", m[0], m[1], m[2], m[3], m[4], m[5]);
+    crate::media::append_raw(doc, page_id, &[(name, form_id)], ops)?;
+    doc.prune_objects();
+    Ok(())
+}
+
+fn ocr_page_after_renumber(ocr: &Document) -> Result<lopdf::ObjectId> {
+    ocr.get_pages().get(&1).copied().ok_or_else(|| GlyphbindError::InvalidArgument("OCR output has no page".into()))
+}
+
+/// True when a page has (almost) no text layer, i.e. it probably needs OCR.
+pub fn needs_ocr(doc: &Document, page: u32) -> bool {
+    crate::text::page_glyphs(doc, page).map(|g| g.iter().filter(|g| !g.text.trim().is_empty()).count() < 10).unwrap_or(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::dictionary;
+
+    /// What Tesseract writes: the page image plus invisible (Tr 3) text.
+    fn fake_tesseract_pdf() -> Vec<u8> {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let img = doc.add_object(Stream::new(
+            dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => 1, "Height" => 1, "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8 },
+            vec![0],
+        ));
+        let c = doc.add_object(Stream::new(
+            dictionary! {},
+            b"q 300 0 0 400 0 0 cm /Im1 Do Q BT 3 Tr /F1 20 Tf 30 350 Td (Maskelynite) Tj ET".to_vec(),
+        ));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "Contents" => c,
+            "MediaBox" => vec![0.into(), 0.into(), 300.into(), 400.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font }, "XObject" => dictionary! { "Im1" => img } },
+        });
+        doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }));
+        let cat = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", cat);
+        let mut out = Vec::new();
+        doc.save_to(&mut out).unwrap();
+        out
+    }
+
+    /// Real Tesseract, when installed: a page that is only a picture of text becomes searchable.
+    #[test]
+    fn real_tesseract_makes_a_scan_searchable() {
+        let Some(tess) = find_tesseract() else { return };
+        let mut src = crate::pages::blank_document(612.0, 792.0);
+        crate::stamp::add_text_at(&mut src, 1, 0.1, 0.1, "Seifertite and stishovite in shocked meteorites", &crate::stamp::TextStyle { size: 20.0, ..Default::default() }).unwrap();
+        let png = crate::render::RenderSnapshot::from_document(&src).unwrap().render_page(1, 150.0 / 72.0).unwrap().to_png().unwrap();
+        let mut scan = crate::media::images_to_pdf(&[png]).unwrap();
+        assert!(needs_ocr(&scan, 1));
+        // The Batch step does the same for files on disk.
+        let dir = std::env::temp_dir().join(format!("glyphbind-ocr-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        scan.save(dir.join("scan.pdf")).unwrap();
+        let r = crate::batch::run_batch(&[dir.join("scan.pdf")], &[crate::batch::Step::Ocr { lang: "eng".into() }], &dir);
+        let out = lopdf::Document::load(r[0].output.as_ref().expect("batch OCR failed")).unwrap();
+        assert_eq!(crate::inspect::search_text(&out, "seifertite", 5).len(), 1, "{:?}", r[0].notes);
+        std::fs::remove_dir_all(&dir).ok();
+        let page_png = crate::render::RenderSnapshot::from_document(&scan).unwrap().render_page(1, OCR_DPI / 72.0).unwrap().to_png().unwrap();
+        let pdf = recognize_png(&tess, &page_png, "eng").unwrap();
+        apply_ocr_layer(&mut scan, 1, &pdf).unwrap();
+        let hits = crate::inspect::search_text(&scan, "stishovite", 5);
+        assert_eq!(hits.len(), 1, "{}", crate::text::page_text(&scan, 1));
+        // The recognised word lies where it was drawn: upper part, left half of the page.
+        let g = crate::text::page_glyphs(&scan, 1).unwrap();
+        let s = g.iter().find(|g| g.text == "s").unwrap();
+        let (fx, fy) = crate::stamp::page_user_to_frac(&scan, 1, s.bbox[0], s.bbox[1]).unwrap();
+        assert!(fy < 0.2 && fx < 0.9, "{fx} {fy}");
+
+        // Suspects: with the bar at 101 % every word is listed, each over its OCR text.
+        let snap = crate::render::RenderSnapshot::from_document(&scan).unwrap();
+        let all = ocr_suspects(&scan, &snap, &tess, &[1], "eng", 101.0).unwrap();
+        let word = all.iter().find(|s| s.text.eq_ignore_ascii_case("stishovite")).expect("word listed");
+        let under = crate::text::text_in_rect(&g, word.rect).into_iter().map(|l| l.text).collect::<String>();
+        assert!(under.to_lowercase().contains("stishovite"), "{under:?} at {:?}", word.rect);
+        // Correcting it changes the text layer and keeps the scan.
+        correct_ocr_word(&mut scan, 1, word.rect, "coesite").unwrap();
+        assert_eq!(crate::inspect::search_text(&scan, "stishovite", 5).len(), 0);
+        assert_eq!(crate::inspect::search_text(&scan, "coesite", 5).len(), 1);
+        assert_eq!(crate::text::page_images(&scan, 1).unwrap().len(), 1, "the scan image stays");
+        assert!(crate::inspect::search_text(&scan, "seifertite", 5).len() == 1, "neighbouring words stay");
+    }
+
+    #[test]
+    fn language_names_and_safety_checks() {
+        assert_eq!(language_name("deu"), "German");
+        assert_eq!(language_name("chi_sim"), "Chinese (simplified)");
+        assert_eq!(language_name("xyz"), "xyz");
+        assert!(remove_language("eng").is_err(), "English is always kept");
+        // Codes go into a URL and a file name: nothing but letters, digits and _.
+        let tess = Path::new("C:/no/tesseract.exe");
+        assert!(download_language(tess, "../evil").is_err() && download_language(tess, "").is_err());
+    }
+
+    #[test]
+    fn ocr_layer_is_searchable_and_positioned() {
+        // Target page is the same size but rotated, to exercise the mapping.
+        let mut doc = crate::pages::blank_document(400.0, 300.0);
+        crate::pages::rotate_page(&mut doc, 1, 90).unwrap(); // displayed 300 x 400
+        assert!(needs_ocr(&doc, 1));
+        apply_ocr_layer(&mut doc, 1, &fake_tesseract_pdf()).unwrap();
+        assert_eq!(crate::text::page_text(&doc, 1).trim(), "Maskelynite");
+        assert_eq!(crate::inspect::search_text(&doc, "maskelynite", 5).len(), 1);
+        let g = crate::text::page_glyphs(&doc, 1).unwrap();
+        let first = &g[0];
+        // Displayed point (30, 350) from the bottom-left maps under /Rotate 90 to user (400-350, 30).
+        let (fx, fy) = crate::stamp::page_user_to_frac(&doc, 1, first.bbox[0], first.bbox[1]).unwrap();
+        assert!((fx * 300.0 - 30.0).abs() < 12.0 && ((1.0 - fy) * 400.0 - 350.0).abs() < 20.0, "{fx} {fy}");
+        // No image came across.
+        assert!(!doc.objects.values().any(|o| o.as_stream().is_ok_and(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image".as_slice()))));
+    }
+}

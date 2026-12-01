@@ -1,0 +1,5 @@
+# Vercel only needs the website; the Rust sources, build output and packaging stay out.
+/*
+!/site
+!/vercel.json
+!/Cargo.toml

@@ -1,0 +1,661 @@
+//! Left panel: page thumbnails, bookmarks, attachments, comments and search.
+//! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use egui::{pos2, vec2, Align2, Color32, Context, FontId, Id, Rect, RichText, ScrollArea, Sense, SidePanel, Stroke, Ui};
+use glyphbind_core::inspect::PageSummary;
+
+use super::{hint, wide};
+use crate::state::{GlyphbindApp, LeftTab, Tool};
+use crate::theme;
+
+/// Bounding box for one thumbnail, in logical points (shared with the Organize grid,
+/// so both reuse the same rendered textures).
+pub const THUMB_W: f32 = 150.0;
+pub const THUMB_H: f32 = 190.0;
+pub const LABEL_H: f32 = 22.0;
+pub const PAD: f32 = 8.0;
+pub const CELL_W: f32 = THUMB_W + 2.0 * PAD;
+pub const ROW_H: f32 = PAD + THUMB_H + LABEL_H;
+
+/// Click / Ctrl-click / Shift-click selection.
+pub fn click_select(app: &mut GlyphbindApp, page: u32, mods: egui::Modifiers) {
+    if mods.command {
+        if app.selection.is_empty() {
+            app.selection.insert(app.selected_page);
+        }
+        if !app.selection.remove(&page) {
+            app.selection.insert(page);
+        }
+    } else if mods.shift {
+        let (a, b) = (app.selected_page.min(page), app.selected_page.max(page));
+        app.selection = (a..=b).collect();
+    } else {
+        app.selection.clear();
+    }
+    app.select_page(page);
+}
+
+/// One thumbnail cell: draws it, handles selection and drag-to-reorder.
+/// `vertical` says whether neighbours sit above/below (sidebar) or left/right (grid).
+pub fn thumb_cell(
+    ui: &mut Ui,
+    app: &mut GlyphbindApp,
+    info: &PageSummary,
+    size: egui::Vec2,
+    vertical: bool,
+) {
+    let ppp = ui.ctx().pixels_per_point();
+    let page = info.page_number;
+    let (cell, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let resp = resp.on_hover_text(format!("Page {page} · {:.0} × {:.0} pt · {}°", info.width_pt, info.height_pt, info.rotation));
+    let accent = theme::accent(app.dark);
+
+    if resp.drag_started() {
+        resp.dnd_set_drag_payload(page);
+    }
+    // Drop: move the dragged page (or the whole selection containing it) here.
+    let pointer = ui.ctx().pointer_interact_pos();
+    let after = pointer.is_some_and(|p| if vertical { p.y > cell.center().y } else { p.x > cell.center().x });
+    if let Some(dragged) = resp.dnd_hover_payload::<u32>() {
+        if *dragged != page {
+            let x = if vertical { None } else { Some(if after { cell.right() } else { cell.left() }) };
+            let line = match x {
+                Some(x) => [pos2(x, cell.top() + PAD), pos2(x, cell.bottom() - LABEL_H)],
+                None => {
+                    let y = if after { cell.bottom() } else { cell.top() };
+                    [pos2(cell.left() + PAD, y), pos2(cell.right() - PAD, y)]
+                }
+            };
+            ui.painter().line_segment(line, Stroke::new(3.0_f32, accent));
+        }
+    }
+    if let Some(dragged) = resp.dnd_release_payload::<u32>() {
+        let dragged = *dragged;
+        if dragged != page {
+            let moving = if app.selection.contains(&dragged) { app.target_pages() } else { vec![dragged] };
+            let before = if after { page + 1 } else { page };
+            app.edit(|d| {
+                glyphbind_core::pages::move_pages(d, &moving, before)
+                    .map(|_| format!("Moved {} page(s)", moving.len()))
+            });
+            app.selection.clear();
+        }
+    }
+    if resp.clicked() {
+        let mods = ui.input(|i| i.modifiers);
+        click_select(app, page, mods);
+    }
+    if resp.double_clicked() {
+        app.selection.clear();
+        app.select_page(page);
+        app.tool = Tool::View;
+    }
+
+    // Fit the page (as displayed, i.e. after /Rotate) into the thumbnail box.
+    let (w_pt, h_pt) = if info.rotation % 180 == 90 {
+        (info.height_pt as f32, info.width_pt as f32)
+    } else {
+        (info.width_pt as f32, info.height_pt as f32)
+    };
+    // The thumbnail box: THUMB_W x THUMB_H in the sidebar, scaled in the Organize grid.
+    let (tw, th) = (size.x - 2.0 * PAD, size.y - PAD - LABEL_H);
+    let fit = (tw / w_pt.max(1.0)).min(th / h_pt.max(1.0));
+    // Read the snapshot here, not once per frame: an edit made by an earlier cell this
+    // frame clears it, and rendering the old one would cache stale thumbnails.
+    let snapshot = app.render.clone();
+    let tex = snapshot.as_ref().and_then(|snap| app.thumbs.get(snap, page, fit * ppp));
+    // Prefer the bitmap's own size: the renderer uses the CropBox, which may be
+    // smaller than the MediaBox the overview reports.
+    let img_size = tex.map_or(vec2(w_pt, h_pt) * fit, |t| t.size_vec2() / ppp);
+    let img = Rect::from_center_size(pos2(cell.center().x, cell.top() + PAD + th / 2.0), img_size);
+
+    let selected = page == app.selected_page || app.selection.contains(&page);
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(cell.shrink(2.0), 8.0, accent.gamma_multiply(0.12));
+    } else if resp.hovered() {
+        painter.rect_filled(cell.shrink(2.0), 8.0, ui.visuals().faint_bg_color);
+    }
+    painter.rect_filled(img.translate(vec2(0.0, 2.0)).expand(1.0), 2.0, Color32::from_black_alpha(30));
+    painter.rect_filled(img, 0.0, Color32::WHITE);
+    match tex {
+        Some(t) => {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            painter.image(t.id(), img, uv, Color32::WHITE);
+        }
+        None => {
+            painter.text(img.center(), Align2::CENTER_CENTER, "…", FontId::proportional(18.0), Color32::from_gray(150));
+        }
+    }
+    let border = if selected { Stroke::new(2.5_f32, accent) } else { Stroke::new(1.0_f32, Color32::from_gray(170)) };
+    painter.rect_stroke(img.expand(1.0), 1.0, border);
+    painter.text(
+        pos2(cell.center().x, img.bottom() + LABEL_H / 2.0 + 2.0),
+        Align2::CENTER_CENTER,
+        app.page_label(page),
+        FontId::proportional(12.5),
+        if selected { accent } else { ui.visuals().text_color() },
+    );
+    // Organize grid: rotate and delete buttons on the page under the pointer (acting on the
+    // whole selection when the page is part of it).
+    if !vertical && ui.rect_contains_pointer(cell) && ui.ctx().dragged_id().is_none() {
+        let targets = if app.selection.contains(&page) { app.target_pages() } else { vec![page] };
+        let n = targets.len();
+        let at = |i: f32| Rect::from_min_size(pos2(img.right() - 26.0 * (i + 1.0), img.top() + 4.0), vec2(24.0, 22.0));
+        if ui.put(at(0.0), egui::Button::new("🗑")).on_hover_text(format!("Delete {n} page(s)")).clicked() {
+            if n >= app.page_count() as usize {
+                app.status_message = "A document needs at least one page.".into();
+            } else {
+                app.edit(|d| glyphbind_core::pages::delete_pages(d, &targets).map(|_| format!("Deleted {n} page(s)")));
+                app.selection.clear();
+            }
+        }
+        if ui.put(at(1.0), egui::Button::new("⟳")).on_hover_text(format!("Rotate {n} page(s) clockwise")).clicked() {
+            app.edit(|d| glyphbind_core::pages::rotate_pages(d, &targets, 90).map(|_| format!("Rotated {n} page(s)")));
+        }
+        if ui.put(at(2.0), egui::Button::new("⟲")).on_hover_text(format!("Rotate {n} page(s) anticlockwise")).clicked() {
+            app.edit(|d| glyphbind_core::pages::rotate_pages(d, &targets, -90).map(|_| format!("Rotated {n} page(s)")));
+        }
+    }
+}
+
+fn pages_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    let Some(overview) = app.overview.clone() else { return };
+    // Keep the selected thumbnail in view when the page changes elsewhere
+    // (arrow keys, toolbar). Remembers last frame's selection and visible rows.
+    let follow_id = Id::new("thumb_follow");
+    let (last_sel, first_vis, last_vis) = ui.data(|d| d.get_temp::<(u32, usize, usize)>(follow_id)).unwrap_or((0, 0, 0));
+    let sel_row = app.selected_page.saturating_sub(1) as usize;
+    let mut scroll = ScrollArea::vertical().id_salt("thumbs").auto_shrink(false);
+    if app.selected_page != last_sel && (sel_row < first_vis || sel_row >= last_vis) {
+        let row_pitch = ROW_H + ui.spacing().item_spacing.y;
+        scroll = scroll.vertical_scroll_offset(sel_row as f32 * row_pitch);
+    }
+    app.thumbs.poll(ctx);
+    scroll.show_rows(ui, ROW_H, overview.pages.len(), |ui, rows| {
+        ui.data_mut(|d| d.insert_temp(follow_id, (app.selected_page, rows.start, rows.end)));
+        for idx in rows {
+            let size = vec2(ui.available_width(), ROW_H);
+            thumb_cell(ui, app, &overview.pages[idx], size, true);
+        }
+    });
+}
+
+/// Named destinations: places links and other documents can point to by name.
+fn destinations(ui: &mut Ui, app: &mut GlyphbindApp) {
+    egui::CollapsingHeader::new("Destinations").id_salt("dests").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut app.new_dest).hint_text("New destination name").desired_width(ui.available_width() - 40.0));
+            if ui.button("➕").on_hover_text(format!("A destination at page {}", app.selected_page)).clicked() {
+                let (name, page) = (app.new_dest.trim().to_string(), app.selected_page);
+                app.edit(|d| glyphbind_core::outline::add_destination(d, &name, page).map(|_| format!("Destination \"{name}\" → page {page}")));
+                app.new_dest.clear();
+            }
+        });
+        let list = app.session.as_ref().map(|s| glyphbind_core::outline::list_destinations(&s.document)).unwrap_or_default();
+        let (mut go, mut remove) = (None, None);
+        for (name, page) in &list {
+            ui.horizontal(|ui| {
+                if ui.small_button("🗑").on_hover_text("Delete (links to it stop working)").clicked() {
+                    remove = Some(name.clone());
+                }
+                let label = match page {
+                    Some(p) => format!("{name}  (p. {p})"),
+                    None => name.clone(),
+                };
+                if ui.link(label).clicked() {
+                    go = *page;
+                }
+            });
+        }
+        if let Some(p) = go {
+            app.select_page(p);
+        }
+        if let Some(n) = remove {
+            app.edit(|d| glyphbind_core::outline::remove_destination(d, &n).map(|_| format!("Deleted destination \"{n}\"")));
+        }
+    });
+}
+
+/// Article threads: follow one box by box, delete one, or draw a new one.
+fn articles(ui: &mut Ui, app: &mut GlyphbindApp) {
+    egui::CollapsingHeader::new("Articles").id_salt("articles").show(ui, |ui| {
+        let list = app.session.as_ref().map(|s| glyphbind_core::articles::list_articles(&s.document)).unwrap_or_default();
+        let (mut go, mut remove) = (None, None);
+        for (i, a) in list.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if ui.small_button("🗑").on_hover_text("Delete the article").clicked() {
+                    remove = Some(i);
+                }
+                ui.label(RichText::new(&a.title).strong());
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (n, (p, _)) in a.beads.iter().enumerate() {
+                    if ui.small_button(format!("{} · p.{p}", n + 1)).on_hover_text("Go to this part").clicked() {
+                        go = Some(*p);
+                    }
+                }
+            });
+        }
+        if let Some(p) = go {
+            app.select_page(p);
+        }
+        if let Some(i) = remove {
+            app.edit(|d| glyphbind_core::articles::remove_article(d, i).map(|_| "Deleted the article".to_string()));
+        }
+        ui.add(egui::TextEdit::singleline(&mut app.article_title).hint_text("New article title").desired_width(f32::INFINITY));
+        if ui.button("▦ Draw a new article…").on_hover_text("Drag a box around each column or part, in reading order").clicked() {
+            app.article_boxes.clear();
+            app.click_tool = crate::state::ClickTool::Article;
+        }
+    });
+}
+
+fn bookmarks_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
+    destinations(ui, app);
+    articles(ui, app);
+    ui.horizontal(|ui| {
+        let resp = ui.add(egui::TextEdit::singleline(&mut app.new_bookmark).hint_text("New bookmark title").desired_width(ui.available_width() - 40.0));
+        let go = ui.button("➕").on_hover_text(format!("Bookmark page {}", app.selected_page)).clicked()
+            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+        if go {
+            let title = if app.new_bookmark.trim().is_empty() { format!("Page {}", app.selected_page) } else { app.new_bookmark.trim().to_string() };
+            let page = app.selected_page;
+            app.edit(|d| glyphbind_core::outline::add_bookmark(d, &title, page).map(|_| format!("Added bookmark \"{title}\"")));
+            app.new_bookmark.clear();
+        }
+    });
+    ui.separator();
+    if app.bookmarks.is_empty() {
+        hint(ui, app, "This document has no bookmarks. Type a title above to bookmark the current page.");
+        return;
+    }
+    let mut go = None;
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        for b in &app.bookmarks {
+            ui.horizontal(|ui| {
+                ui.add_space(b.level as f32 * 14.0);
+                let text = if b.title.is_empty() { "(untitled)" } else { b.title.as_str() };
+                let active = b.page == Some(app.selected_page);
+                let label = ui.selectable_label(active, format!("🔖 {text}"));
+                if let Some(p) = b.page {
+                    if label.on_hover_text(format!("Page {p}")).clicked() {
+                        go = Some(p);
+                    }
+                }
+            });
+        }
+    });
+    if let Some(p) = go {
+        app.select_page(p);
+    }
+}
+
+fn attachments_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
+    if wide(ui, "📎  Attach a file…").clicked() {
+        if let Some(path) = crate::dialog::FileDialog::new().pick_file() {
+            match std::fs::read(&path) {
+                Ok(data) => {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
+                    app.edit(|d| glyphbind_core::outline::add_attachment(d, &name, data).map(|_| format!("Attached {name}")));
+                }
+                Err(e) => app.status_message = format!("⚠ Could not read {}: {e}", path.display()),
+            }
+        }
+    }
+    ui.separator();
+    if app.attachments.is_empty() {
+        hint(ui, app, "No embedded files.");
+        return;
+    }
+    let mut remove = None;
+    let mut save = None;
+    let mut open = None;
+    if app.session.as_ref().is_some_and(|s| glyphbind_core::create::is_portfolio(&s.document)) {
+        hint(ui, app, "This is a PDF Portfolio: its files are below.");
+    }
+    for a in &app.attachments {
+        ui.horizontal(|ui| {
+            ui.label("📄");
+            ui.vertical(|ui| {
+                ui.label(&a.name);
+                let place = a.page.map(|p| format!(" · comment on page {p}")).unwrap_or_default();
+                ui.label(RichText::new(format!("{}{place}", human_size(a.size))).small().color(theme::muted(app.dark)));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("🗑").on_hover_text("Remove").clicked() {
+                    remove = Some(a.name.clone());
+                }
+                if ui.small_button("💾").on_hover_text("Save to disk").clicked() {
+                    save = Some(a.name.clone());
+                }
+                if a.name.to_ascii_lowercase().ends_with(".pdf") && ui.small_button("📂").on_hover_text("Open in a new tab").clicked() {
+                    open = Some(a.name.clone());
+                }
+            });
+        });
+    }
+    if let Some(name) = save {
+        if let Some(path) = crate::dialog::FileDialog::new().set_file_name(&name).save_file() {
+            let data = app.session.as_ref().map(|s| glyphbind_core::outline::attachment_data(&s.document, &name));
+            app.status_message = match data.map(|r| r.map_err(|e| e.to_string()).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string()))) {
+                Some(Ok(())) => format!("Saved {}", path.display()),
+                Some(Err(e)) => format!("⚠ {e}"),
+                None => String::new(),
+            };
+        }
+    }
+    if let Some(name) = open {
+        let data = app.session.as_ref().map(|s| glyphbind_core::outline::attachment_data(&s.document, &name));
+        let dir = std::env::temp_dir().join(format!("glyphbind-attachments-{}", std::process::id()));
+        let path = dir.join(std::path::Path::new(&name).file_name().unwrap_or_default());
+        match data.map(|r| r.map_err(|e| e.to_string()).and_then(|b| std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, b)).map_err(|e| e.to_string()))) {
+            Some(Ok(())) => app.open_path(path),
+            Some(Err(e)) => app.status_message = format!("⚠ {e}"),
+            None => {}
+        }
+    }
+    if let Some(name) = remove {
+        app.edit(|d| glyphbind_core::outline::remove_attachment(d, &name).map(|_| format!("Removed attachment {name}")));
+    }
+}
+
+pub fn human_size(n: usize) -> String {
+    match n {
+        n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / (1 << 20) as f64),
+        n if n >= 1 << 10 => format!("{:.1} KB", n as f64 / 1024.0),
+        n => format!("{n} B"),
+    }
+}
+
+pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
+    if app.annotations.is_empty() {
+        hint(ui, app, "No comments yet. Use the Comment tool to add notes, highlights and boxes.");
+        return;
+    }
+    let mut go = None;
+    let mut delete = None;
+    let mut reply_open = None;
+    let mut send_reply = false;
+    let mut set_state: Option<(u32, usize, String, Option<bool>)> = None;
+    // Filters: type, author, status.
+    let types: std::collections::BTreeSet<String> = app.annotations.iter().filter(|a| a.reply_to.is_none()).map(|a| a.subtype.clone()).collect();
+    let authors: std::collections::BTreeSet<String> = app.annotations.iter().map(|a| a.author.clone()).filter(|a| !a.is_empty()).collect();
+    ui.horizontal_wrapped(|ui| {
+        let f = &mut app.comment_filter;
+        for (id, value, options, all) in [("cf_type", &mut f.0, types.iter().cloned().collect::<Vec<_>>(), "All types"), ("cf_author", &mut f.1, authors.iter().cloned().collect(), "All reviewers")] {
+            egui::ComboBox::from_id_salt(id).selected_text(if value.is_empty() { all.to_string() } else { value.clone() }).width(100.0).show_ui(ui, |ui| {
+                ui.selectable_value(value, String::new(), all);
+                for o in options {
+                    ui.selectable_value(value, o.clone(), o);
+                }
+            });
+        }
+        egui::ComboBox::from_id_salt("cf_status").selected_text(if f.2.is_empty() { "Any status".to_string() } else { f.2.clone() }).width(90.0).show_ui(ui, |ui| {
+            ui.selectable_value(&mut f.2, String::new(), "Any status");
+            for s in ["Accepted", "Rejected", "Cancelled", "Completed", "None"] {
+                ui.selectable_value(&mut f.2, s.to_string(), s);
+            }
+        });
+        ui.checkbox(&mut f.3, "Unchecked only");
+    });
+    if ui.small_button("📄 Summarize comments…").on_hover_text("A PDF listing every comment page by page, with author, date and status").clicked() {
+        if let (Some(s), Some(path)) = (&app.session, crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{} comments.pdf", crate::actions::stem(app))).save_file()) {
+            let title = crate::actions::stem(app);
+            app.status_message = match glyphbind_core::annotations::comment_summary(&s.document, &title).and_then(|mut d| glyphbind_core::save_bytes(&mut d, true)).map_err(|e| e.to_string()).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+                Ok(()) => format!("Saved the comment summary to {}", path.display()),
+                Err(e) => format!("⚠ {e}"),
+            };
+        }
+    }
+    let f = app.comment_filter.clone();
+    let shown = |a: &glyphbind_core::annotations::AnnotationInfo| {
+        (f.0.is_empty() || a.reply_to.is_some() || a.subtype == f.0)
+            && (f.1.is_empty() || a.author == f.1)
+            && (f.2.is_empty() || a.status.as_deref().unwrap_or("None") == f.2)
+            && (!f.3 || !a.checked)
+    };
+    for a in app.annotations.iter().filter(|a| shown(a)) {
+        let indent = if a.reply_to.is_some() { 18.0 } else { 0.0 };
+        let icon = match a.subtype.as_str() {
+            "Text" => "💬",
+            "Highlight" => "🖊",
+            "Square" | "Circle" => "▭",
+            "FreeText" => "T",
+            "Ink" => "✒",
+            _ => "•",
+        };
+        // The card's width is what is left minus its own margins and border: asking for all
+        // the available width inside the frame made the panel grow a little every frame.
+        let frame = egui::Frame::group(ui.style()).rounding(8.0);
+        // (A row also puts the usual gap between the indent and the card.)
+        let gap = ui.spacing().item_spacing.x;
+        let card_w = (ui.available_width() - indent - gap - frame.inner_margin.sum().x - frame.outer_margin.sum().x - 2.0 * frame.stroke.width - 1.0).max(60.0);
+        ui.horizontal(|ui| {
+        ui.add_space(indent);
+        frame.show(ui, |ui| {
+            ui.set_width(card_w);
+            let label = if a.reply_to.is_some() { format!("↳ Reply · page {}", a.page) } else { format!("{icon} {} · page {}", a.subtype, a.page) };
+            if ui.link(label).clicked() {
+                go = Some(a.page);
+            }
+            if !a.author.is_empty() {
+                ui.label(RichText::new(&a.author).small().color(theme::muted(app.dark)));
+            }
+            if !a.contents.is_empty() {
+                ui.label(&a.contents);
+            }
+            // The card's buttons on one plain row (a right-aligned row nested in the title row
+            // made the panel grow a little every frame).
+            ui.horizontal_wrapped(|ui| {
+                if a.reply_to.is_none() && app.reply_to != Some((a.page, a.index)) && ui.small_button("Reply").on_hover_text("Reply").clicked() {
+                    reply_open = Some((a.page, a.index));
+                }
+                ui.menu_button(RichText::new(a.status.clone().unwrap_or_else(|| "Status".into())).small(), |ui| {
+                    for s in glyphbind_core::annotations::REVIEW_STATES {
+                        if ui.button(s).clicked() {
+                            set_state = Some((a.page, a.index, s.to_string(), None));
+                            ui.close_menu();
+                        }
+                    }
+                });
+                if ui.small_button(if a.checked { "☑" } else { "☐" }).on_hover_text("Mark with a check mark").clicked() {
+                    set_state = Some((a.page, a.index, String::new(), Some(!a.checked)));
+                }
+                if ui.small_button("🗑").on_hover_text("Delete").clicked() {
+                    delete = Some((a.page, a.index));
+                }
+            });
+        });
+        });
+    }
+    if let Some((page, index, state, marked)) = set_state {
+        let author = app.author.clone();
+        app.edit(|d| glyphbind_core::annotations::set_review_state(d, page, index, &state, marked, &author).map(|_| match marked {
+            Some(true) => "Checked".to_string(),
+            Some(false) => "Unchecked".to_string(),
+            None => format!("Status: {state}"),
+        }));
+    }
+    if let Some((page, index)) = app.reply_to {
+        ui.separator();
+        ui.label(RichText::new(format!("Reply to the comment on page {page}")).small());
+        ui.add(egui::TextEdit::multiline(&mut app.reply_text).desired_rows(2).desired_width(f32::INFINITY));
+        ui.horizontal(|ui| {
+            if ui.button("Send").on_hover_text("Send").clicked() {
+                send_reply = true;
+            }
+            if ui.button("Cancel").on_hover_text("Cancel").clicked() {
+                app.reply_to = None;
+            }
+        });
+        if send_reply {
+            let (text, author) = (app.reply_text.clone(), app.author.clone());
+            app.edit(|d| glyphbind_core::annotations::add_reply(d, page, index, &text, &author).map(|_| "Added a reply".to_string()));
+            app.reply_to = None;
+            app.reply_text.clear();
+        }
+    }
+    if let Some(r) = reply_open {
+        app.reply_to = Some(r);
+    }
+    if let Some(p) = go {
+        app.select_page(p);
+    }
+    if let Some((page, index)) = delete {
+        app.edit(|d| glyphbind_core::annotations::delete_annotation(d, page, index).map(|_| "Deleted comment".to_string()));
+    }
+}
+
+fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    ui.horizontal(|ui| {
+        let resp = ui.add(egui::TextEdit::singleline(&mut app.search_query).hint_text("Search text…").desired_width(ui.available_width() - 40.0));
+        if app.focus_search {
+            resp.request_focus();
+            app.focus_search = false;
+        }
+        let go = ui.button("🔍").on_hover_text("Search").clicked() || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+        if go {
+            app.start_search(ctx);
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        let o = &mut app.search_opts;
+        ui.checkbox(&mut o.whole_words, "Whole words");
+        ui.checkbox(&mut o.match_case, "Match case");
+        ui.checkbox(&mut o.bookmarks, "Bookmarks");
+        ui.checkbox(&mut o.comments, "Comments");
+        ui.checkbox(&mut o.attachments, "Attachments").on_hover_text("Also search attached PDFs and text files");
+    });
+    if ui.small_button("📁 Search a folder of PDFs…").on_hover_text("Search a folder of PDFs").clicked() && !app.search_query.trim().is_empty() {
+        if let Some(dir) = crate::dialog::FileDialog::new().set_title("Folder to search").pick_folder() {
+            let q = app.search_query.clone();
+            app.folder_hits.clear();
+            app.folder_searched = None;
+            app.spawn_job(ctx, "Searching the folder", move || {
+                let (hits, n) = glyphbind_core::inspect::search_folder(&dir, &q, 500);
+                crate::state::JobResult::Folder(hits, n)
+            });
+        }
+    }
+    if let Some(n) = app.folder_searched {
+        hint(ui, app, &format!("{} match(es) in {n} file(s)", app.folder_hits.len()));
+        let mut open = None;
+        ScrollArea::vertical().id_salt("folder_hits").max_height(260.0).show(ui, |ui| {
+            for h in &app.folder_hits {
+                let resp = egui::Frame::group(ui.style()).rounding(8.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(format!("{} · p.{}", h.file.file_name().unwrap_or_default().to_string_lossy(), h.page)).small().strong());
+                    ui.label(RichText::new(&h.snippet).small());
+                });
+                if resp.response.interact(Sense::click()).clicked() {
+                    open = Some((h.file.clone(), h.page));
+                }
+            }
+        });
+        if let Some((file, page)) = open {
+            let same = app.session.as_ref().and_then(|s| s.path.clone()).is_some_and(|p| p == file);
+            if !same {
+                crate::actions::request(app, ui.ctx(), crate::state::Pending::OpenPath(file));
+            }
+            if app.page_count() >= page {
+                app.select_page(page);
+            }
+        }
+        ui.separator();
+    }
+    ui.separator();
+    if !app.search_done {
+        if !app.jobs.is_empty() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Searching…");
+            });
+        } else {
+            hint(ui, app, "Searches the text layer of every page (scanned pages need OCR first).");
+        }
+        return;
+    }
+    hint(ui, app, &format!("{} result(s)", app.search_hits.len()));
+    let mut go = None;
+    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        for h in &app.search_hits {
+            let resp = egui::Frame::group(ui.style()).rounding(8.0).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(format!("Page {}", h.page)).small().strong());
+                ui.label(RichText::new(&h.snippet).small());
+            });
+            if resp.response.interact(Sense::click()).clicked() {
+                go = Some(h.page);
+            }
+        }
+    });
+    if let Some(p) = go {
+        app.select_page(p);
+        app.tool = if app.tool == Tool::Organize { Tool::View } else { app.tool };
+    }
+}
+
+pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+    if !app.show_left || app.tool == Tool::Organize {
+        return;
+    }
+    SidePanel::left("page_sidebar")
+        .resizable(true)
+        .default_width(CELL_W + 40.0)
+        .min_width(CELL_W + 24.0)
+        .show(ctx, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                for (tab, icon, tip) in [
+                    (LeftTab::Pages, "🗐", "Pages"),
+                    (LeftTab::Bookmarks, "🔖", "Bookmarks"),
+                    (LeftTab::Attachments, "📎", "Attachments"),
+                    (LeftTab::Layers, "◫", "Layers"),
+                    (LeftTab::Comments, "💬", "Comments"),
+                    (LeftTab::Search, "🔍", "Search"),
+                ] {
+                    let text = RichText::new(icon).size(16.0);
+                    if ui.selectable_label(app.left_tab == tab, text).on_hover_text(tip).clicked() {
+                        app.left_tab = tab;
+                    }
+                }
+            });
+            ui.separator();
+            match app.left_tab {
+                LeftTab::Pages => pages_tab(ui, ctx, app),
+                LeftTab::Bookmarks => bookmarks_tab(ui, app),
+                LeftTab::Attachments => attachments_tab(ui, app),
+                LeftTab::Layers => layers_tab(ui, app),
+                LeftTab::Comments => {
+                    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| comments_list(ui, app));
+                }
+                LeftTab::Search => search_tab(ui, ctx, app),
+            }
+        });
+}
+
+/// Layers (optional content): show or hide each, or flatten them.
+fn layers_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
+    let layers = app.session.as_ref().map(|s| glyphbind_core::layers::list_layers(&s.document)).unwrap_or_default();
+    if layers.is_empty() {
+        hint(ui, app, "This document has no layers.");
+        return;
+    }
+    hint(ui, app, "Untick a layer to hide it (saved as how the document opens).");
+    let mut toggle = None;
+    for l in &layers {
+        let mut on = l.visible;
+        let label = if l.locked { format!("{} 🔒", l.name) } else { l.name.clone() };
+        if ui.add_enabled(!l.locked, egui::Checkbox::new(&mut on, label)).changed() {
+            toggle = Some((l.id, on, l.name.clone()));
+        }
+    }
+    if let Some((id, on, name)) = toggle {
+        app.edit(|d| glyphbind_core::layers::set_layer_visible(d, id, on).map(|_| format!("{} layer \"{name}\"", if on { "Showing" } else { "Hiding" })));
+    }
+    ui.separator();
+    if ui.button("Flatten layers").on_hover_text("Keeps what is shown as ordinary content and removes hidden layers' content").clicked() {
+        app.edit(|d| glyphbind_core::layers::flatten_layers(d).map(|n| format!("Layers flattened; {n} hidden item(s) removed")));
+    }
+}

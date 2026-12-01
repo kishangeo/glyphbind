@@ -1,0 +1,115 @@
+//! Light and dark visual themes. Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use egui::{Color32, FontFamily, FontId, Rounding, Stroke, TextStyle, Visuals};
+
+pub const ACCENT: Color32 = Color32::from_rgb(79, 70, 229); // indigo-600
+pub const ACCENT_DARK: Color32 = Color32::from_rgb(129, 140, 248); // indigo-400
+pub const DANGER: Color32 = Color32::from_rgb(220, 38, 38);
+pub const OK: Color32 = Color32::from_rgb(22, 163, 74);
+pub const WARN: Color32 = Color32::from_rgb(217, 119, 6);
+
+pub fn accent(dark: bool) -> Color32 {
+    if dark { ACCENT_DARK } else { ACCENT }
+}
+
+/// The canvas colour behind the page in the viewer.
+pub fn canvas(dark: bool) -> Color32 {
+    if dark { Color32::from_rgb(24, 25, 30) } else { Color32::from_rgb(229, 231, 235) }
+}
+
+pub fn muted(dark: bool) -> Color32 {
+    if dark { Color32::from_gray(172) } else { Color32::from_rgb(82, 96, 118) }
+}
+
+/// Inter (SIL Open Font License, see assets/fonts/LICENSE-Inter.txt) for the interface text;
+/// egui's own fonts stay behind it for symbols and emoji.
+const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+
+/// Installs the interface font once.
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert("Inter".into(), egui::FontData::from_static(INTER));
+    if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+        list.insert(0, "Inter".into());
+    }
+    ctx.set_fonts(fonts);
+}
+
+pub fn apply(ctx: &egui::Context, dark: bool) {
+    let mut v = if dark { Visuals::dark() } else { Visuals::light() };
+    let accent = accent(dark);
+    let (panel, window, faint, border, text) = if dark {
+        (Color32::from_rgb(32, 33, 39), Color32::from_rgb(38, 40, 47), Color32::from_rgb(45, 47, 56), Color32::from_rgb(58, 61, 72), Color32::from_gray(225))
+    } else {
+        (Color32::from_rgb(248, 249, 251), Color32::WHITE, Color32::from_rgb(241, 243, 246), Color32::from_rgb(222, 226, 232), Color32::from_rgb(30, 41, 59))
+    };
+    v.panel_fill = panel;
+    v.window_fill = window;
+    v.extreme_bg_color = if dark { Color32::from_rgb(26, 27, 32) } else { Color32::WHITE };
+    v.faint_bg_color = faint;
+    v.window_stroke = Stroke::new(1.0_f32, border);
+    v.window_rounding = Rounding::same(10.0);
+    v.menu_rounding = Rounding::same(8.0);
+    v.window_shadow.blur = 24.0;
+    v.popup_shadow.blur = 12.0;
+    v.selection.bg_fill = accent.gamma_multiply(if dark { 0.45 } else { 0.22 });
+    v.selection.stroke = Stroke::new(1.5_f32, accent);
+    v.hyperlink_color = accent;
+    v.override_text_color = Some(text);
+    v.slider_trailing_fill = true;
+
+    let r = Rounding::same(6.0);
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.rounding = r;
+    }
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, border);
+    v.widgets.inactive.bg_fill = faint;
+    v.widgets.inactive.weak_bg_fill = faint;
+    v.widgets.inactive.bg_stroke = Stroke::NONE;
+    v.widgets.hovered.bg_fill = accent.gamma_multiply(0.15);
+    v.widgets.hovered.weak_bg_fill = accent.gamma_multiply(0.15);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, accent.gamma_multiply(0.6));
+    v.widgets.active.bg_fill = accent.gamma_multiply(0.3);
+    v.widgets.active.weak_bg_fill = accent.gamma_multiply(0.3);
+    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, accent);
+    ctx.set_visuals(v);
+
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        s.spacing.button_padding = egui::vec2(10.0, 5.0);
+        s.spacing.interact_size.y = 26.0;
+        s.spacing.menu_margin = egui::Margin::same(8.0);
+        s.spacing.window_margin = egui::Margin::same(14.0);
+        s.text_styles = [
+            (TextStyle::Heading, FontId::new(19.0, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(14.0, FontFamily::Proportional)),
+            (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
+            (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
+        ]
+        .into();
+    });
+}
+
+/// The app logo (assets/logo/glyphbind-icon.svg rendered to PNG).
+const LOGO_PNG: &[u8] = include_bytes!("../../../assets/logo/glyphbind-icon-128.png");
+const ICON_PNG: &[u8] = include_bytes!("../../../assets/logo/glyphbind-icon-256.png");
+
+/// The logo as a texture, created once.
+pub fn logo(ctx: &egui::Context) -> egui::TextureHandle {
+    let id = egui::Id::new("glyphbind_logo");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t;
+    }
+    let img = image::load_from_memory(LOGO_PNG).map(|i| i.to_rgba8()).unwrap_or_default();
+    let c = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], &img);
+    let t = ctx.load_texture("glyphbind_logo", c, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
+}
+
+/// The window / taskbar icon.
+pub fn window_icon() -> egui::IconData {
+    let img = image::load_from_memory(ICON_PNG).map(|i| i.to_rgba8()).unwrap_or_default();
+    egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() }
+}

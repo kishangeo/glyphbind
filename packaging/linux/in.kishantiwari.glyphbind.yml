@@ -1,0 +1,43 @@
+# Flatpak manifest. Builds from source inside the Flatpak SDK:
+#   flatpak-builder --user --install --force-clean build packaging/linux/in.kishantiwari.glyphbind.yml
+# Flatpak builds have no network, so the crates are listed in cargo-sources.json, made with
+# flatpak-cargo-generator (https://github.com/flatpak/flatpak-builder-tools):
+#   python3 flatpak-cargo-generator.py Cargo.lock -o packaging/linux/cargo-sources.json
+# Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+id: in.kishantiwari.glyphbind
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: glyphbind-app
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=network          # time-stamping, certificate checks, Crossref (all optional)
+  - --filesystem=home        # open and save PDFs next to the originals
+  - --socket=cups            # printing
+  - --talk-name=org.freedesktop.portal.*
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/glyphbind/cargo
+modules:
+  - name: glyphbind
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml
+      - cargo --offline build --release --locked -p glyphbind-app -p glyphbind-cli
+      - install -Dm755 target/release/glyphbind-app /app/bin/glyphbind-app
+      - install -Dm755 target/release/glyphbind /app/bin/glyphbind
+      - sed 's/^Icon=glyphbind/Icon=in.kishantiwari.glyphbind/' packaging/linux/glyphbind.desktop > in.kishantiwari.glyphbind.desktop
+      - install -Dm644 in.kishantiwari.glyphbind.desktop /app/share/applications/in.kishantiwari.glyphbind.desktop
+      - sed 's/glyphbind.desktop/in.kishantiwari.glyphbind.desktop/' packaging/linux/in.kishantiwari.glyphbind.metainfo.xml > metainfo.xml
+      - install -Dm644 metainfo.xml /app/share/metainfo/in.kishantiwari.glyphbind.metainfo.xml
+      - for d in packaging/linux/icons/hicolor/*; do install -Dm644 $d/apps/glyphbind.png /app/share/icons/hicolor/$(basename $d)/apps/in.kishantiwari.glyphbind.png; done
+    sources:
+      - type: dir
+        path: ../..
+      - cargo-sources.json

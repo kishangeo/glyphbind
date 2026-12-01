@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 300" width="1240" height="300">
+  <!-- Glyphbind wordmark: icon plus name. Author: Kishan Tiwari -->
+  <g transform="translate(22 22) scale(0.5)">
+    <rect x="16" y="16" width="480" height="480" rx="112" fill="#4F46E5"/>
+  <path d="M16 128 A112 112 0 0 1 128 16 H384 A112 112 0 0 1 463.2 48.8 L48.8 463.2 A112 112 0 0 1 16 384 Z" fill="#FFFFFF" fill-opacity="0.10" transform="translate(256 256) scale(0.975) translate(-256 -256)"/>
+    <path d="M156 92 H320 L392 164 V400 Q392 420 372 420 H156 Q136 420 136 400 V112 Q136 92 156 92 Z" fill="#FFFFFF"/>
+    <path d="M320 92 V144 Q320 164 340 164 H392 Z" fill="#C7D2FE"/>
+    <rect x="112" y="150" width="52" height="26" rx="13" fill="#F59E0B"/>
+    <rect x="112" y="243" width="52" height="26" rx="13" fill="#F59E0B"/>
+    <rect x="112" y="336" width="52" height="26" rx="13" fill="#F59E0B"/>
+    <path d="M318 247 A70 70 0 1 0 336 296 H270" fill="none" stroke="#4F46E5" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="300" y="178" font-family="Segoe UI, Arial, sans-serif" font-size="132" font-weight="700" fill="#1E1B4B" letter-spacing="-2">Glyph<tspan fill="#4F46E5">bind</tspan></text>
+  <text x="304" y="236" font-family="Segoe UI, Arial, sans-serif" font-size="38" fill="#64748B" letter-spacing="1">PDF editor for research documents</text>
+</svg>

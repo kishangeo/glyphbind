@@ -1,0 +1,304 @@
+//! Modal dialogs: unsaved changes, password, shortcuts, about.
+//! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use egui::{Align2, Context, RichText, Window};
+use glyphbind_core::DocumentSession;
+
+use super::primary;
+use crate::actions;
+use crate::state::GlyphbindApp;
+use crate::theme;
+
+fn modal(title: &str) -> Window<'_> {
+    Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, -40.0]).fixed_size([360.0, 0.0])
+}
+
+fn dim(ctx: &Context) {
+    let screen = ctx.screen_rect();
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("dim"))).rect_filled(screen, 0.0, egui::Color32::from_black_alpha(90));
+}
+
+pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+    if app.confirm_sig_save {
+        let n = app.sig_status.len();
+        Window::new("This file is signed").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(format!("Saving your changes into it breaks its {n} digital signature(s): readers will show them as invalid."));
+            ui.label("Save a copy under a new name instead, and the signed original stays as it is.");
+            ui.horizontal(|ui| {
+                if ui.button("Save a copy…").clicked() {
+                    app.confirm_sig_save = false;
+                    crate::actions::save_as(app);
+                }
+                if ui.button("Save anyway").clicked() {
+                    app.confirm_sig_save = false;
+                    app.sig_save_confirmed = true;
+                    crate::actions::save(app);
+                    app.sig_save_confirmed = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    app.confirm_sig_save = false;
+                }
+            });
+        });
+    }
+    if !app.recovery_offer.is_empty() && app.pending.is_none() {
+        let mut act: Option<(usize, bool)> = None;
+        dim(ctx);
+        modal("Recover unsaved changes?").show(ctx, |ui| {
+            ui.label("Glyphbind did not close normally last time. These unsaved changes were kept:");
+            ui.add_space(6.0);
+            for (i, r) in app.recovery_offer.iter().enumerate() {
+                let name = r.original.as_deref().map(actions::display_name).unwrap_or_else(|| "New document (never saved)".into());
+                let name = if name.chars().count() > 60 { format!("{}…", name.chars().take(59).collect::<String>()) } else { name };
+                let mins = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()).saturating_sub(r.saved_at) / 60;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(name).strong()).on_hover_text(r.original.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
+                    ui.label(RichText::new(if mins < 120 { format!("{mins} min ago") } else { format!("{} h ago", mins / 60) }).small().color(theme::muted(app.dark)));
+                    if ui.button("Recover").on_hover_text("Open it with the changes; nothing is overwritten until you save").clicked() {
+                        act = Some((i, true));
+                    }
+                    if ui.button("Discard").on_hover_text("Delete the recovered copy").clicked() {
+                        act = Some((i, false));
+                    }
+                });
+            }
+        });
+        if let Some((i, recover)) = act {
+            let r = app.recovery_offer.remove(i);
+            if recover {
+                match glyphbind_core::DocumentSession::open(&r.pdf) {
+                    Ok(mut s) => {
+                        s.path = r.original.clone();
+                        s.dirty = true;
+                        app.open_session(s);
+                        app.edits = 1; // so the next autosave refreshes the copy
+                        app.status_message = "Recovered the unsaved changes — save to keep them.".into();
+                    }
+                    Err(e) => app.status_message = format!("⚠ Could not recover: {e}"),
+                }
+            }
+            crate::recovery::discard(&r);
+        }
+        return;
+    }
+    if let Some(action) = app.pending.clone() {
+        dim(ctx);
+        let mut close = false;
+        modal("Unsaved changes").show(ctx, |ui| {
+            ui.label(format!("Save the changes to {} first?", app.file_name()));
+            ui.label(RichText::new("Changes you don't save are lost.").small().color(theme::muted(app.dark)));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Save").on_hover_text("Save").clicked() && actions::save(app) {
+                    close = true;
+                    actions::run(app, ctx, action.clone());
+                }
+                if ui.button("Don't save").on_hover_text("Don't save").clicked() {
+                    close = true;
+                    if let Some(s) = &mut app.session {
+                        s.dirty = false;
+                    }
+                    actions::run(app, ctx, action.clone());
+                }
+                if ui.button("Cancel").on_hover_text("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close {
+            app.pending = None;
+        }
+    }
+
+    if app.password_prompt.is_some() {
+        dim(ctx);
+        let mut done = None;
+        modal("Password required").show(ctx, |ui| {
+            let prompt = app.password_prompt.as_mut().unwrap();
+            ui.label(format!("{} is protected. Enter its password to open it.", prompt.path.file_name().unwrap_or_default().to_string_lossy()));
+            let resp = ui.add(egui::TextEdit::singleline(&mut prompt.password).password(true).desired_width(f32::INFINITY));
+            resp.request_focus();
+            if let Some(e) = &prompt.error {
+                ui.colored_label(theme::DANGER, e);
+            }
+            ui.horizontal(|ui| {
+                if ui.button("Open").on_hover_text("Open").clicked() || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                    done = Some(true);
+                }
+                if ui.button("Cancel").on_hover_text("Cancel").clicked() {
+                    done = Some(false);
+                }
+            });
+        });
+        match done {
+            Some(true) => {
+                let prompt = app.password_prompt.as_mut().unwrap();
+                match DocumentSession::open_with_password(&prompt.path, &prompt.password) {
+                    Ok(session) => {
+                        let path = prompt.path.clone();
+                        app.password_prompt = None;
+                        app.open_session(session);
+                        app.status_message = format!("Opened {} (decrypted; saving writes it without a password unless you protect it again)", path.display());
+                    }
+                    Err(_) => prompt.error = Some("Wrong password.".into()),
+                }
+            }
+            Some(false) => app.password_prompt = None,
+            None => {}
+        }
+    }
+
+    if let Some(path) = app.cert_locked.clone() {
+        dim(ctx);
+        let mut action = None;
+        modal("Digital ID required").show(ctx, |ui| {
+            ui.label(format!("{} is encrypted for specific people. Open it with the digital ID it was encrypted for.", path.file_name().unwrap_or_default().to_string_lossy()));
+            if !app.cert_error.is_empty() {
+                ui.colored_label(theme::DANGER, &app.cert_error);
+            }
+            if let Some(id) = &app.digital_id {
+                ui.label(RichText::new(format!("Your loaded ID: {}", id.name())).small());
+            }
+            ui.horizontal(|ui| {
+                ui.label("ID password");
+                ui.add(egui::TextEdit::singleline(&mut app.id_password).password(true).desired_width(160.0));
+            });
+            ui.horizontal(|ui| {
+                if let Some(id) = &app.digital_id {
+                    if ui.button(format!("Open with {}", id.name())).clicked() {
+                        action = Some(1);
+                    }
+                }
+                if ui.button("Choose a digital ID (.pfx)…").on_hover_text("Type its password above first").clicked() {
+                    action = Some(2);
+                }
+                if ui.button("Cancel").clicked() {
+                    action = Some(0);
+                }
+            });
+        });
+        match action {
+            Some(0) => {
+                app.cert_locked = None;
+                app.cert_error.clear();
+            }
+            Some(1) => {
+                if let Some(id) = app.digital_id.clone() {
+                    app.open_with_id(path, &id);
+                }
+            }
+            Some(2) => match super::tools::load_digital_id(app) {
+                Ok(true) => {
+                    if let Some(id) = app.digital_id.clone() {
+                        app.open_with_id(path, &id);
+                    }
+                }
+                Ok(false) => {}
+                Err(e) => app.cert_error = e,
+            },
+            _ => {}
+        }
+    }
+
+    if let Some(checks) = app.doctor.clone() {
+        let mut open = true;
+        Window::new("Diagnostics").open(&mut open).collapsible(false).resizable(true).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            egui::Grid::new("doctor").num_columns(3).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
+                for c in &checks {
+                    ui.label(RichText::new(if c.ok { "✔" } else { "✖" }).color(if c.ok { egui::Color32::from_rgb(22, 163, 74) } else { egui::Color32::from_rgb(220, 38, 38) }));
+                    ui.label(RichText::new(&c.name).strong()).on_hover_text(&c.used_for);
+                    ui.add(egui::Label::new(&c.detail).wrap());
+                    ui.end_row();
+                }
+            });
+            if ui.button("📋 Copy report").clicked() {
+                ui.ctx().copy_text(glyphbind_core::doctor::report(&checks));
+            }
+        });
+        if !open {
+            app.doctor = None;
+        }
+    }
+
+    if app.show_shortcuts {
+        let mut open = true;
+        Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            egui::Grid::new("keys").num_columns(2).spacing([24.0, 4.0]).striped(true).show(ui, |ui| {
+                for (k, v) in [
+                    ("Ctrl+O", "Open"),
+                    ("Ctrl+N", "New blank PDF"),
+                    ("Ctrl+S / Ctrl+Shift+S", "Save / Save as"),
+                    ("Ctrl+W", "Close the tab"),
+                    ("Ctrl+Tab / Ctrl+Shift+Tab", "Next / previous tab"),
+                    ("Ctrl+C", "Copy the selected text"),
+                    ("Right-click on a page", "All actions for the page and the selected text"),
+                    ("F1", "User manual"),
+                    ("Shift+F1", "Search the user manual"),
+                    ("Ctrl+P", "Print"),
+                    ("Ctrl+Z / Ctrl+Y", "Undo / Redo"),
+                    ("Ctrl+F", "Find"),
+                    ("Ctrl++ / Ctrl+-", "Zoom in / out"),
+                    ("Ctrl+wheel", "Zoom"),
+                    ("Ctrl+0 / Ctrl+1", "Fit page / Actual size"),
+                    ("← → PgUp PgDn", "Previous / next page"),
+                    ("Home / End", "First / last page"),
+                    ("Ctrl+A (Organize)", "Select all pages"),
+                    ("Delete (Organize)", "Delete selected pages"),
+                    ("Esc", "Cancel tool / clear selection"),
+                ] {
+                    ui.label(RichText::new(k).monospace());
+                    ui.label(v);
+                    ui.end_row();
+                }
+            });
+        });
+        app.show_shortcuts = open;
+    }
+
+    if let Some(mut url) = app.web_url.take() {
+        let mut keep = true;
+        modal("Create PDF from a web page").show(ctx, |ui| {
+            ui.label("Web address, or the path of an HTML file:");
+            let resp = ui.add(egui::TextEdit::singleline(&mut url).desired_width(f32::INFINITY));
+            resp.request_focus();
+            ui.label(RichText::new("Uses Microsoft Edge or Google Chrome in the background.").small().color(theme::muted(app.dark)));
+            ui.horizontal(|ui| {
+                ui.label("Also capture linked pages:");
+                ui.add(egui::DragValue::new(&mut app.web_levels).range(0..=3).suffix(" level(s)"));
+                ui.checkbox(&mut app.web_same_site, "Same site only");
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Create").on_hover_text("Create").clicked() || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+                    keep = false;
+                    actions::create_from_web(app, ctx, url.trim().to_string());
+                }
+                if ui.button("Cancel").on_hover_text("Cancel").clicked() {
+                    keep = false;
+                }
+            });
+        });
+        if keep {
+            app.web_url = Some(url);
+        }
+    }
+
+    if app.show_about {
+        let mut open = true;
+        Window::new("About Glyphbind").open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add(egui::Image::new(&theme::logo(ctx)).fit_to_exact_size(egui::vec2(64.0, 64.0)));
+                ui.label(RichText::new("Glyphbind PDF Studio").heading().strong());
+                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.label("Kishan Tiwari · kishantiwari@iitkgp.ac.in");
+                ui.label(RichText::new("Pure-Rust PDF toolkit: lopdf + hayro + egui.").small().color(theme::muted(app.dark)));
+            });
+            ui.add_space(6.0);
+            if primary(ui, app, "Close").clicked() {
+                app.show_about = false;
+            }
+        });
+        if !open {
+            app.show_about = false;
+        }
+    }
+}

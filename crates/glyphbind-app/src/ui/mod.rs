@@ -1,0 +1,361 @@
+//! UI building blocks shared by the panels. Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+pub mod commands;
+pub mod dialogs;
+pub mod more;
+pub mod present;
+pub mod rail;
+pub mod sidebar;
+pub mod tools;
+pub mod topbar;
+pub mod viewer;
+pub mod workspace;
+
+use egui::{Color32, Context, Key, KeyboardShortcut, Modifiers, RichText, TopBottomPanel, Ui};
+use glyphbind_core::stamp::{Anchor, TextStyle};
+
+use crate::actions;
+use crate::state::{GlyphbindApp, LeftTab, Pending, Scope, Tool};
+use crate::theme;
+
+pub const ZOOM_STEP: f32 = 1.2;
+pub const ZOOM_MIN: f32 = 0.1;
+pub const ZOOM_MAX: f32 = 8.0;
+
+pub fn zoom_by(app: &mut GlyphbindApp, factor: f32) {
+    app.fit_width = false;
+    app.fit_page = false;
+    app.zoom = (app.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+}
+
+/// A bold section title with a little space above.
+pub fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(10.0);
+    ui.label(RichText::new(title).strong().size(15.0));
+    ui.add_space(2.0);
+}
+
+pub fn hint(ui: &mut Ui, app: &GlyphbindApp, text: &str) {
+    ui.label(RichText::new(text).small().color(theme::muted(app.dark)));
+}
+
+/// A full-width primary (accent-filled) button.
+pub fn primary(ui: &mut Ui, app: &GlyphbindApp, text: &str) -> egui::Response {
+    let fill = theme::accent(app.dark);
+    ui.add_sized(
+        [ui.available_width(), 30.0],
+        egui::Button::new(RichText::new(text).color(Color32::WHITE).strong()).fill(fill),
+    )
+    .on_hover_text(hover_name(text))
+}
+
+/// A full-width secondary button.
+pub fn wide(ui: &mut Ui, text: &str) -> egui::Response {
+    ui.add_sized([ui.available_width(), 28.0], egui::Button::new(text)).on_hover_text(hover_name(text))
+}
+
+/// A button's name for its tooltip: the label without its leading icon.
+pub fn hover_name(label: &str) -> String {
+    let t = label.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '(').trim();
+    let t = t.trim_end_matches('…').trim();
+    if t.is_empty() { label.to_string() } else { t.to_string() }
+}
+
+pub fn color_edit(ui: &mut Ui, color: &mut [f32; 3]) {
+    ui.color_edit_button_rgb(color);
+}
+
+pub fn anchor_combo(ui: &mut Ui, id: &str, anchor: &mut Anchor) {
+    egui::ComboBox::from_id_salt(id).selected_text(anchor.label()).show_ui(ui, |ui| {
+        for a in Anchor::ALL {
+            ui.selectable_value(anchor, a, a.label());
+        }
+    });
+}
+
+/// "All / Selected / Range" page picker.
+pub fn scope_picker(ui: &mut Ui, id: &str, scope: &mut Scope, range: &mut String) {
+    ui.horizontal(|ui| {
+        ui.label("Pages");
+        ui.push_id(id, |ui| {
+            ui.selectable_value(scope, Scope::All, "All");
+            ui.selectable_value(scope, Scope::Selected, "Selected");
+            ui.selectable_value(scope, Scope::Range, "Range");
+        });
+    });
+    if *scope == Scope::Range {
+        ui.add(egui::TextEdit::singleline(range).hint_text("e.g. 1-3, 5, 8-").desired_width(f32::INFINITY));
+    }
+}
+
+/// Font size / colour / opacity / rotation controls.
+pub fn style_editor(ui: &mut Ui, style: &mut TextStyle, rotation: bool, margin: bool) {
+    egui::Grid::new(ui.next_auto_id()).num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+        ui.label("Size");
+        ui.add(egui::Slider::new(&mut style.size, 4.0..=144.0).suffix(" pt"));
+        ui.end_row();
+        ui.label("Colour");
+        color_edit(ui, &mut style.color);
+        ui.end_row();
+        ui.label("Opacity");
+        ui.add(egui::Slider::new(&mut style.opacity, 0.05..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+        ui.end_row();
+        if rotation {
+            ui.label("Rotation");
+            ui.add(egui::Slider::new(&mut style.angle_deg, -90.0..=90.0).suffix("°"));
+            ui.end_row();
+        }
+        if margin {
+            ui.label("Margin");
+            ui.add(egui::Slider::new(&mut style.margin, 0.0..=144.0).suffix(" pt"));
+            ui.end_row();
+        }
+    });
+}
+
+fn pressed(ctx: &Context, mods: Modifiers, key: Key) -> bool {
+    ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(mods, key)))
+}
+
+pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
+    let cmd = Modifiers::COMMAND;
+    let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+    if app.session.is_some() && ctx.input(|i| i.key_pressed(Key::F7)) {
+        app.tool = crate::state::Tool::Comment;
+        app.spell_open = true;
+    }
+    if ctx.input(|i| i.key_pressed(Key::F1)) {
+        if ctx.input(|i| i.modifiers.shift) {
+            app.manual_search = Some(String::new());
+        } else {
+            actions::open_manual(app);
+        }
+    }
+    if pressed(ctx, cmd, Key::K) {
+        app.palette = Some((String::new(), 0));
+    }
+    if pressed(ctx, cmd, Key::O) {
+        actions::request(app, ctx, Pending::Open);
+    }
+    if pressed(ctx, cmd, Key::N) {
+        actions::request(app, ctx, Pending::New);
+    }
+    if app.session.is_none() {
+        return;
+    }
+    if pressed(ctx, cmd, Key::L) {
+        present::enter(ctx, app);
+    }
+    if app.tabs.len() > 1 && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Tab)) {
+        let n = app.tabs.len();
+        let back = ctx.input(|i| i.modifiers.shift);
+        app.switch_tab(if back { (app.active_tab + n - 1) % n } else { (app.active_tab + 1) % n });
+    }
+    if pressed(ctx, cmd, Key::W) {
+        actions::request(app, ctx, Pending::Close);
+    }
+    if pressed(ctx, cmd_shift, Key::S) {
+        actions::save_as(app);
+    } else if pressed(ctx, cmd, Key::S) {
+        actions::save(app);
+    }
+    if pressed(ctx, cmd_shift, Key::Z) || pressed(ctx, cmd, Key::Y) {
+        app.redo();
+    } else if pressed(ctx, cmd, Key::Z) {
+        app.undo();
+    }
+    if pressed(ctx, cmd, Key::P) {
+        actions::print(app, ctx);
+    }
+    if pressed(ctx, cmd, Key::W) {
+        actions::request(app, ctx, Pending::Close);
+    }
+    if pressed(ctx, cmd, Key::F) {
+        app.left_tab = LeftTab::Search;
+        app.show_left = true;
+        app.focus_search = true;
+    }
+    if pressed(ctx, cmd, Key::Plus) || pressed(ctx, cmd, Key::Equals) {
+        zoom_by(app, ZOOM_STEP);
+    }
+    if pressed(ctx, cmd, Key::Minus) {
+        zoom_by(app, 1.0 / ZOOM_STEP);
+    }
+    if pressed(ctx, cmd, Key::Num0) {
+        app.fit_width = false;
+        app.fit_page = true;
+    }
+    if pressed(ctx, cmd, Key::Num1) {
+        app.fit_width = false;
+        app.fit_page = false;
+        app.zoom = 1.0;
+    }
+
+    // Page navigation and Organize keys, only when no text field has focus.
+    if ctx.memory(|m| m.focused().is_some()) {
+        return;
+    }
+    // Ctrl+C copies the selected page text (egui turns Ctrl+C into a Copy event).
+    if let Some(sel) = &app.text_selection {
+        if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)) || i.modifiers.command && i.key_pressed(Key::C)) {
+            let text = sel.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("
+");
+            ctx.copy_text(text);
+            app.status_message = "Copied to the clipboard.".into();
+        }
+    }
+    let n = app.page_count();
+    let mut target = app.selected_page;
+    if app.settings.keymap.as_deref() == Some("vim") {
+        let ctrl = Modifiers::CTRL;
+        let half = (app.view_size.y / 2.0).max(100.0);
+        if pressed(ctx, ctrl, Key::D) {
+            app.scroll_by += half;
+        }
+        if pressed(ctx, ctrl, Key::U) {
+            app.scroll_by -= half;
+        }
+        let (j, k, g, shift_g, slash, nn, shift_n, h, l) = ctx.input(|i| {
+            let plain = !i.modifiers.command && !i.modifiers.alt;
+            let k = |key| plain && !i.modifiers.shift && i.key_pressed(key);
+            (k(Key::J), k(Key::K), k(Key::G), plain && i.modifiers.shift && i.key_pressed(Key::G), k(Key::Slash), k(Key::N), plain && i.modifiers.shift && i.key_pressed(Key::N), k(Key::H), k(Key::L))
+        });
+        if j {
+            app.scroll_by += 60.0;
+        }
+        if k {
+            app.scroll_by -= 60.0;
+        }
+        if g {
+            if app.vim_g.is_some_and(|t| t.elapsed().as_millis() < 700) {
+                target = 1;
+                app.vim_g = None;
+            } else {
+                app.vim_g = Some(std::time::Instant::now());
+            }
+        }
+        if shift_g {
+            target = n;
+        }
+        if h {
+            target = target.saturating_sub(1).max(1);
+        }
+        if l {
+            target = (target + 1).min(n);
+        }
+        if slash {
+            app.left_tab = LeftTab::Search;
+            app.show_left = true;
+            app.focus_search = true;
+        }
+        // n / N: the next / previous page with a search hit.
+        if nn || shift_n {
+            let mut pages: Vec<u32> = app.search_hits.iter().map(|h| h.page).collect();
+            pages.dedup();
+            let next = if nn { pages.iter().find(|p| **p > target).or(pages.first()) } else { pages.iter().rev().find(|p| **p < target).or(pages.last()) };
+            if let Some(p) = next {
+                target = *p;
+            }
+        }
+    }
+    ctx.input(|i| {
+        if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::PageDown) {
+            target = (target + 1).min(n);
+        }
+        if i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::PageUp) {
+            target = target.saturating_sub(1).max(1);
+        }
+        if i.key_pressed(Key::Home) {
+            target = 1;
+        }
+        if i.key_pressed(Key::End) {
+            target = n;
+        }
+    });
+    if target != app.selected_page {
+        app.select_page(target);
+    }
+    if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        app.click_tool = crate::state::ClickTool::None;
+        app.drag_from = None;
+        app.selection.clear();
+        app.ink_strokes.clear();
+        app.auto_scroll = None;
+        app.measure = None;
+        app.text_selection = None;
+    }
+    if app.tool == Tool::Organize {
+        if pressed(ctx, cmd, Key::A) {
+            app.selection = (1..=n).collect();
+        }
+        if ctx.input(|i| i.key_pressed(Key::Delete)) {
+            tools::delete_selected(app);
+        }
+    }
+}
+
+pub fn statusbar(ctx: &Context, app: &mut GlyphbindApp) {
+    TopBottomPanel::bottom("status_bar").exact_height(26.0).show(ctx, |ui| {
+        ui.horizontal_centered(|ui| {
+            if !app.jobs.is_empty() || app.snapshots.is_pending() {
+                ui.spinner();
+            }
+            if !app.jobs.is_empty() {
+                // Running jobs: what, for how long, and Cancel where the job can stop early.
+                ui.menu_button(RichText::new(format!("{} running", app.jobs.len())).small(), |ui| {
+                    for job in &app.jobs {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{}  ·  {} s", job.label, job.started.elapsed().as_secs()));
+                            if let Some(flag) = &job.cancel {
+                                let stopping = flag.load(std::sync::atomic::Ordering::Relaxed);
+                                if ui.add_enabled(!stopping, egui::Button::new(if stopping { "Stopping…" } else { "Cancel" })).on_hover_text("Stops after the file being processed now").clicked() {
+                                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                                }
+                            }
+                        });
+                    }
+                });
+                ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            }
+            ui.label(RichText::new(&app.status_message).small());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let Some(ov) = &app.overview else { return };
+                let muted = theme::muted(app.dark);
+                ui.label(RichText::new(format!("{:.0}%", app.zoom * 100.0)).small().color(muted));
+                ui.separator();
+                if let Some(p) = ov.pages.get(app.selected_page as usize - 1) {
+                    let (w, h) = if p.rotation % 180 == 90 { (p.height_pt, p.width_pt) } else { (p.width_pt, p.height_pt) };
+                    ui.label(RichText::new(format!("{:.0} × {:.0} mm", w / 72.0 * 25.4, h / 72.0 * 25.4)).small().color(muted));
+                    ui.separator();
+                }
+                if app.session.as_ref().is_some_and(|s| s.protection.is_some()) {
+                    ui.label(RichText::new("🔒 Protected on save").small().color(theme::WARN));
+                    ui.separator();
+                }
+                if !app.selection.is_empty() {
+                    ui.label(RichText::new(format!("{} selected", app.selection.len())).small().color(muted));
+                    ui.separator();
+                }
+                ui.label(RichText::new(format!("PDF {}", ov.pdf_version)).small().color(muted));
+                // Where the page is in the document's sections; click one to go to its start.
+                let trail = glyphbind_core::outline::breadcrumb(&app.bookmarks, app.selected_page);
+                if !trail.is_empty() {
+                    ui.separator();
+                    let mut go = None;
+                    for (i, e) in trail.iter().enumerate().rev() {
+                        let name: String = if e.title.chars().count() > 28 { format!("{}…", e.title.chars().take(27).collect::<String>()) } else { e.title.clone() };
+                        if ui.add(egui::Label::new(RichText::new(name).small().color(muted)).sense(egui::Sense::click())).on_hover_text(format!("{} (page {})", e.title, e.page.unwrap_or(1))).clicked() {
+                            go = e.page;
+                        }
+                        if i > 0 {
+                            ui.label(RichText::new("›").small().color(muted));
+                        }
+                    }
+                    if let Some(p) = go {
+                        app.select_page(p);
+                    }
+                }
+            });
+        });
+    });
+}

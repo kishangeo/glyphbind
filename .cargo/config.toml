@@ -1,0 +1,5 @@
+# Windows GNU toolchain only: link against Rust's bundled MinGW CRT and libgcc_eh
+# instead of whatever gcc is first on PATH (e.g. TDM-GCC, which lacks libgcc_eh).
+# Does not affect MSVC, Linux or macOS builds.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]

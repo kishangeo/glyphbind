@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Glyphbind app icon: a page held by a binding, with a G glyph. Author: Kishan Tiwari -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#4F46E5"/>
+  <path d="M16 128 A112 112 0 0 1 128 16 H384 A112 112 0 0 1 463.2 48.8 L48.8 463.2 A112 112 0 0 1 16 384 Z" fill="#FFFFFF" fill-opacity="0.10" transform="translate(256 256) scale(0.975) translate(-256 -256)"/>
+  <!-- page with a folded corner -->
+  <path d="M156 92 H320 L392 164 V400 Q392 420 372 420 H156 Q136 420 136 400 V112 Q136 92 156 92 Z" fill="#FFFFFF"/>
+  <path d="M320 92 V144 Q320 164 340 164 H392 Z" fill="#C7D2FE"/>
+  <!-- binding rings across the spine -->
+  <rect x="112" y="150" width="52" height="26" rx="13" fill="#F59E0B"/>
+  <rect x="112" y="243" width="52" height="26" rx="13" fill="#F59E0B"/>
+  <rect x="112" y="336" width="52" height="26" rx="13" fill="#F59E0B"/>
+  <!-- the G -->
+  <path d="M318 247 A70 70 0 1 0 336 296 H270" fill="none" stroke="#4F46E5" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

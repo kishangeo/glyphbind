@@ -1,0 +1,289 @@
+# Release builds for every platform, attached to a draft GitHub release.
+# Start it by pushing a tag (git tag v0.1.0 && git push origin v0.1.0) or from the Actions tab.
+#
+# Optional secrets (each step is skipped without them):
+#   WINDOWS_PFX_BASE64, WINDOWS_PFX_PASSWORD   code-signing certificate for the installer, the
+#                                              .exe files and a sideloadable MSIX
+#   MSIX_IDENTITY_NAME, MSIX_PUBLISHER, MSIX_PUBLISHER_DISPLAY   from Partner Center, for the
+#                                              Microsoft Store upload (.msixupload)
+#   MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, MACOS_SIGN_IDENTITY,
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD  Developer ID signing and notarisation
+# Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: windows-latest
+    env:
+      TARGET: ${{ matrix.arch == 'x64' && 'x86_64-pc-windows-msvc' || 'aarch64-pc-windows-msvc' }}
+      PFX: ${{ secrets.WINDOWS_PFX_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.arch }}
+      - name: Build
+        run: cargo build --release --locked --target $env:TARGET -p glyphbind-app -p glyphbind-cli
+      - name: Test (x64)
+        if: matrix.arch == 'x64'
+        run: cargo test --release --locked --target $env:TARGET --workspace
+      - name: Stage
+        shell: pwsh
+        run: |
+          $stage = "dist/stage-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item target/$env:TARGET/release/glyphbind-app.exe, target/$env:TARGET/release/glyphbind.exe $stage/
+          Copy-Item docs/*.pdf, assets/fonts/LICENSE-Inter.txt, README.md $stage/
+      - name: Sign the programs
+        if: env.PFX != ''
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/sign.pfx", [Convert]::FromBase64String($env:PFX))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool sign /fd SHA256 /f "$env:RUNNER_TEMP/sign.pfx" /p "${{ secrets.WINDOWS_PFX_PASSWORD }}" /tr http://timestamp.digicert.com /td SHA256 dist/stage-${{ matrix.arch }}/*.exe
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          Compress-Archive dist/stage-${{ matrix.arch }}/* "dist/Glyphbind-$v-windows-${{ matrix.arch }}.zip"
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $v = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" "/DArch=${{ matrix.arch }}" packaging/windows/glyphbind.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Sign the installer
+        if: env.PFX != ''
+        shell: pwsh
+        run: |
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool sign /fd SHA256 /f "$env:RUNNER_TEMP/sign.pfx" /p "${{ secrets.WINDOWS_PFX_PASSWORD }}" /tr http://timestamp.digicert.com /td SHA256 dist/*-setup.exe
+      - name: MSIX
+        shell: pwsh
+        env:
+          IDN: ${{ secrets.MSIX_IDENTITY_NAME }}
+          PUB: ${{ secrets.MSIX_PUBLISHER }}
+          PUBD: ${{ secrets.MSIX_PUBLISHER_DISPLAY }}
+        run: |
+          $a = @{ Exe = "dist/stage-${{ matrix.arch }}/glyphbind-app.exe"; Cli = "dist/stage-${{ matrix.arch }}/glyphbind.exe"; Arch = "${{ matrix.arch }}" }
+          if ($env:IDN) { $a.IdentityName = $env:IDN; $a.Publisher = $env:PUB; $a.PublisherDisplayName = $env:PUBD }
+          elseif ($env:PFX) { $a.Pfx = "$env:RUNNER_TEMP/sign.pfx"; $a.PfxPassword = "${{ secrets.WINDOWS_PFX_PASSWORD }}" }
+          ./packaging/msix/build-msix.ps1 @a
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+            dist/*.msix
+
+  msix-bundle:
+    # One .msixbundle (x64 + ARM64) and the .msixupload to give Partner Center.
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-*
+          merge-multiple: true
+          path: dist
+      - shell: pwsh
+        run: |
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          New-Item -ItemType Directory -Force bundle | Out-Null
+          Copy-Item dist/*.msix bundle/
+          $v = ((Get-ChildItem bundle/*.msix | Select-Object -First 1).BaseName -split '-')[1]
+          & $makeappx bundle /o /d bundle /bv $v /p "dist/Glyphbind-$v.msixbundle"
+          Compress-Archive "dist/Glyphbind-$v.msixbundle" "dist/Glyphbind-$v.zip" -Force
+          Move-Item "dist/Glyphbind-$v.zip" "dist/Glyphbind-$v.msixupload" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msix-bundle
+          path: |
+            dist/*.msixbundle
+            dist/*.msixupload
+
+  macos:
+    runs-on: macos-latest
+    env:
+      P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --release --locked --workspace
+      - name: Import the signing certificate
+        if: env.P12 != ''
+        run: |
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p ci build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p ci build.keychain
+          security import "$RUNNER_TEMP/cert.p12" -k build.keychain -P "${{ secrets.MACOS_CERT_PASSWORD }}" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci build.keychain
+      - name: App and disk image
+        env:
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: sh packaging/macos/build-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*.dmg*
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libgl1-mesa-dev libegl1-mesa-dev libwayland-dev libx11-dev libfuse2 file
+      - name: Test
+        run: cargo test --release --locked --workspace
+      - name: appimagetool
+        run: |
+          arch=$(uname -m)
+          curl -fsSL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$arch.AppImage"
+          chmod +x appimagetool
+      - name: Packages
+        run: APPIMAGETOOL=$PWD/appimagetool sh packaging/linux/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.AppImage
+            dist/SHA256SUMS-*
+
+  android:
+    # APK for phones and tablets (arm64, plus x86_64 for emulators), built with cargo-apk.
+    # Signing: secrets ANDROID_KEYSTORE_BASE64 (a .jks / .keystore, base64) and
+    # ANDROID_KEYSTORE_PASSWORD, alias "glyphbind". Keep that keystore safe: Android only installs
+    # an update signed with the same key. Without the secrets a throwaway key is made (testing only).
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - name: cargo-apk
+        run: cargo install cargo-apk --locked
+      - name: Signing key
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: signing with a throwaway key (updates will not install over this APK)"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/release.keystore" -alias glyphbind -keyalg RSA -keysize 3072 -validity 10000 \
+              -storepass throwaway -keypass throwaway -dname "CN=Glyphbind test"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=throwaway" >> "$GITHUB_ENV"
+          fi
+          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+      - name: Build the APK
+        run: |
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          cargo apk build --release -p glyphbind-android
+          mkdir -p dist
+          cp target/release/apk/Glyphbind.apk dist/Glyphbind-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.apk
+
+  release:
+    needs: [windows, msix-bundle, macos, linux, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+          merge-multiple: true
+      - name: Give the files fixed names
+        # Fixed names (no version) so that
+        #   https://github.com/OWNER/REPO/releases/latest/download/<name>
+        # always gives the newest build: the download website links to these.
+        run: |
+          mkdir out
+          cd built
+          for f in *; do
+            case "$f" in
+              *-x64-setup.exe)            n=Glyphbind-windows-x64-setup.exe ;;
+              *-arm64-setup.exe)          n=Glyphbind-windows-arm64-setup.exe ;;
+              *-windows-x64.zip)          n=Glyphbind-windows-x64.zip ;;
+              *-windows-arm64.zip)        n=Glyphbind-windows-arm64.zip ;;
+              *-x64.msix)                 n=Glyphbind-windows-x64.msix ;;
+              *-arm64.msix)               n=Glyphbind-windows-arm64.msix ;;
+              *.msixbundle)               n=Glyphbind.msixbundle ;;
+              *.msixupload)               n=Glyphbind.msixupload ;;
+              *-macos-universal.dmg)      n=Glyphbind-macos-universal.dmg ;;
+              *-linux-x86_64.tar.gz)      n=Glyphbind-linux-x86_64.tar.gz ;;
+              *-linux-aarch64.tar.gz)     n=Glyphbind-linux-aarch64.tar.gz ;;
+              *-x86_64.AppImage)          n=Glyphbind-linux-x86_64.AppImage ;;
+              *-aarch64.AppImage)         n=Glyphbind-linux-aarch64.AppImage ;;
+              *_amd64.deb)                n=glyphbind-linux-amd64.deb ;;
+              *_arm64.deb)                n=glyphbind-linux-arm64.deb ;;
+              *-android.apk)              n=Glyphbind-android.apk ;;
+              *) echo "not released: $f"; continue ;;
+            esac
+            cp "$f" "../out/$n"
+          done
+          cd ../out
+          cp ../docs/USER_MANUAL.pdf Glyphbind-User-Manual.pdf
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in v*) ;; *) tag="v$version" ;; esac
+          cat > notes.md <<EOF
+          Glyphbind $version
+
+          | System | Download |
+          |---|---|
+          | Windows 10/11 (most PCs) | Glyphbind-windows-x64-setup.exe (installer) or Glyphbind-windows-x64.zip (portable) |
+          | Windows on ARM | Glyphbind-windows-arm64-setup.exe or Glyphbind-windows-arm64.zip |
+          | macOS 11+ (Apple Silicon and Intel) | Glyphbind-macos-universal.dmg |
+          | Linux x86_64 | Glyphbind-linux-x86_64.AppImage, glyphbind-linux-amd64.deb or the .tar.gz |
+          | Linux ARM64 | Glyphbind-linux-aarch64.AppImage, glyphbind-linux-arm64.deb or the .tar.gz |
+          | Android 8+ (phones, tablets) | Glyphbind-android.apk |
+
+          The user manual is Glyphbind-User-Manual.pdf. SHA-256 checksums are in SHA256SUMS.txt.
+          EOF
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --title "Glyphbind $version" --notes-file notes.md out/*

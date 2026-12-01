@@ -1,0 +1,51 @@
+[package]
+name = "glyphbind-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Com", "Win32_Globalization", "Win32_System_SystemInformation", "Win32_Security", "Win32_Security_Cryptography"] }
+
+[dependencies]
+lopdf = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex = { workspace = true }
+aes = { workspace = true }
+cbc = { workspace = true }
+tiff = { workspace = true }
+qrcode = { workspace = true }
+hayro = { workspace = true }
+getrandom = { workspace = true }
+png = { workspace = true }
+image = { workspace = true }
+boa_engine = { workspace = true }
+datamatrix = { workspace = true }
+fax = { workspace = true }
+pulldown-cmark = { workspace = true }
+mail-parser = { workspace = true }
+hayro-jbig2 = { workspace = true }
+hayro-ccitt = { workspace = true }
+hayro-jpeg2000 = { workspace = true }
+rxing = { workspace = true }
+openjp2 = { workspace = true }
+moxcms = { workspace = true }
+ttf-parser = { workspace = true }
+crc32fast = { workspace = true }
+flate2 = { workspace = true }
+rsa = { workspace = true }
+sha2 = { workspace = true }
+sha1 = { workspace = true }
+x509-cert = { workspace = true }
+cms = { workspace = true }
+der = { workspace = true }
+const-oid = { workspace = true }
+spki = { workspace = true }
+p256 = { workspace = true }
+p384 = { workspace = true }
+pkcs8 = { workspace = true }
+rand_core = { workspace = true }
+p12-keystore = { workspace = true }
+ureq = { workspace = true }

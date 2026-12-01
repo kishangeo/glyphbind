@@ -1,0 +1,365 @@
+//! References: find a paper's DOI, look it up on Crossref, and write the citation,
+//! BibTeX, RIS and a file name such as "Ballaran_2012_EPSL_Effect of chemistry….pdf".
+//! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use lopdf::Document;
+use serde_json::Value;
+
+use crate::error::{GlyphbindError, Result};
+
+/// A published work, as Crossref describes it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Work {
+    pub doi: String,
+    pub title: String,
+    /// (family, given) names in order.
+    pub authors: Vec<(String, String)>,
+    pub year: Option<i32>,
+    pub journal: String,
+    pub journal_short: String,
+    pub volume: String,
+    pub issue: String,
+    pub pages: String,
+    pub publisher: String,
+    /// Crossref type, e.g. "journal-article", "book-chapter".
+    pub kind: String,
+}
+
+/// The first DOI in `text` ("10.xxxx/…"), without trailing punctuation.
+pub fn find_doi(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let mut from = 0;
+    while let Some(i) = lower[from..].find("10.") {
+        let start = from + i;
+        from = start + 3;
+        // Registrant code: 4–9 digits, then "/".
+        let rest = &text[start + 3..];
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').count();
+        if digits < 4 || !rest[digits..].starts_with('/') {
+            continue;
+        }
+        if start > 0 && text[..start].chars().last().is_some_and(|c| c.is_ascii_alphanumeric()) {
+            continue; // part of a longer number
+        }
+        let end = text[start..].find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>' | '{' | '}' | '|' | '\\' | '^' | '`')).map_or(text.len(), |e| start + e);
+        let doi = text[start..end].trim_end_matches(['.', ',', ';', ':', ')', ']', '\'']);
+        if doi.len() > 8 + digits {
+            return Some(doi.to_string());
+        }
+    }
+    None
+}
+
+/// The document's DOI: from its metadata, else from the text of its first pages.
+pub fn document_doi(doc: &Document) -> Option<String> {
+    let m = crate::inspect::extract_metadata(doc);
+    let meta = format!("{} {} {}", m.title, m.subject, m.keywords);
+    find_doi(&meta).or_else(|| (1..=doc.get_pages().len().min(3) as u32).find_map(|p| find_doi(&crate::text::page_text(doc, p))))
+}
+
+fn text_of(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.first().map(text_of).unwrap_or_default(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Strips JATS/HTML tags and collapses spaces (Crossref titles may contain <i>, <sub>…).
+fn clean(s: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in s.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Parses a Crossref `/works/{doi}` response.
+pub fn parse_crossref(json: &str) -> Result<Work> {
+    let v: Value = serde_json::from_str(json).map_err(|e| GlyphbindError::InvalidArgument(format!("Crossref reply: {e}")))?;
+    let m = v.get("message").unwrap_or(&v);
+    let year = ["published-print", "published-online", "issued", "created"]
+        .iter()
+        .find_map(|k| m.get(k)?.get("date-parts")?.get(0)?.get(0)?.as_i64())
+        .map(|y| y as i32);
+    let authors = m
+        .get("author")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|p| {
+                    let family = p.get("family").map(text_of).filter(|s| !s.is_empty()).unwrap_or_else(|| p.get("name").map(text_of).unwrap_or_default());
+                    (family, p.get("given").map(text_of).unwrap_or_default())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let get = |k: &str| m.get(k).map(text_of).map(|s| clean(&s)).unwrap_or_default();
+    Ok(Work {
+        doi: get("DOI"),
+        title: get("title"),
+        authors,
+        year,
+        journal: get("container-title"),
+        journal_short: get("short-container-title"),
+        volume: get("volume"),
+        issue: get("issue"),
+        pages: get("page").replace('-', "–"),
+        publisher: get("publisher"),
+        kind: get("type"),
+    })
+}
+
+/// Latin letters without accents, for citation keys ("Bläß" → "Blass").
+fn to_ascii(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'ä' | 'á' | 'à' | 'â' | 'ã' | 'å' | 'ā' => "a".into(),
+            'Ä' | 'Á' | 'À' | 'Â' | 'Ã' | 'Å' | 'Ā' => "A".into(),
+            'ë' | 'é' | 'è' | 'ê' | 'ē' | 'ě' => "e".into(),
+            'É' | 'È' | 'Ê' | 'Ë' => "E".into(),
+            'ï' | 'í' | 'ì' | 'î' => "i".into(),
+            'ö' | 'ó' | 'ò' | 'ô' | 'õ' | 'ø' | 'ő' => "o".into(),
+            'Ö' | 'Ó' | 'Ò' | 'Ô' | 'Ø' => "O".into(),
+            'ü' | 'ú' | 'ù' | 'û' | 'ű' => "u".into(),
+            'Ü' | 'Ú' | 'Ù' | 'Û' => "U".into(),
+            'ß' => "ss".into(),
+            'ç' | 'č' | 'ć' => "c".into(),
+            'Ç' | 'Č' | 'Ć' => "C".into(),
+            'ñ' | 'ń' | 'ň' => "n".into(),
+            'š' | 'ś' => "s".into(),
+            'Š' | 'Ś' => "S".into(),
+            'ž' | 'ź' | 'ż' => "z".into(),
+            'Ž' | 'Ź' | 'Ż' => "Z".into(),
+            'ł' => "l".into(),
+            'Ł' => "L".into(),
+            'ř' => "r".into(),
+            'ý' => "y".into(),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+/// The likely title: the largest text near the top of page 1 (for papers with no DOI printed).
+pub fn guess_title(doc: &Document) -> Option<String> {
+    let glyphs = crate::text::page_glyphs(doc, 1).ok()?;
+    let lines = crate::text::reading_lines(&glyphs);
+    let max = lines.iter().filter(|l| l.text.chars().filter(|c| c.is_alphabetic()).count() >= 8).map(|l| l.size).fold(0.0, f64::max);
+    if max <= 0.0 {
+        return None;
+    }
+    let title: Vec<&str> = lines.iter().filter(|l| l.size >= max * 0.9 && l.text.chars().filter(|c| c.is_alphabetic()).count() >= 3).map(|l| l.text.as_str()).collect();
+    let t = title.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+    (t.len() >= 10).then_some(t)
+}
+
+fn crossref_get(url: &str) -> Result<String> {
+    crate::net::allowed("looking up the reference on Crossref")?;
+    ureq::get(url)
+        .header("User-Agent", "Glyphbind/0.1 (desktop PDF editor)")
+        .call()
+        .map_err(|e| GlyphbindError::InvalidArgument(match e {
+            ureq::Error::StatusCode(404) => "Crossref has no record of it".to_string(),
+            e => format!("Could not reach Crossref: {e}"),
+        }))?
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| GlyphbindError::InvalidArgument(format!("Crossref reply: {e}")))
+}
+
+/// Up to `rows` works that best match a title or citation text (needs internet).
+pub fn search(query: &str, rows: usize) -> Result<Vec<Work>> {
+    let q: String = query.chars().map(|c| if c.is_alphanumeric() { c.to_string() } else { " ".into() }).collect::<String>().split_whitespace().collect::<Vec<_>>().join("+");
+    if q.is_empty() {
+        return Err(GlyphbindError::InvalidArgument("Type a title to search for".into()));
+    }
+    let body = crossref_get(&format!("https://api.crossref.org/works?rows={rows}&query.bibliographic={q}"))?;
+    let v: Value = serde_json::from_str(&body).map_err(|e| GlyphbindError::InvalidArgument(format!("Crossref reply: {e}")))?;
+    let items = v.get("message").and_then(|m| m.get("items")).and_then(Value::as_array).cloned().unwrap_or_default();
+    items.iter().map(|i| parse_crossref(&serde_json::json!({ "message": i }).to_string())).collect()
+}
+
+/// Looks the DOI up on Crossref (needs internet). Only the DOI is sent.
+pub fn lookup(doi: &str) -> Result<Work> {
+    let body = crossref_get(&format!("https://api.crossref.org/works/{}", doi.trim())).map_err(|e| match e {
+        GlyphbindError::InvalidArgument(m) if m.contains("no record") => GlyphbindError::InvalidArgument(format!("Crossref does not know the DOI {doi}")),
+        e => e,
+    })?;
+    parse_crossref(&body)
+}
+
+impl Work {
+    pub fn year_text(&self) -> String {
+        self.year.map(|y| y.to_string()).unwrap_or_else(|| "n.d.".into())
+    }
+
+    /// e.g. "Ballaran T.B., Kurnosov A., … (2012) Title. Journal 333–334, 181–190. https://doi.org/…"
+    pub fn citation(&self) -> String {
+        let names: Vec<String> = self.authors.iter().map(|(f, g)| {
+            let initials: String = g.split(|c: char| c.is_whitespace() || c == '-').filter(|w| !w.is_empty()).map(|w| format!("{}.", w.chars().next().unwrap())).collect();
+            if initials.is_empty() { f.clone() } else { format!("{f} {initials}") }
+        }).collect();
+        let authors = match names.len() {
+            0 => String::new(),
+            1..=6 => names.join(", "),
+            _ => format!("{}, et al.", names[..6].join(", ")),
+        };
+        let mut s = format!("{authors} ({}) {}.", self.year_text(), self.title.trim_end_matches('.'));
+        if !self.journal.is_empty() {
+            s.push_str(&format!(" {}", self.journal));
+            if !self.volume.is_empty() {
+                s.push_str(&format!(" {}", self.volume));
+                if !self.issue.is_empty() {
+                    s.push_str(&format!("({})", self.issue));
+                }
+            }
+            if !self.pages.is_empty() {
+                s.push_str(&format!(", {}", self.pages));
+            }
+            s.push('.');
+        }
+        if !self.doi.is_empty() {
+            s.push_str(&format!(" https://doi.org/{}", self.doi));
+        }
+        s.trim().to_string()
+    }
+
+    /// Citation key like "Ballaran2012Effect".
+    pub fn key(&self) -> String {
+        let first = self.authors.first().map(|a| a.0.as_str()).unwrap_or("Anon");
+        let word = self.title.split_whitespace().find(|w| w.len() > 3 && !matches!(w.to_lowercase().as_str(), "the" | "from" | "with" | "into")).unwrap_or("");
+        let ascii = |s: &str| to_ascii(s).chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
+        format!("{}{}{}", ascii(first), self.year.map(|y| y.to_string()).unwrap_or_default(), ascii(word))
+    }
+
+    pub fn bibtex(&self) -> String {
+        let kind = match self.kind.as_str() {
+            "book" | "monograph" => "book",
+            "book-chapter" | "book-section" => "incollection",
+            "proceedings-article" => "inproceedings",
+            _ => "article",
+        };
+        let esc = |s: &str| s.replace('&', "\\&").replace('%', "\\%");
+        let mut fields = vec![
+            ("author", self.authors.iter().map(|(f, g)| if g.is_empty() { f.clone() } else { format!("{f}, {g}") }).collect::<Vec<_>>().join(" and ")),
+            ("title", format!("{{{}}}", esc(&self.title))),
+            (if kind == "incollection" { "booktitle" } else { "journal" }, esc(&self.journal)),
+            ("year", self.year.map(|y| y.to_string()).unwrap_or_default()),
+            ("volume", self.volume.clone()),
+            ("number", self.issue.clone()),
+            ("pages", self.pages.replace('–', "--")),
+            ("publisher", esc(&self.publisher)),
+            ("doi", self.doi.clone()),
+        ];
+        fields.retain(|(_, v)| !v.is_empty());
+        let body: Vec<String> = fields.iter().map(|(k, v)| format!("  {k} = {{{v}}}")).collect();
+        format!("@{kind}{{{},\n{}\n}}\n", self.key(), body.join(",\n"))
+    }
+
+    pub fn ris(&self) -> String {
+        let ty = match self.kind.as_str() {
+            "book" | "monograph" => "BOOK",
+            "book-chapter" | "book-section" => "CHAP",
+            "proceedings-article" => "CPAPER",
+            _ => "JOUR",
+        };
+        let mut out = vec![format!("TY  - {ty}")];
+        for (f, g) in &self.authors {
+            out.push(format!("AU  - {f}{}", if g.is_empty() { String::new() } else { format!(", {g}") }));
+        }
+        let (sp, ep) = self.pages.split_once('–').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or((self.pages.clone(), String::new()));
+        for (tag, v) in [("TI", self.title.clone()), ("JO", self.journal.clone()), ("PY", self.year.map(|y| y.to_string()).unwrap_or_default()), ("VL", self.volume.clone()), ("IS", self.issue.clone()), ("SP", sp), ("EP", ep), ("PB", self.publisher.clone()), ("DO", self.doi.clone())] {
+            if !v.is_empty() {
+                out.push(format!("{tag}  - {v}"));
+            }
+        }
+        out.push("ER  - ".into());
+        out.join("\r\n") + "\r\n"
+    }
+
+    /// Journal abbreviation for file names: initials of a multi-word name
+    /// ("Earth and Planetary Science Letters" → "EPSL"), else the single word ("Icarus").
+    pub fn journal_abbrev(&self) -> String {
+        let name = if self.journal.is_empty() { &self.journal_short } else { &self.journal };
+        let words: Vec<&str> = name.split(|c: char| c.is_whitespace() || c == '-' || c == ':').filter(|w| !w.is_empty()).collect();
+        let skip = |w: &str| matches!(w.to_lowercase().as_str(), "and" | "of" | "the" | "for" | "in" | "et" | "&" | "de" | "der" | "und" | "on");
+        let initials: String = words.iter().filter(|w| !skip(w)).filter_map(|w| w.chars().next()).filter(|c| c.is_alphabetic()).flat_map(char::to_uppercase).collect();
+        match initials.len() {
+            0 => String::new(),
+            1 => words.first().map(|w| w.to_string()).unwrap_or_default(),
+            _ => initials,
+        }
+    }
+
+    /// "Family_Year_Journal_Title.pdf", safe for Windows, at most ~150 characters.
+    pub fn file_name(&self) -> String {
+        let mut parts = vec![self.authors.first().map(|a| a.0.clone()).unwrap_or_else(|| "Unknown".into()), self.year_text()];
+        let j = self.journal_abbrev();
+        if !j.is_empty() {
+            parts.push(j);
+        }
+        parts.push(self.title.clone());
+        let raw = parts.join("_");
+        let safe: String = raw.chars().map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() { ' ' } else { c }).collect();
+        let mut name = safe.split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.chars().count() > 150 {
+            name = name.chars().take(150).collect::<String>().trim_end().to_string();
+        }
+        format!("{}.pdf", name.trim_end_matches(['.', ' ']))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REPLY: &str = r#"{"status":"ok","message":{"DOI":"10.1016/j.epsl.2012.03.029","type":"journal-article",
+        "title":["Effect of chemistry on the compressibility of silicate perovskite in the lower mantle"],
+        "author":[{"given":"Tiziana","family":"Boffa Ballaran"},{"given":"Alexander","family":"Kurnosov"},{"given":"Daniel J.","family":"Frost"}],
+        "container-title":["Earth and Planetary Science Letters"],"short-container-title":["Earth and Planetary Science Letters"],
+        "volume":"333-334","page":"181-190","publisher":"Elsevier BV","issued":{"date-parts":[[2012,6]]}}}"#;
+
+    #[test]
+    fn doi_detection() {
+        assert_eq!(find_doi("Phys Chem Minerals (2013) 40:425–437\nDOI 10.1007/s00269-013-0580-x\n").as_deref(), Some("10.1007/s00269-013-0580-x"));
+        assert_eq!(find_doi("see https://doi.org/10.1126/science.288.5472.1632).").as_deref(), Some("10.1126/science.288.5472.1632"));
+        assert_eq!(find_doi("doi:10.1016/j.epsl.2012.03.029, accepted").as_deref(), Some("10.1016/j.epsl.2012.03.029"));
+        assert_eq!(find_doi("pressure of 10.5 GPa and 210.1/2"), None);
+        assert_eq!(find_doi("no identifier here"), None);
+    }
+
+    #[test]
+    fn crossref_to_citation_bibtex_ris_and_file_name() {
+        let w = parse_crossref(REPLY).unwrap();
+        assert_eq!((w.year, w.authors.len(), w.pages.as_str()), (Some(2012), 3, "181–190"));
+        assert_eq!(w.journal_abbrev(), "EPSL");
+        assert_eq!(w.file_name(), "Boffa Ballaran_2012_EPSL_Effect of chemistry on the compressibility of silicate perovskite in the lower mantle.pdf");
+        let c = w.citation();
+        assert!(c.starts_with("Boffa Ballaran T., Kurnosov A., Frost D.J. (2012) Effect of chemistry"), "{c}");
+        assert!(c.ends_with("Earth and Planetary Science Letters 333-334, 181–190. https://doi.org/10.1016/j.epsl.2012.03.029"), "{c}");
+        let b = w.bibtex();
+        assert!(b.starts_with("@article{BoffaBallaran2012Effect,\n"), "{b}");
+        assert!(b.contains("author = {Boffa Ballaran, Tiziana and Kurnosov, Alexander and Frost, Daniel J.}") && b.contains("pages = {181--190}"), "{b}");
+        let r = w.ris();
+        assert!(r.starts_with("TY  - JOUR\r\nAU  - Boffa Ballaran, Tiziana") && r.contains("SP  - 181\r\nEP  - 190") && r.ends_with("ER  - \r\n"), "{r}");
+        // Other journal names.
+        let abbrev = |j: &str| Work { journal: j.into(), ..Default::default() }.journal_abbrev();
+        assert_eq!(abbrev("American Mineralogist"), "AM");
+        assert_eq!(abbrev("Icarus"), "Icarus");
+        assert_eq!(abbrev("Geochimica et Cosmochimica Acta"), "GCA");
+        assert_eq!(abbrev("Meteoritics & Planetary Science"), "MPS");
+        // Titles with markup and unsafe characters.
+        let w2 = parse_crossref(r#"{"message":{"title":["Shock in MgSiO<sub>3</sub>: a <i>review</i>?"],"author":[{"family":"Tiwari"}],"issued":{"date-parts":[[2024]]}}}"#).unwrap();
+        assert_eq!(w2.title, "Shock in MgSiO3: a review?");
+        assert_eq!(w2.file_name(), "Tiwari_2024_Shock in MgSiO3 a review.pdf");
+        let w3 = Work { authors: vec![("Bläß".into(), "Ulrich W.".into())], year: Some(2013), title: "Shock-induced formation".into(), ..Default::default() };
+        assert_eq!(w3.key(), "Blass2013Shockinduced");
+    }
+}

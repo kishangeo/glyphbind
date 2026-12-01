@@ -1,0 +1,1018 @@
+//! Interface tests: the real app, driven headless frame by frame with mouse and
+//! keyboard events; buttons are found by their text in what the app draws.
+//! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
+
+use crate::state::{ClickTool, GlyphbindApp, Tool};
+
+struct Harness {
+    ctx: egui::Context,
+    app: GlyphbindApp,
+    last: Option<egui::FullOutput>,
+    dir: std::path::PathBuf,
+    /// UI tests run one at a time: each app starts background render threads, and several
+    /// apps at once starve one another's frames.
+    _serial: std::sync::MutexGuard<'static, ()>,
+}
+
+const SCREEN: Vec2 = Vec2::new(1400.0, 900.0);
+
+impl Harness {
+    fn new() -> Self {
+        static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = egui::Context::default();
+        let app = GlyphbindApp::with_context(&ctx, crate::settings::Settings::default());
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("glyphbind-uitest-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::create_dir_all(&dir).unwrap();
+        Harness { ctx, app, last: None, dir, _serial }
+    }
+
+    fn frame_with(&mut self, events: Vec<Event>, modifiers: Modifiers) -> &egui::FullOutput {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), events, modifiers, ..Default::default() };
+        let app = &mut self.app;
+        self.last = Some(self.ctx.run(raw, |ctx| app.frame(ctx)));
+        self.last.as_ref().unwrap()
+    }
+
+    fn frame(&mut self) -> &egui::FullOutput {
+        self.frame_with(vec![], Modifiers::NONE)
+    }
+
+    /// Runs frames until the page is rendered on screen (background threads finish).
+    fn settle(&mut self) {
+        // Idle for several frames in a row: a late render can swap the page under a click.
+        let mut quiet = 0;
+        for _ in 0..400 {
+            self.frame();
+            let idle = self.app.page_rect.is_some() && self.app.page_view.current.is_some() && !self.app.page_view.is_pending() && !self.app.snapshots.is_pending() && self.app.jobs.is_empty();
+            quiet = if idle { quiet + 1 } else { 0 };
+            if quiet >= 4 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        panic!("the page never appeared");
+    }
+
+    /// A test PDF with two lines of text, opened in the app.
+    fn open_paper(&mut self, name: &str, lines: &[&str]) -> std::path::PathBuf {
+        let mut doc = glyphbind_core::pages::blank_document(595.0, 842.0);
+        let st = glyphbind_core::stamp::TextStyle { size: 14.0, ..Default::default() };
+        let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        glyphbind_core::stamp::add_text_block(&mut doc, 1, 0.1, 0.1, &lines, &st, 24.0).unwrap();
+        let path = self.dir.join(name);
+        doc.save(&path).unwrap();
+        self.app.open_path(path.clone());
+        self.settle();
+        path
+    }
+
+    fn move_to(&mut self, p: Pos2) {
+        self.frame_with(vec![Event::PointerMoved(p)], Modifiers::NONE);
+    }
+
+    fn button(&mut self, p: Pos2, button: PointerButton, pressed: bool) {
+        self.frame_with(vec![Event::PointerButton { pos: p, button, pressed, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    }
+
+    fn click(&mut self, p: Pos2) {
+        self.move_to(p);
+        self.button(p, PointerButton::Primary, true);
+        self.button(p, PointerButton::Primary, false);
+        self.frame();
+    }
+
+    fn right_click(&mut self, p: Pos2) {
+        self.move_to(p);
+        self.button(p, PointerButton::Secondary, true);
+        self.button(p, PointerButton::Secondary, false);
+        self.frame();
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.move_to(from);
+        self.button(from, PointerButton::Primary, true);
+        for k in 1..=8 {
+            let p = from + (to - from) * (k as f32 / 8.0);
+            self.move_to(p);
+        }
+        self.button(to, PointerButton::Primary, false);
+        self.frame();
+    }
+
+    /// Where text containing `needle` was drawn in the last frame (optionally inside `area`).
+    fn find_text(&self, needle: &str, area: Option<Rect>) -> Option<Rect> {
+        fn walk(s: &egui::Shape, needle: &str, area: Option<Rect>, out: &mut Option<Rect>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, needle, area, out)),
+                egui::Shape::Text(t) if out.is_none() && t.galley.text().contains(needle) => {
+                    let r = t.galley.rect.translate(t.pos.to_vec2());
+                    if area.is_none_or(|a| a.contains(r.center())) {
+                        *out = Some(r);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = None;
+        for c in &self.last.as_ref()?.shapes {
+            walk(&c.shape, needle, area, &mut out);
+        }
+        out
+    }
+
+    fn click_text(&mut self, needle: &str, area: Option<Rect>) {
+        let r = self.find_text(needle, area).unwrap_or_else(|| panic!("\"{needle}\" is not on screen"));
+        self.click(r.center());
+    }
+
+    /// Screen position of a point given in PDF user space on page 1.
+    fn screen_of(&self, x: f64, y: f64) -> Pos2 {
+        let (_, img) = self.app.page_rect.unwrap();
+        let doc = &self.app.session.as_ref().unwrap().document;
+        let (fx, fy) = glyphbind_core::stamp::page_user_to_frac(doc, 1, x, y).unwrap();
+        img.min + Vec2::new(fx as f32 * img.width(), fy as f32 * img.height())
+    }
+
+    /// Screen centres of the first and last glyph of text line `n` (0-based) on page 1.
+    fn line_ends(&self, n: usize) -> (Pos2, Pos2) {
+        let doc = &self.app.session.as_ref().unwrap().document;
+        let g = glyphbind_core::text::page_glyphs(doc, 1).unwrap();
+        let lines = glyphbind_core::text::glyph_lines(&g);
+        let line = &lines[n];
+        let c = |g: &glyphbind_core::text::Glyph| ((g.bbox[0] + g.bbox[2]) / 2.0, (g.bbox[1] + g.bbox[3]) / 2.0);
+        let (a, b) = (c(line[0]), c(line[line.len() - 1]));
+        (self.screen_of(a.0, a.1), self.screen_of(b.0, b.1))
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+fn selected(app: &GlyphbindApp) -> String {
+    app.text_selection.as_ref().map(|s| s.lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+}
+
+#[test]
+fn dragging_selects_text_ctrl_c_copies_and_the_page_does_not_move() {
+    let mut h = Harness::new();
+    h.open_paper("a.pdf", &["Seifertite forms from cristobalite", "Stishovite occurs in melt veins"]);
+    let before = h.app.page_rect.unwrap().1;
+    let (a, b) = h.line_ends(0);
+    h.drag(a, b);
+    assert_eq!(selected(&h.app), "Seifertite forms from cristobalite");
+    // The floating toolbar is shown, and the page stays exactly where it was.
+    h.frame();
+    assert!(h.find_text("chars", None).is_some(), "floating selection toolbar missing");
+    assert_eq!(h.app.page_rect.unwrap().1, before, "the page moved when text was selected");
+    // Ctrl+C (egui turns it into a Copy event) puts the text on the clipboard.
+    let out = h.frame_with(vec![Event::Copy], Modifiers::COMMAND);
+    assert_eq!(out.platform_output.copied_text, "Seifertite forms from cristobalite");
+    // A click elsewhere clears the selection (once background rendering has settled,
+    // so the page is where the click is aimed).
+    h.settle();
+    let (a, _) = h.line_ends(1);
+    h.click(a + Vec2::new(0.0, 120.0));
+    assert!(h.app.text_selection.is_none(), "click at {:?}, page {:?}, tool {:?}, status {:?}", a + Vec2::new(0.0, 120.0), h.app.page_rect, h.app.click_tool, h.app.status_message);
+}
+
+#[test]
+fn right_click_menu_selects_all_text_and_highlights() {
+    let mut h = Harness::new();
+    h.open_paper("b.pdf", &["Seifertite forms from cristobalite", "Stishovite occurs in melt veins"]);
+    let (_, img) = h.app.page_rect.unwrap();
+    h.right_click(img.center());
+    assert!(h.ctx.is_context_menu_open(), "no menu after right-click");
+    h.click_text("Select all text on this page", None);
+    assert_eq!(selected(&h.app), "Seifertite forms from cristobalite\nStishovite occurs in melt veins");
+    // With a selection the menu offers the text actions: highlight it.
+    let (a, _) = h.line_ends(0);
+    h.right_click(a);
+    h.click_text("Highlight", None);
+    assert_eq!(h.app.annotations.iter().filter(|a| a.subtype == "Highlight").count(), 1, "{:?}", h.app.status_message);
+    assert!(h.app.is_dirty());
+}
+
+#[test]
+fn a_rail_tool_is_pinned_to_the_toolbar_and_works_from_there() {
+    let mut h = Harness::new();
+    h.open_paper("c.pdf", &["Text"]);
+    let rail = Rect::from_min_max(Pos2::ZERO, Pos2::new(80.0, SCREEN.y));
+    let library = h.find_text("Library", Some(rail)).expect("Library not in the rail");
+    h.right_click(library.center());
+    h.click_text("Add to toolbar", None);
+    h.frame();
+    assert_eq!(h.app.settings.toolbar, ["tool:Library"]);
+    // The pinned button (📚) sits in the toolbar row; clicking it opens the Library tool.
+    let toolbar = Rect::from_min_max(Pos2::new(80.0, 0.0), Pos2::new(SCREEN.x, 110.0));
+    h.click_text("📚", Some(toolbar));
+    assert_eq!(h.app.tool, Tool::Library);
+}
+
+#[test]
+fn view_menu_opens_the_toolbar_customizer() {
+    let mut h = Harness::new();
+    h.open_paper("d.pdf", &["Text"]);
+    h.click_text("View", Some(Rect::from_min_max(Pos2::ZERO, Pos2::new(SCREEN.x, 50.0))));
+    h.click_text("Customize toolbar", None);
+    assert!(h.app.show_customize);
+    h.frame();
+    assert!(h.find_text("All commands", None).is_some());
+}
+
+#[test]
+fn tabs_switch_and_keep_their_own_page() {
+    let mut h = Harness::new();
+    h.open_paper("first.pdf", &["First paper"]);
+    h.open_paper("second.pdf", &["Second paper"]);
+    assert_eq!((h.app.tabs.len(), h.app.active_tab), (2, 1));
+    assert_eq!(h.app.file_name(), "second.pdf");
+    // The tab bar is above the page (the status bar at the bottom also shows file names).
+    h.click_text("first.pdf", Some(Rect::from_min_max(Pos2::new(80.0, 40.0), Pos2::new(SCREEN.x, 300.0))));
+    h.settle();
+    assert_eq!((h.app.active_tab, h.app.file_name()), (0, "first.pdf".to_string()));
+    // Opening a file that is already open switches to it instead of opening it twice.
+    let second = h.dir.join("second.pdf");
+    h.app.open_path(second);
+    assert_eq!((h.app.tabs.len(), h.app.active_tab), (2, 1));
+}
+
+#[test]
+fn calibrating_on_a_scale_bar_by_dragging() {
+    let mut h = Harness::new();
+    h.open_paper("e.pdf", &["Scale"]);
+    h.app.tool = Tool::Measure;
+    h.app.calib_text = "50 µm".into();
+    h.app.click_tool = ClickTool::Calibrate;
+    h.frame();
+    // A 100-point horizontal bar: drag between its ends on screen.
+    let (a, b) = (h.screen_of(100.0, 400.0), h.screen_of(200.0, 400.0));
+    h.drag(a, b);
+    let s = h.app.calibrations.get(&1).expect("no scale after the drag").clone();
+    assert!((s.units_per_pt - 0.5).abs() < 0.02, "{} µm per point", s.units_per_pt);
+    assert_eq!(h.app.click_tool, ClickTool::Measure, "measuring follows calibration");
+    // Then measure 40 points: 20 µm.
+    let (a, b) = (h.screen_of(100.0, 300.0), h.screen_of(140.0, 300.0));
+    h.drag(a, b);
+    let m = h.app.measurements.last().expect("no measurement");
+    let (v, unit, _) = h.app.measured(m);
+    assert!((v - 20.0).abs() < 1.0 && unit == "µm", "{v} {unit}");
+}
+
+#[test]
+fn floating_toolbar_highlights_and_ctrl_z_undoes() {
+    let mut h = Harness::new();
+    h.open_paper("f.pdf", &["Maskelynite is shocked plagioclase", "Second line"]);
+    let (a, b) = h.line_ends(0);
+    h.drag(a, b);
+    h.frame();
+    // The 🖊 button of the floating toolbar (near the top of the page area).
+    let bar = h.find_text("chars", None).expect("no floating toolbar");
+    let strip = Rect::from_min_max(Pos2::new(bar.min.x, bar.min.y - 10.0), Pos2::new(bar.min.x + 400.0, bar.max.y + 10.0));
+    h.click_text("🖊", Some(strip));
+    assert_eq!(h.app.annotations.iter().filter(|a| a.subtype == "Highlight").count(), 1);
+    h.frame_with(vec![Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }], Modifiers::COMMAND);
+    h.frame();
+    assert_eq!(h.app.annotations.iter().filter(|a| a.subtype == "Highlight").count(), 0, "Ctrl+Z did not undo");
+}
+
+#[test]
+fn page_keys_and_escape() {
+    let mut h = Harness::new();
+    let path = h.open_paper("g.pdf", &["Page one"]);
+    // Make it three pages.
+    let mut doc = lopdf::Document::load(&path).unwrap();
+    glyphbind_core::pages::insert_blank_page(&mut doc, 1, 595.0, 842.0).unwrap();
+    glyphbind_core::pages::insert_blank_page(&mut doc, 2, 595.0, 842.0).unwrap();
+    doc.save(&path).unwrap();
+    h.app.close_tab();
+    h.app.open_path(path);
+    h.settle();
+    let key = |k: egui::Key| vec![Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }];
+    h.frame_with(key(egui::Key::ArrowRight), Modifiers::NONE);
+    assert_eq!(h.app.selected_page, 2);
+    h.frame_with(key(egui::Key::End), Modifiers::NONE);
+    assert_eq!(h.app.selected_page, 3);
+    h.frame_with(key(egui::Key::Home), Modifiers::NONE);
+    assert_eq!(h.app.selected_page, 1);
+    h.app.click_tool = ClickTool::Rectangle;
+    h.frame_with(key(egui::Key::Escape), Modifiers::NONE);
+    assert_eq!(h.app.click_tool, ClickTool::None);
+}
+
+#[test]
+fn command_palette_finds_and_runs_commands() {
+    let mut h = Harness::new();
+    h.open_paper("palette.pdf", &["Command palette test"]);
+    let key = |k: egui::Key, m: Modifiers| vec![Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m }];
+    h.frame_with(key(egui::Key::K, Modifiers::COMMAND), Modifiers::COMMAND);
+    assert!(h.app.palette.is_some(), "Ctrl+K opens the palette");
+    h.frame(); // the text box takes focus
+    h.frame_with(vec![Event::Text("two pag".into())], Modifiers::NONE);
+    assert_eq!(h.app.palette.as_ref().unwrap().0, "two pag");
+    h.frame_with(key(egui::Key::Enter, Modifiers::NONE), Modifiers::NONE);
+    assert!(h.app.palette.is_none(), "running a command closes the palette");
+    assert_eq!(h.app.view_mode, crate::state::ViewMode::TwoPage);
+    // Typing in the palette does not trigger page shortcuts; Esc closes it.
+    h.frame_with(key(egui::Key::K, Modifiers::COMMAND), Modifiers::COMMAND);
+    h.frame_with(key(egui::Key::ArrowDown, Modifiers::NONE), Modifiers::NONE);
+    assert_eq!(h.app.palette.as_ref().unwrap().1, 1);
+    h.frame_with(key(egui::Key::Escape, Modifiers::NONE), Modifiers::NONE);
+    assert!(h.app.palette.is_none());
+    assert_eq!(super::ui::commands::fuzzy_for_test("msr len", "Measure length").is_some(), true);
+    assert!(super::ui::commands::fuzzy_for_test("zzz", "Measure length").is_none());
+}
+
+#[test]
+fn scale_bar_is_found_and_calibrates_the_page() {
+    let mut h = Harness::new();
+    // A figure with a 60 pt bar and its "20 µm" label in the page text.
+    let mut doc = glyphbind_core::pages::blank_document(400.0, 300.0);
+    let pid = doc.get_pages()[&1];
+    let content = b"0.8 g 50 50 300 200 re f 0 g 100 78 60 4 re f BT /F1 10 Tf 112 88 Td (20 \xb5m) Tj ET".to_vec();
+    let c = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), content));
+    let font = doc.add_object(lopdf::dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding" });
+    let p = doc.get_dictionary_mut(pid).unwrap();
+    p.set("Contents", c);
+    p.set("Resources", lopdf::dictionary! { "Font" => lopdf::dictionary! { "F1" => font } });
+    let path = h.dir.join("scalebar.pdf");
+    doc.save(&path).unwrap();
+    h.app.open_path(path);
+    h.settle();
+    h.app.tool = Tool::Measure;
+    h.frame();
+    h.click_text("Find scale bar", None);
+    for _ in 0..400 {
+        h.frame();
+        if !h.app.scale_bars.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    assert_eq!(h.app.scale_bars.len(), 1, "{}", h.app.status_message);
+    assert_eq!(h.app.scale_bars[0].2, "20 µm");
+    h.frame();
+    // The button in the tool panel (the status bar also says "press Use").
+    let panel = Rect::from_min_max(Pos2::new(SCREEN.x - 420.0, 0.0), Pos2::new(SCREEN.x, SCREEN.y - 40.0));
+    h.click_text("Use", Some(panel));
+    let s = h.app.calibrations.get(&1).expect("page calibrated");
+    assert_eq!(s.unit, "µm");
+    assert!((s.units_per_pt - 20.0 / 60.0).abs() < 0.005, "{s:?}");
+    assert_eq!(h.app.click_tool, ClickTool::Measure, "ready to measure");
+}
+
+#[test]
+fn edit_history_jumps_back_and_forward_several_steps() {
+    let mut h = Harness::new();
+    h.open_paper("h.pdf", &["Text"]);
+    for (i, name) in ["first edit", "second edit", "third edit"].into_iter().enumerate() {
+        h.app.edit(|d| {
+            d.trailer.set("GlyphbindTest", i as i64);
+            Ok(name.into())
+        });
+    }
+    let menu_bar = Some(Rect::from_min_max(Pos2::ZERO, Pos2::new(SCREEN.x, 50.0)));
+    h.click_text("Edit", menu_bar);
+    h.click_text("History", None);
+    h.frame();
+    h.click_text("first edit", None);
+    assert_eq!((h.app.undo.len(), h.app.redo.len()), (0, 3), "should be back before the first edit");
+    h.frame();
+    h.click_text("Edit", menu_bar);
+    h.click_text("History", None);
+    h.frame();
+    h.click_text("second edit", None);
+    assert_eq!((h.app.undo.len(), h.app.redo.len()), (2, 1), "should be forward to just after the second edit");
+    assert_eq!(h.app.redo[0].1, "third edit");
+}
+
+#[test]
+fn redact_marks_every_email_and_fill_and_sign_places_a_check_mark() {
+    let mut h = Harness::new();
+    h.open_paper("r.pdf", &["Write to someone@example.org today", "or to other.person@example.com"]);
+    h.app.tool = Tool::Redact;
+    h.frame();
+    h.click_text("Mark all", None);
+    assert_eq!(h.app.redaction_marks.len(), 2, "{}", h.app.status_message);
+
+    h.app.tool = Tool::Forms;
+    h.frame();
+    h.click_text("Click to place the mark", None);
+    assert_eq!(h.app.click_tool, ClickTool::Mark);
+    let page = h.app.page_rect.expect("page on screen");
+    h.click(page.1.center());
+    h.frame();
+    assert_eq!(h.app.annotations.iter().filter(|a| a.subtype == "Stamp").count(), 1, "{}", h.app.status_message);
+}
+
+#[test]
+fn certificate_encryption_round_trip_through_the_ui() {
+    let mut h = Harness::new();
+    let id = std::sync::Arc::new(glyphbind_core::sign::DigitalId::create("UI Tester", "", "").unwrap());
+    h.app.digital_id = Some(id.clone());
+    let path = h.open_paper("c.pdf", &["Confidential shock-vein data"]);
+    h.app.tool = Tool::Protect;
+    h.frame();
+    h.click_text("Add my ID", None);
+    h.frame();
+    h.click_text("Encrypt for these people on save", None);
+    assert!(h.app.session.as_ref().unwrap().protection.as_ref().is_some_and(|p| p.recipients.len() == 1));
+    h.app.session.as_mut().unwrap().save_as(&path).unwrap();
+    h.app.close_document();
+
+    // Without an ID the file waits in the Certificates tool.
+    h.app.digital_id = None;
+    h.app.open_path(path.clone());
+    h.frame();
+    assert_eq!(h.app.cert_locked.as_deref(), Some(path.as_path()), "{}", h.app.status_message);
+    h.frame();
+    assert!(h.find_text("Digital ID required", None).is_some(), "the dialog shows with no document open");
+    // A wrong ID is refused in the dialog.
+    h.app.digital_id = Some(std::sync::Arc::new(glyphbind_core::sign::DigitalId::create("Someone Else", "", "").unwrap()));
+    h.frame();
+    h.click_text("Open with Someone Else", None);
+    h.frame();
+    assert!(h.app.cert_error.contains("not encrypted for your digital ID"), "{}", h.app.cert_error);
+    h.app.digital_id = Some(id);
+    h.frame();
+    h.click_text("Open with UI Tester", None);
+    h.settle();
+    assert!(h.app.cert_locked.is_none(), "{}", h.app.status_message);
+    let text = glyphbind_core::text::page_text(&h.app.session.as_ref().unwrap().document, 1);
+    assert!(text.contains("Confidential shock-vein data"), "{text}");
+}
+
+#[test]
+fn spelling_check_and_labelled_redaction() {
+    let mut h = Harness::new();
+    h.open_paper("s.pdf", &["Olivine transfromed under shock", "write to someone@example.org"]);
+    if !glyphbind_core::spell::languages().is_empty() {
+        // F7 opens the Spelling section of the Comment tool.
+        h.frame_with(vec![Event::Key { key: egui::Key::F7, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+        h.frame();
+        assert_eq!(h.app.tool, Tool::Comment);
+        h.click_text("Check spelling", Some(Rect::from_min_max(Pos2::new(SCREEN.x - 500.0, 0.0), SCREEN.to_pos2())));
+        for _ in 0..400 {
+            h.frame();
+            if !h.app.spell_results.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(h.app.spell_results.iter().any(|m| m.word == "transfromed"), "{}", h.app.status_message);
+        h.frame();
+        h.click_text("Ignore", None);
+        assert!(!h.app.spell_results.iter().any(|m| m.word == "transfromed"));
+    }
+
+    h.app.tool = Tool::Redact;
+    h.app.redact_label = "(b)(6)".into();
+    h.frame();
+    h.click_text("Mark all", None);
+    h.frame();
+    h.click_text("Apply redactions", None);
+    let text = glyphbind_core::text::page_text(&h.app.session.as_ref().unwrap().document, 1);
+    assert!(text.contains("(b)(6)") && !text.contains("someone@"), "{text}");
+}
+
+#[test]
+fn barcode_field_is_dragged_out_and_follows_the_form() {
+    let mut h = Harness::new();
+    h.open_paper("q.pdf", &["Sample sheet"]);
+    h.app.edit(|d| glyphbind_core::forms::add_field(d, 1, (0.1, 0.3), (0.5, 0.35), glyphbind_core::forms::NewField::Text, "Sample").map(|_| String::new()));
+    h.app.tool = Tool::Forms;
+    h.frame();
+    // The tool panel takes a frame to reach its width: click where the button is now.
+    h.frame();
+    h.click_text("Barcode field", None);
+    assert_eq!(h.app.click_tool, ClickTool::Barcode);
+    let page = h.app.page_rect.expect("page on screen").1;
+    h.drag(page.lerp_inside(egui::vec2(0.55, 0.5)), page.lerp_inside(egui::vec2(0.85, 0.7)));
+    h.frame();
+    let code = h.app.fields.iter().find(|f| f.name.starts_with("barcode")).cloned().unwrap_or_else(|| panic!("no barcode: {}", h.app.status_message));
+    assert_eq!(code.value, "Sample\n");
+    // Filling the form in the panel redraws the code.
+    let sample = h.app.fields.iter().find(|f| f.name == "Sample").cloned().unwrap();
+    h.app.edit(|d| {
+        glyphbind_core::forms::set_field_value(d, &sample, "Katol")?;
+        glyphbind_core::barcode::update_form_barcodes(d).map(|_| String::new())
+    });
+    let code = h.app.fields.iter().find(|f| f.name.starts_with("barcode")).unwrap();
+    assert_eq!(code.value, "Sample\nKatol");
+}
+
+#[test]
+fn security_policy_is_saved_and_applied_from_the_protect_panel() {
+    let mut h = Harness::new();
+    // Keep the user's real policy file out of it.
+    h.app.policies_file = h.dir.join("policies.json");
+    h.open_paper("p.pdf", &["Draft results"]);
+    h.app.tool = Tool::Protect;
+    h.frame();
+    h.click_text("Security policies", None);
+    h.app.protection.user_password = "Katol-2026".into();
+    h.app.policy_name = "Group drafts".into();
+    h.frame();
+    h.click_text("Save password settings", None);
+    assert!(h.app.status_message.contains("Saved policy"), "{}", h.app.status_message);
+    h.app.protection.user_password.clear();
+    h.frame();
+    h.click_text("Apply", None);
+    let p = h.app.session.as_ref().unwrap().protection.clone().expect("policy applied");
+    assert_eq!(p.user_password, "Katol-2026");
+}
+
+#[test]
+fn accessibility_full_check_and_tags_panel() {
+    let mut h = Harness::new();
+    h.open_paper("a.pdf", &["Shock metamorphism", "Olivine turned to ringwoodite."]);
+    h.app.edit(|d| glyphbind_core::accessibility::auto_tag(d, "en").map(|_| String::new()));
+    h.app.tool = Tool::Inspect;
+    h.frame();
+    h.click_text("Accessibility full check", None);
+    h.frame();
+    h.click_text("Run the check", None);
+    assert_eq!(h.app.full_check.len(), 32);
+    h.frame();
+    h.click_text("Accessibility full check", None); // close it again to make room
+    for _ in 0..30 {
+        h.frame(); // let the fold animation finish
+    }
+    h.click_text("Tags", None);
+    h.frame();
+    h.click_text("<P>", None);
+    let (id, typ, _) = h.app.tag_sel.clone().expect("a tag selected");
+    assert_eq!(typ, "P");
+    h.app.tag_sel = Some((id, "H2".into(), "A heading".into()));
+    h.frame();
+    h.click_text("Apply", None);
+    let tree = glyphbind_core::acccheck::tag_tree(&h.app.session.as_ref().unwrap().document);
+    assert!(tree.iter().any(|t| t.id == id && t.typ == "H2" && t.alt.as_deref() == Some("A heading")));
+}
+
+#[test]
+fn date_field_calculation_and_full_screen_with_transitions() {
+    let mut h = Harness::new();
+    h.open_paper("t.pdf", &["Order form"]);
+    h.app.edit(|d| {
+        glyphbind_core::pages::insert_blank_page(d, 1, 595.0, 842.0)?;
+        let t = glyphbind_core::pages::Transition { style: "Push".into(), duration: 0.2, ..Default::default() };
+        glyphbind_core::pages::set_transition(d, &[1, 2], Some(&t)).map(|_| String::new())
+    });
+    // A date field dragged out in Fill & Sign takes dates in its own format.
+    h.app.tool = Tool::Forms;
+    h.settle();
+    h.click_text("Date field", None);
+    assert_eq!(h.app.click_tool, ClickTool::DateField);
+    let page = h.app.page_rect.expect("page on screen").1;
+    h.drag(page.lerp_inside(egui::vec2(0.1, 0.3)), page.lerp_inside(egui::vec2(0.4, 0.34)));
+    h.frame();
+    let f = h.app.fields.iter().find(|f| f.name.starts_with("date")).cloned().unwrap_or_else(|| panic!("no date field: {}", h.app.status_message));
+    h.app.edit(|d| glyphbind_core::forms::set_field_value(d, &f, "2025-11-30").map(|_| String::new()));
+    assert_eq!(h.app.fields.iter().find(|g| g.name == f.name).unwrap().value, "30/11/2025");
+    // Full screen: Ctrl+L, pages move on with the arrow keys, Esc leaves.
+    let key = |k: egui::Key, m: Modifiers| vec![Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m }];
+    h.app.tool = Tool::Organize;
+    h.frame_with(key(egui::Key::L, Modifiers::COMMAND), Modifiers::COMMAND);
+    assert!(h.app.presenting.is_some());
+    for _ in 0..50 {
+        h.frame();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.frame_with(key(egui::Key::ArrowRight, Modifiers::NONE), Modifiers::NONE);
+    assert_eq!(h.app.selected_page, 2);
+    for _ in 0..50 {
+        h.frame();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(h.app.page_view.current.as_ref().is_some_and(|t| t.page == 2));
+    h.frame_with(key(egui::Key::Escape, Modifiers::NONE), Modifiers::NONE);
+    assert!(h.app.presenting.is_none());
+    h.frame();
+    assert_eq!(glyphbind_core::pages::page_transition(&h.app.session.as_ref().unwrap().document, 2).map(|t| t.style), Some("Push".to_string()));
+}
+
+#[test]
+fn an_xps_file_opens_as_a_new_unsaved_pdf() {
+    let mut h = Harness::new();
+    // The smallest XPS package: one page with a red square.
+    let page = br##"<FixedPage xmlns="http://schemas.microsoft.com/xps/2005/06" Width="200" Height="200"><Path Data="M 20,20 L 120,20 120,120 20,120 Z" Fill="#FFFF0000" /></FixedPage>"##;
+    let mut zip = Vec::new();
+    {
+        // Stored (uncompressed) entries are enough for the reader.
+        let mut central = Vec::new();
+        let entries: [(&str, &[u8]); 1] = [("Documents/1/Pages/1.fpage", page)];
+        for (name, data) in entries {
+            let off = zip.len() as u32;
+            let crc = 0u32; // the reader does not check it
+            zip.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            zip.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0]);
+            for v in [crc, data.len() as u32, data.len() as u32] {
+                zip.extend_from_slice(&v.to_le_bytes());
+            }
+            zip.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            zip.extend_from_slice(&[0, 0]);
+            zip.extend_from_slice(name.as_bytes());
+            zip.extend_from_slice(data);
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0]);
+            for v in [crc, data.len() as u32, data.len() as u32] {
+                central.extend_from_slice(&v.to_le_bytes());
+            }
+            central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            central.extend_from_slice(&[0; 12]);
+            central.extend_from_slice(&off.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+        }
+        let cd = zip.len() as u32;
+        zip.extend_from_slice(&central);
+        zip.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        zip.extend_from_slice(&[0, 0, 0, 0, 1, 0, 1, 0]);
+        zip.extend_from_slice(&(central.len() as u32).to_le_bytes());
+        zip.extend_from_slice(&cd.to_le_bytes());
+        zip.extend_from_slice(&[0, 0]);
+    }
+    let path = h.dir.join("square.xps");
+    std::fs::write(&path, zip).unwrap();
+    h.app.open_path(path);
+    assert!(h.app.session.is_some(), "{}", h.app.status_message);
+    assert_eq!(h.app.page_count(), 1);
+    assert!(h.app.is_dirty(), "a converted document is new and unsaved");
+}
+
+#[test]
+fn pencil_eraser_cuts_a_drawing_and_grid_shows_position() {
+    let mut h = Harness::new();
+    h.open_paper("ink.pdf", &["Sketch"]);
+    h.settle();
+    h.app.click_tool = ClickTool::Ink;
+    h.settle();
+    let page = h.app.page_rect.expect("page on screen").1;
+    h.drag(page.lerp_inside(egui::vec2(0.2, 0.3)), page.lerp_inside(egui::vec2(0.8, 0.3)));
+    h.frame();
+    assert_eq!(h.app.ink_strokes.len(), 1, "stroke not recorded: tool {:?} page {:?} status {} drag_from {:?}", h.app.click_tool, h.app.page_rect, h.app.status_message, h.app.drag_from);
+    h.click_text("✔ Finish", None);
+    let ink = |h: &Harness| glyphbind_core::annotations::list_annotations(&h.app.session.as_ref().unwrap().document).into_iter().filter(|a| a.subtype == "Ink").count();
+    assert_eq!(ink(&h), 1, "{}", h.app.status_message);
+    // A vertical swipe through the middle of the line.
+    h.app.click_tool = ClickTool::EraseInk;
+    h.drag(page.lerp_inside(egui::vec2(0.5, 0.25)), page.lerp_inside(egui::vec2(0.5, 0.35)));
+    h.frame();
+    assert!(h.app.status_message.contains("Erased from 1"), "{}", h.app.status_message);
+    let doc = &h.app.session.as_ref().unwrap().document;
+    let id = doc.get_pages()[&1];
+    let annots = doc.get_dictionary(id).unwrap().get(b"Annots").unwrap().as_array().unwrap().clone();
+    let a = doc.get_dictionary(annots[0].as_reference().unwrap()).unwrap();
+    assert_eq!(a.get(b"InkList").unwrap().as_array().unwrap().len(), 2, "cut in two");
+    // The grid labels the pointer's position in millimetres.
+    h.app.click_tool = ClickTool::None;
+    h.app.show_grid = true;
+    h.move_to(page.lerp_inside(egui::vec2(0.5, 0.2)));
+    h.frame();
+    assert!(h.find_text(" mm", None).is_some(), "pointer position missing");
+}
+
+#[test]
+fn article_tool_draws_a_two_column_thread() {
+    let mut h = Harness::new();
+    h.open_paper("art.pdf", &["Two columns"]);
+    h.app.article_title = "Shock veins".into();
+    h.app.click_tool = ClickTool::Article;
+    h.settle();
+    let page = h.app.page_rect.expect("page on screen").1;
+    h.drag(page.lerp_inside(egui::vec2(0.05, 0.1)), page.lerp_inside(egui::vec2(0.45, 0.3)));
+    h.drag(page.lerp_inside(egui::vec2(0.55, 0.1)), page.lerp_inside(egui::vec2(0.95, 0.3)));
+    assert_eq!(h.app.article_boxes.len(), 2, "{}", h.app.status_message);
+    h.frame();
+    h.click_text("✔ Finish", None);
+    let a = glyphbind_core::articles::list_articles(&h.app.session.as_ref().unwrap().document);
+    assert_eq!(a.len(), 1, "{}", h.app.status_message);
+    assert_eq!((a[0].title.as_str(), a[0].beads.len()), ("Shock veins", 2));
+    assert!(a[0].beads[0].1[0] < a[0].beads[1].1[0], "left column first");
+}
+
+#[test]
+fn loupe_pan_zoom_and_automatic_scrolling() {
+    let mut h = Harness::new();
+    h.open_paper("loupe.pdf", &["Ringwoodite lamellae in olivine"]);
+    h.app.click_tool = ClickTool::Loupe;
+    h.settle();
+    let (a, _) = h.line_ends(0);
+    h.click(a + Vec2::new(30.0, 0.0));
+    for _ in 0..400 {
+        h.frame();
+        if h.app.loupe_img.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    let (w, hgt, rgb) = h.app.loupe_img.clone().unwrap_or_else(|| panic!("no loupe picture: {}", h.app.status_message));
+    assert_eq!((w, hgt), (300, 300));
+    assert!(rgb.iter().any(|v| *v < 100), "the text shows in the loupe");
+    h.frame();
+    assert!(h.find_text("Loupe", None).is_some());
+
+    h.app.click_tool = ClickTool::None;
+    h.app.show_pan_zoom = true;
+    h.frame();
+    h.frame();
+    assert!(h.find_text("Pan & Zoom", None).is_some());
+
+    // Several pages in the continuous view glide down on their own.
+    let mut doc = glyphbind_core::pages::blank_document(595.0, 842.0);
+    for p in 1..4 {
+        glyphbind_core::pages::insert_blank_page(&mut doc, p, 595.0, 842.0).unwrap();
+    }
+    let path = h.dir.join("long.pdf");
+    doc.save(&path).unwrap();
+    h.app.open_path(path);
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    for _ in 0..10 {
+        h.frame();
+    }
+    h.app.auto_scroll = Some(400.0);
+    for _ in 0..20 {
+        h.frame();
+    }
+    assert!(h.app.cont_offset > 20.0, "scrolled to {}", h.app.cont_offset);
+    h.frame_with(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    assert!(h.app.auto_scroll.is_none(), "Esc stops it");
+}
+
+#[test]
+fn marquee_zoom_split_view_and_new_panel_sections() {
+    let mut h = Harness::new();
+    h.open_paper("zoom.pdf", &["Olivine to ringwoodite", "Shock veins"]);
+    h.settle();
+    let before = h.app.zoom;
+    h.app.click_tool = ClickTool::ZoomBox;
+    h.frame();
+    h.settle();
+    let page = h.app.page_rect.expect("page on screen").1;
+    h.drag(page.lerp_inside(egui::vec2(0.1, 0.1)), page.lerp_inside(egui::vec2(0.3, 0.2)));
+    assert!(h.app.zoom > before * 2.0, "zoomed from {before} to {}", h.app.zoom);
+    assert_eq!(h.app.click_tool, ClickTool::None);
+
+    h.app.split_page = Some(1);
+    for _ in 0..3 {
+        h.frame();
+    }
+    assert!(h.find_text("Second view", None).is_some());
+
+    for (tool, section) in [(Tool::Organize, "Clean up pages"), (Tool::Edit, "Overlay, colours, pictures"), (Tool::Batch, "Watched folder"), (Tool::Certificates, "Document timestamp"), (Tool::Production, "Flattener preview")] {
+        h.app.tool = tool;
+        h.frame();
+        h.frame();
+        // Long panels: scroll the tool panel down until the section shows.
+        let mut found = h.find_text(section, None).is_some();
+        for _ in 0..30 {
+            if found {
+                break;
+            }
+            let at = Pos2::new(SCREEN.x - 120.0, 450.0);
+            h.move_to(at);
+            h.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -400.0), modifiers: Modifiers::NONE }], Modifiers::NONE);
+            h.frame();
+            found = h.find_text(section, None).is_some();
+        }
+        assert!(found, "{section} missing in {tool:?}");
+    }
+}
+
+#[test]
+fn reloads_a_recompiled_pdf_and_forward_search_finds_the_line() {
+    let mut h = Harness::new();
+    let mut doc = glyphbind_core::pages::blank_document(612.0, 792.0);
+    glyphbind_core::pages::insert_blank_page(&mut doc, 1, 612.0, 792.0).unwrap();
+    let path = h.dir.join("paper.pdf");
+    doc.save(&path).unwrap();
+    // pdfLaTeX-style SyncTeX: line 12 of paper.tex on page 2.
+    std::fs::write(h.dir.join("paper.synctex"), "SyncTeX Version:1\nInput:1:./paper.tex\nOutput:pdf\nMagnification:1000\nUnit:1\nX Offset:0\nY Offset:0\nContent:\n{1\n[1,3:4736286,4736286:22609920,655360,196608\n]\n}1\n{2\n[1,12:4736286,9472572:22609920,655360,196608\n]\n}2\nPostamble:\n").unwrap();
+    h.app.open_path(path.clone());
+    h.settle();
+    crate::texsync::forward_search(&mut h.app, &h.dir.join("paper.tex"), 12);
+    assert_eq!(h.app.selected_page, 2, "{}", h.app.status_message);
+    assert!(h.app.cite_flash.is_some());
+
+    // The "compiler" writes a three-page version; the page and zoom are kept.
+    h.app.zoom = 1.5;
+    h.app.fit_width = false;
+    h.app.fit_page = false;
+    let poll = |h: &mut Harness| {
+        h.app.tex_poll = std::time::Instant::now() - std::time::Duration::from_secs(2);
+        crate::texsync::poll(&mut h.app);
+    };
+    poll(&mut h);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    glyphbind_core::pages::insert_blank_page(&mut doc, 2, 612.0, 792.0).unwrap();
+    doc.save(&path).unwrap();
+    poll(&mut h); // sees the change
+    poll(&mut h); // unchanged since: reload
+    assert_eq!(h.app.page_count(), 3, "{}", h.app.status_message);
+    assert_eq!(h.app.selected_page, 2);
+    assert!((h.app.zoom - 1.5).abs() < 1e-6);
+}
+
+#[test]
+fn presets_copy_pages_between_tabs_and_preview() {
+    let mut h = Harness::new();
+    h.open_paper("a.pdf", &["First document"]);
+    h.open_paper("b.pdf", &["Second document"]);
+    h.settle();
+    assert_eq!(h.app.tabs.len(), 2);
+    // b.pdf is active; copy its page 1 to the end of a.pdf (tab 0).
+    let msg = h.app.copy_pages_to_tab(0, &[1]).unwrap();
+    assert!(msg.contains("Copied 1 page"), "{msg}");
+    h.app.switch_tab(0);
+    h.frame();
+    assert_eq!(h.app.page_count(), 2);
+    assert!(h.app.is_dirty());
+
+    // A workspace preset trims the rail; "Everything" brings all tools back.
+    h.app.settings.workspace = Some("Reading".into());
+    h.frame();
+    assert!(h.find_text("Library", None).is_some() && h.find_text("Redact", None).is_none());
+    h.app.settings.workspace = None;
+    h.frame();
+    assert!(h.find_text("Redact", None).is_some());
+
+    // Before / after preview of a watermark, without changing the document.
+    h.app.tool = Tool::Edit;
+    h.frame();
+    let edits = h.app.edits;
+    let mut found = false;
+    for _ in 0..30 {
+        if let Some(r) = h.find_text("👁 Preview", None).filter(|r| r.center().y > 60.0 && r.center().y < SCREEN.y - 60.0) {
+            h.click(r.center());
+            found = true;
+            break;
+        }
+        h.move_to(Pos2::new(SCREEN.x - 120.0, 450.0));
+        h.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -300.0), modifiers: Modifiers::NONE }], Modifiers::NONE);
+        // Let the smooth scroll come to rest before aiming.
+        for _ in 0..20 {
+            h.frame();
+        }
+    }
+    assert!(found, "no preview button");
+    h.frame();
+    assert!(h.app.preview.is_some(), "{}", h.app.status_message);
+    assert!(h.find_text("Preview:", None).is_some());
+    assert_eq!(h.app.edits, edits, "the document was not changed");
+}
+
+/// Colours of line segments drawn within 12 px of `at` (the self-drawn pointer).
+fn pointer_colours(out: &egui::FullOutput, at: Pos2) -> Vec<egui::Color32> {
+    fn walk(s: &egui::Shape, at: Pos2, out: &mut Vec<egui::Color32>) {
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, at, out)),
+            egui::Shape::LineSegment { points, stroke } if points.iter().all(|p| p.distance(at) < 12.0) => {
+                if let egui::epaint::ColorMode::Solid(c) = stroke.color {
+                    out.push(c);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    for c in &out.shapes {
+        walk(&c.shape, at, &mut v);
+    }
+    v
+}
+
+#[test]
+fn pointer_and_selection_stand_out_on_light_and_dark_pages() {
+    let mut h = Harness::new();
+    h.open_paper("white.pdf", &["Olivine to ringwoodite in shock veins"]);
+    // The dark app theme used to make both pale: test with it on.
+    h.app.dark = true;
+    h.settle();
+    let page = h.app.page_rect.expect("page").1;
+    let at = page.lerp_inside(egui::vec2(0.6, 0.3));
+    h.move_to(at);
+    let out = h.frame().clone();
+    assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::None, "the system pointer is hidden over the page");
+    let cols = pointer_colours(&out, at);
+    // The thick outline is light, the pointer itself black.
+    assert!(cols.iter().any(|c| c.r() < 30 && c.g() < 30 && c.b() < 30 && c.a() == 255), "black pointer on white paper: {cols:?}");
+
+    // A selection on white paper is a strong blue, whatever the app theme.
+    let (a, b) = h.line_ends(0);
+    h.drag(a, b);
+    assert!(h.app.text_selection.is_some());
+    let out = h.frame().clone();
+    let want = super::ui::viewer::mark_fill(true);
+    let [_, _, blue, alpha] = want.to_srgba_unmultiplied();
+    assert!(alpha >= 80 && blue > 200, "a strong blue");
+    fn fills(s: &egui::Shape, v: &mut Vec<egui::Color32>) {
+        match s {
+            egui::Shape::Vec(x) => x.iter().for_each(|s| fills(s, v)),
+            egui::Shape::Rect(r) => v.push(r.fill),
+            _ => {}
+        }
+    }
+    let mut v = Vec::new();
+    out.shapes.iter().for_each(|c| fills(&c.shape, &mut v));
+    assert!(v.contains(&want), "the selection is painted in it");
+
+    // Night reading: the page turns dark, the pointer white.
+    h.app.text_selection = None;
+    crate::render_worker::NIGHT.store(true, std::sync::atomic::Ordering::Relaxed);
+    h.app.page_view.clear();
+    h.settle();
+    let page = h.app.page_rect.expect("page").1;
+    let at = page.lerp_inside(egui::vec2(0.6, 0.3));
+    h.move_to(at);
+    let out = h.frame().clone();
+    crate::render_worker::NIGHT.store(false, std::sync::atomic::Ordering::Relaxed);
+    let cols = pointer_colours(&out, at);
+    assert!(cols.iter().any(|c| *c == egui::Color32::WHITE), "white pointer on dark paper: {cols:?}");
+}
+
+/// The welcome screen's sections share one centre line, a very long recent file name stays
+/// inside its column, and every tool-rail label fits inside the rail (nothing spills past it).
+#[test]
+fn welcome_is_centred_and_the_rail_holds_its_labels() {
+    let mut h = Harness::new();
+    let long = "Acosta Maeda_2013_AM_The pressures and temperatures of meteorite impact_ Evidence from micro-Raman mapping of mineral phases in the strongly shocked Taiban ordinary chondrite.pdf";
+    h.app.settings.recent.push(crate::settings::Recent { path: h.dir.join(long), page: 1, zoom: 1.0, fit_width: false, fit_page: true });
+    for _ in 0..4 {
+        h.frame();
+    }
+    let title = h.find_text("Glyphbind PDF Studio", None).expect("welcome title");
+    let cards = h.find_text("Combine files", None).expect("cards");
+    let recent = h.find_text("Recent files", None).expect("recent heading");
+    let what = h.find_text("What you can do", None).expect("what you can do");
+    let workspace = h.find_text("Workspace", None).expect("workspace row");
+    let name = h.find_text("Acosta Maeda_2013", None).expect("recent name");
+    let cx = title.center().x;
+    for (what_, r) in [("Recent files", recent), ("What you can do", what)] {
+        assert!((r.center().x - cx).abs() < 2.0, "{what_} is off centre: {} vs {cx}", r.center().x);
+    }
+    // The cards' column (3 × 210 + 2 × 16 wide) is centred on the title too.
+    let col_left = cx - (3.0 * 210.0 + 2.0 * 16.0) / 2.0;
+    assert!((cards.left() - 20.0 - (col_left + 210.0 + 16.0)).abs() < 3.0, "cards off centre");
+    assert!(name.right() <= cx + 331.0 + 1.0, "the long file name runs out of its column: {name:?}");
+    assert!(workspace.left() > col_left - 120.0, "workspace row not centred: {workspace:?}");
+    // Tool rail labels.
+    for label in ["Certificates", "Production", "Scan & OCR", "Fill & Sign"] {
+        let r = h.find_text(label, Some(egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(120.0, 2000.0)))).unwrap_or_else(|| panic!("{label} not in the rail"));
+        assert!(r.left() >= 0.0 && r.right() <= 86.0, "{label} spills out of the rail: {r:?}");
+    }
+}
+
+/// The built-in manual: Ctrl+K lists its sections and opens one at its page; the search
+/// window finds text in it and opens the manual with the search run.
+#[test]
+fn manual_opens_from_the_palette_and_the_search_window() {
+    let mut h = Harness::new();
+    h.app.palette = Some(("installing".into(), 0));
+    h.frame();
+    h.frame();
+    h.click_text("Manual: 19. Installing Glyphbind", None);
+    let name = |h: &Harness| h.app.session.as_ref().and_then(|s| s.path.as_ref()).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+    assert_eq!(name(&h).as_deref(), Some("Glyphbind User Manual.pdf"));
+    let want = crate::manual::sections().iter().find(|s| s.title.starts_with("19. Installing")).unwrap().page;
+    assert_eq!(h.app.selected_page, want);
+    h.app.manual_search = Some("Bates".into());
+    h.frame();
+    h.frame();
+    let hit = crate::manual::search("Bates", 60).into_iter().find(|x| !x.heading).unwrap();
+    h.click_text(&format!("Page {} · ", hit.page), None);
+    assert_eq!(h.app.selected_page, hit.page);
+    assert_eq!(h.app.search_query, "Bates");
+    assert!(h.app.manual_search.is_none(), "the search window closes after opening a result");
+}
+
+/// A highlight in the comment list must not make the tool panel grow frame after frame.
+#[test]
+fn comment_panel_keeps_its_width_with_comments() {
+    let mut h = Harness::new();
+    h.open_paper("w.pdf", &["Ringwoodite forms polycrystalline aggregates up to 40 um across along the vein and more words here"]);
+    h.app.edit(|d| {
+        let g = glyphbind_core::text::page_glyphs(d, 1)?;
+        let lines = glyphbind_core::text::glyph_lines(&g);
+        let b = lines[0].iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, g| [a[0].min(g.bbox[0]), a[1].min(g.bbox[1]), a[2].max(g.bbox[2]), a[3].max(g.bbox[3])]);
+        glyphbind_core::annotations::add_text_markup(d, 1, &[b], glyphbind_core::annotations::TextMarkup::Highlight, [1.0, 0.9, 0.2], "Check against the Raman map", "K").map(|_| String::new())
+    });
+    h.app.tool = Tool::Comment;
+    // The panel settles to its contents' width over the first frames; after that it must stay.
+    for _ in 0..10 {
+        h.frame();
+    }
+    let start = h.find_text("Comment", Some(egui::Rect::from_min_max(egui::pos2(300.0, 90.0), egui::pos2(1400.0, 140.0)))).expect("panel title").left();
+    for _ in 0..30 {
+        h.frame();
+    }
+    let end = h.find_text("Comment", Some(egui::Rect::from_min_max(egui::pos2(300.0, 90.0), egui::pos2(1400.0, 140.0)))).expect("panel title").left();
+    assert!((start - end).abs() < 2.0, "the tool panel grew from x = {start} to x = {end}");
+    // And it settles near its normal width (about 320 px of a 1400 px window), not at the cap.
+    assert!(end > 1400.0 - 480.0, "the tool panel is {} px wide", 1400.0 - end);
+}

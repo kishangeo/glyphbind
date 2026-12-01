@@ -1,0 +1,358 @@
+<!doctype html>
+<!-- Glyphbind website. Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in> -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Glyphbind: a desktop PDF editor that stays on your computer</title>
+  <meta name="description" content="Read, comment, edit, redact, sign, OCR and check PDFs on Windows, macOS, Linux and Android. No account, no telemetry, works offline.">
+  <meta name="author" content="Kishan Tiwari">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Glyphbind">
+  <meta property="og:description" content="A desktop PDF editor for papers, reports and legal files. No account, no telemetry, works offline.">
+  <meta property="og:image" content="/assets/shots/reading.webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/assets/glyphbind-icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/assets/glyphbind-icon-32.png" sizes="32x32">
+  <link rel="preload" href="/assets/fonts/Inter-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/config.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav">
+    <div class="wrap nav-row">
+      <a class="brand" href="/"><img src="/assets/glyphbind-icon.svg" alt="" width="28" height="28"><span>Glyphbind</span></a>
+      <nav aria-label="Main">
+        <a href="#standouts">Highlights</a>
+        <a href="#gallery">Screenshots</a>
+        <a href="#features">All features</a>
+        <a href="#cli">Command line</a>
+        <a data-link="repo" href="#">GitHub</a>
+        <a class="nav-cta" href="#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero: message left, the real app right. -->
+    <section class="hero wrap">
+      <div class="hero-copy reveal">
+        <h1>The PDF editor that stays on your computer.</h1>
+        <p class="lead">A desktop PDF studio for papers, reports and legal files. Comments, redaction, signatures, OCR and print checks, offline.</p>
+        <div class="cta-row">
+          <a id="primary" class="btn btn-primary" href="#download">Download</a>
+          <a class="btn btn-ghost" href="#features">See every feature</a>
+        </div>
+        <p id="primary-note" class="note"></p>
+      </div>
+      <figure class="hero-shot reveal">
+        <img src="/assets/shots/reading.webp" width="1376" height="899" alt="Glyphbind showing the user manual in dark mode, with page thumbnails on the left and the section path in the status bar" fetchpriority="high">
+      </figure>
+    </section>
+
+    <!-- Plain facts, measured or counted. -->
+    <section class="facts wrap" aria-label="At a glance">
+      <div><strong>About 30 MB</strong><span>One program, no installer services, no updater running in the background.</span></div>
+      <div><strong>No account</strong><span>No sign-in, no telemetry. It only goes online when you ask it to, and offline mode turns even that off.</span></div>
+      <div><strong id="cli-count">80+ commands</strong><span>The same engine on the command line, for scripts, CI and watched folders.</span></div>
+      <div><strong>Desktop and Android</strong><span>Windows (x64 and ARM), macOS (Apple Silicon and Intel), Linux, and a first Android version.</span></div>
+    </section>
+
+    <!-- Highlights: asymmetric grid with real screenshots. -->
+    <section id="standouts" class="wrap section">
+      <h2 class="reveal">What makes it different</h2>
+      <div class="bento">
+        <article class="cell cell-wide reveal">
+          <div class="cell-text">
+            <h3>Every command, two keys away</h3>
+            <p>Press <kbd>Ctrl</kbd> <kbd>K</kbd> and type: "redact", "bates", "two pages", "night". The palette also searches the built-in manual, so the answer is never more than a few letters away.</p>
+          </div>
+          <img src="/assets/shots/palette.webp" width="1376" height="899" alt="The command palette listing redaction commands and matching sections of the user manual" loading="lazy">
+        </article>
+        <article class="cell cell-tall reveal">
+          <img src="/assets/shots/compare.webp" width="1376" height="899" alt="Compare panel listing added and removed lines between two versions of a paper" loading="lazy">
+          <div class="cell-text">
+            <h3>Compare versions like code</h3>
+            <p>Changed lines, page by page, in green and red. On the command line it works as a <code>git difftool</code>, with exit code 1 when files differ.</p>
+          </div>
+        </article>
+        <article class="cell cell-tint reveal">
+          <h3>Redaction that removes, not covers</h3>
+          <p>Text and pictures under a redaction are deleted from the file. Built-in patterns for e-mail, phone, card and ID numbers, your own pattern packs, Bates numbering and an audit report of what was removed.</p>
+        </article>
+        <article class="cell reveal">
+          <h3>Accessibility you can check</h3>
+          <p>Automatic tagging of headings, lists, tables and figures, alt text, a 32-rule full check with one-click fixes, and PDF/A, PDF/X and PDF/E conversion.</p>
+        </article>
+        <article class="cell cell-wide cell-flip reveal">
+          <img src="/assets/shots/organize.webp" width="1376" height="899" alt="Organize view with a grid of page thumbnails and page tools" loading="lazy">
+          <div class="cell-text">
+            <h3>Built for research papers</h3>
+            <p>Search thousands of PDFs in a folder at once, find duplicates, pull references from DOIs, measure grains on SEM images from the scale bar, and jump between LaTeX and the PDF with SyncTeX.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Trust: one statement, then the exact list of network uses. -->
+    <section class="trust section">
+      <div class="wrap trust-grid">
+        <div class="reveal">
+          <h2>Offline by default. Online only when you say so.</h2>
+          <p class="lead">Glyphbind has no telemetry and no account. These are the only things that reach the internet, each one started by you. Offline mode blocks all of them with one switch.</p>
+        </div>
+        <ul class="net-list reveal">
+          <li><strong>Looking up a reference</strong><span>Crossref, from a DOI or a title</span></li>
+          <li><strong>Time-stamping a signature</strong><span>the time-stamp server you choose</span></li>
+          <li><strong>Checking a certificate</strong><span>OCSP and CRL revocation checks</span></li>
+          <li><strong>Adding an OCR language</strong><span>Tesseract language files</span></li>
+          <li><strong>Saving a web page as PDF</strong><span>the page you asked for</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Gallery: real screenshots, click to enlarge. -->
+    <section id="gallery" class="wrap section">
+      <h2 class="reveal">Screenshots</h2>
+      <p class="section-lead reveal">Taken from the app, with sample documents made for this page.</p>
+      <div class="gallery">
+        <button class="shot shot-a reveal" data-full="/assets/shots/comment.webp" data-caption="Highlights and comments on a paper, with every comment tool in the panel.">
+          <img src="/assets/shots/comment.webp" width="1376" height="899" alt="Comment tool with two highlights on a sample paper" loading="lazy">
+          <span>Comment and review</span>
+        </button>
+        <button class="shot shot-b reveal" data-full="/assets/shots/welcome.webp" data-caption="The start screen in the light theme: open, combine, or start from a blank page.">
+          <img src="/assets/shots/welcome.webp" width="1376" height="899" alt="Welcome screen in the light theme" loading="lazy">
+          <span>Start screen</span>
+        </button>
+        <button class="shot shot-c reveal" data-full="/assets/shots/manual.webp" data-caption="The user manual is built in. Shift+F1 searches it; results open at the right page.">
+          <img src="/assets/shots/manual.webp" width="1376" height="899" alt="Search the user manual window over the manual" loading="lazy">
+          <span>Built-in manual</span>
+        </button>
+        <button class="shot shot-d reveal" data-full="/assets/shots/organize.webp" data-caption="Organize: every page in a grid. Drag to reorder, select several, rotate or delete.">
+          <img src="/assets/shots/organize.webp" width="1376" height="899" alt="Organize grid" loading="lazy">
+          <span>Organize pages</span>
+        </button>
+        <button class="shot shot-e reveal" data-full="/assets/shots/compare.webp" data-caption="Compare two versions: added lines in green, removed lines in red.">
+          <img src="/assets/shots/compare.webp" width="1376" height="899" alt="Compare panel" loading="lazy">
+          <span>Compare versions</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Every feature, grouped. -->
+    <section id="features" class="section features-section">
+      <div class="wrap">
+        <h2 class="reveal">Everything it does</h2>
+        <p class="section-lead reveal">Grouped the way the app's tool rail is. Items marked <span class="win">Windows</span> use parts of Windows that macOS and Linux do not have.</p>
+        <div class="groups">
+          <section class="group reveal">
+            <h3>Read</h3>
+            <ul>
+              <li>Single, continuous, two-page and reflow views; split view of one file</li>
+              <li>Tabs, reading sessions, reopen at the last page</li>
+              <li>Text selection in reading order, multi-column aware</li>
+              <li>Night reading that keeps photos and plots in colour</li>
+              <li>Clickable citations: hover shows the reference</li>
+              <li>Read aloud, Vim-style keys, section path in the status bar</li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>Library and references</h3>
+            <ul>
+              <li>Full-text index of a whole folder tree</li>
+              <li>Duplicate finder: same file, same DOI, papers inside binders</li>
+              <li>DOI from the paper or a Crossref title search</li>
+              <li>Citation, BibTeX and RIS; rename to Author_Year_Title</li>
+              <li>Comment summaries to Markdown with links back to each page</li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>Comment and review</h3>
+            <ul>
+              <li>Notes, highlights, underline, strike-out, drawing, shapes</li>
+              <li>Clouds, callouts, stamps, replies and review states</li>
+              <li>Merge reviewers' comments; FDF and XFDF</li>
+              <li>Spelling check of comments and fields</li>
+              <li>Flatten comments into the page</li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>Edit and organize</h3>
+            <ul>
+              <li>Edit text and paragraphs in the document's own font</li>
+              <li>Move, replace and add images, links, video and sound</li>
+              <li>Reorder, rotate, insert, extract, split and merge pages</li>
+              <li>Headers, footers, watermarks, page labels, Bates numbers</li>
+              <li>N-up, booklet and poster layouts; crop and scale to paper</li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>Forms and signatures</h3>
+            <ul>
+              <li>Fill and design forms; find fields on flat forms</li>
+              <li>Number, date and percent formats, Acrobat-style calculations</li>
+              <li>Form JavaScript, QR and data-matrix barcodes</li>
+              <li>Certificate signatures with RFC 3161 time stamps and LTV</li>
+              <li>Signing with smart cards and the system certificate store <span class="win">Windows</span></li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>Protect and redact</h3>
+            <ul>
+              <li>AES-256 passwords and permissions; certificate encryption</li>
+              <li>True redaction with pattern packs and an audit report</li>
+              <li>Sanitize: scripts, hidden data and metadata removed</li>
+              <li>Saved security policies</li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>Scan and OCR</h3>
+            <ul>
+              <li>OCR with Tesseract, pages in parallel, 23 languages to add</li>
+              <li>Straighten, clean up and deskew, with a before/after preview</li>
+              <li>Straighten a photographed page from its corners</li>
+              <li>Split at separator sheets or blank pages; auto-rotate</li>
+              <li>Scanner input <span class="win">Windows</span></li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>Measure</h3>
+            <ul>
+              <li>Scale bars found on micrographs, or calibrate by hand</li>
+              <li>Lengths, areas and grain-size statistics to CSV</li>
+              <li>Geospatial PDFs: coordinates and distances</li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>Standards and print</h3>
+            <ul>
+              <li>PDF/A-2b, PDF/X-4 and PDF/E-1; PDF/A check</li>
+              <li>Accessibility: auto-tagging, alt text, 32-rule check</li>
+              <li>Preflight profiles, ink separations and coverage</li>
+              <li>CMYK through ICC profiles, printer marks, hairlines</li>
+              <li>Embed missing fonts; Fast Web View</li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>Convert</h3>
+            <ul>
+              <li>To Word, Excel, HTML, RTF, text and images</li>
+              <li>Tables to Excel and CSV; figures with captions</li>
+              <li>From Markdown, HTML, SVG, e-mail, EPUB, CBZ and XPS</li>
+              <li>To EPUB, CBZ and a slide-show video</li>
+              <li>From Word, Excel and PowerPoint through Office <span class="win">Windows</span></li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>Automate</h3>
+            <ul>
+              <li>Command line with 80+ commands and JSON output</li>
+              <li>Recipes and watched folders</li>
+              <li>Plugins: your own checks, exporters and redaction patterns</li>
+              <li>Optional local AI through a model on your own computer</li>
+            </ul>
+          </section>
+          <section class="group reveal">
+            <h3>LaTeX and safety nets</h3>
+            <ul>
+              <li>SyncTeX forward and inverse search; reload on rebuild</li>
+              <li>Undo history, autosave and crash recovery</li>
+              <li>Built-in, searchable user manual (F1)</li>
+              <li>Diagnostics with self-tests</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- Command line: real commands, real output. -->
+    <section id="cli" class="wrap section cli">
+      <div class="cli-copy reveal">
+        <h2>The same engine, in your terminal</h2>
+        <p class="lead">Everything the app does to a file, a script can do too. Use it in CI, in a watched folder, or as Git's diff tool for PDFs.</p>
+        <p class="small">The full list is in the manual, chapter 14, and in <code>glyphbind --help</code>.</p>
+      </div>
+      <div class="terminal reveal" role="region" aria-label="Command line examples">
+<pre><span class="prompt">$</span> glyphbind compare paper-v1.pdf paper-v2.pdf
+2 page(s) differ
+── page 1 ──
+<span class="add">+ ... The ringwoodite band at 879</span>
+<span class="del">- ... The ringwoodite band at 877</span>
+── page 2 ──
+<span class="add">+ Wadsleyite was not found in the vein margins; ...</span>
+
+<span class="prompt">$</span> git difftool -x "glyphbind diff" HEAD~1 -- report.pdf
+
+<span class="prompt">$</span> glyphbind redact contract.pdf --pattern email --dry-run
+<span class="prompt">$</span> glyphbind bates exhibits.pdf stamped.pdf --prefix EXH-
+<span class="prompt">$</span> glyphbind watch inbox/ --recipe intake.txt --out-dir done/</pre>
+      </div>
+    </section>
+
+    <!-- Download. -->
+    <section id="download" class="section download-section">
+      <div class="wrap">
+        <h2 class="reveal">Download</h2>
+        <p id="version" class="section-lead"></p>
+        <p id="no-repo" class="warning" hidden>Downloads are not set up yet: in the Vercel project settings add <code>GLYPHBIND_REPO</code> = <code>owner/name</code>, then deploy again.</p>
+        <div class="platforms">
+          <article class="platform reveal" data-os="windows">
+            <h3>Windows</h3>
+            <p class="sub">Windows 10 and 11</p>
+            <a class="btn btn-primary" data-asset="Glyphbind-windows-x64-setup.exe">Installer</a>
+            <a data-asset="Glyphbind-windows-x64.zip">Portable zip</a>
+            <a data-asset="Glyphbind-windows-arm64-setup.exe">Installer for ARM</a>
+            <a data-asset="Glyphbind-windows-arm64.zip">Portable zip for ARM</a>
+          </article>
+          <article class="platform reveal" data-os="mac">
+            <h3>macOS</h3>
+            <p class="sub">macOS 11 or newer, Apple Silicon and Intel</p>
+            <a class="btn btn-primary" data-asset="Glyphbind-macos-universal.dmg">Disk image</a>
+          </article>
+          <article class="platform reveal" data-os="linux">
+            <h3>Linux</h3>
+            <p class="sub">x86_64 and ARM64</p>
+            <a class="btn btn-primary" data-asset="Glyphbind-linux-x86_64.AppImage">AppImage</a>
+            <a data-asset="glyphbind-linux-amd64.deb">.deb for Debian and Ubuntu</a>
+            <a data-asset="Glyphbind-linux-x86_64.tar.gz">.tar.gz</a>
+            <a data-asset="Glyphbind-linux-aarch64.AppImage">AppImage for ARM64</a>
+            <a data-asset="glyphbind-linux-arm64.deb">.deb for ARM64</a>
+          </article>
+          <article class="platform reveal" data-os="android">
+            <h3>Android</h3>
+            <p class="sub">Android 8 or newer. First version, best on tablets</p>
+            <a class="btn btn-primary" data-asset="Glyphbind-android.apk">APK</a>
+            <span class="small">Install it from your browser's downloads; Android asks once to allow installing from it.</span>
+          </article>
+        </div>
+        <div class="install">
+          <p><strong>Windows:</strong> the installer needs no administrator rights. If SmartScreen warns about a new program, choose More info, then Run anyway.</p>
+          <p><strong>macOS:</strong> drag Glyphbind into Applications. If macOS cannot check the app, right-click it and choose Open once.</p>
+          <p><strong>Linux:</strong> <code>chmod +x</code> the AppImage and run it, or <code>sudo apt install ./glyphbind-linux-amd64.deb</code>.</p>
+          <p><strong>Android:</strong> to open PDFs from Download or Documents, allow "management of all files" for Glyphbind in Settings. Files it saves go to Documents/Glyphbind.</p>
+        </div>
+        <p class="small">Checksums in <a data-asset="SHA256SUMS.txt">SHA256SUMS.txt</a>. <a data-link="releases" href="#">All releases</a>. <a data-asset="Glyphbind-User-Manual.pdf">User manual (PDF)</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-row">
+      <div>
+        <a class="brand" href="/"><img src="/assets/glyphbind-icon.svg" alt="" width="24" height="24"><span>Glyphbind</span></a>
+        <p class="small">Made by Kishan Tiwari. Questions and bug reports: <a href="mailto:kishantiwari@iitkgp.ac.in">kishantiwari@iitkgp.ac.in</a></p>
+      </div>
+      <p class="small">Interface font: Inter, SIL Open Font License.</p>
+    </div>
+  </footer>
+
+  <dialog id="viewer" aria-label="Screenshot">
+    <form method="dialog"><button class="close" aria-label="Close">Close</button></form>
+    <img id="viewer-img" alt="">
+    <p id="viewer-caption"></p>
+  </dialog>
+</body>
+</html>

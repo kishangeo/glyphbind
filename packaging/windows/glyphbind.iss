@@ -1,0 +1,97 @@
+; Glyphbind installer for Windows (Inno Setup 6). Installs for the current user by default
+; (no administrator rights), or for everyone when run as administrator; Start menu entry,
+; "Open with" for PDF files, glyphbind:// links, and the command-line tool on PATH.
+;
+;   iscc /DAppVersion=0.1.0 /DArch=x64 /DSourceDir=..\..\dist\stage-x64 packaging\windows\glyphbind.iss
+;
+; SourceDir holds glyphbind-app.exe, glyphbind.exe, the manual PDF and LICENSE-Inter.txt.
+; Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+#ifndef AppVersion
+  #define AppVersion "0.1.0"
+#endif
+#ifndef Arch
+  #define Arch "x64"
+#endif
+#ifndef SourceDir
+  #define SourceDir "..\..\dist\stage-" + Arch
+#endif
+
+[Setup]
+AppId={{7B0E6A57-4C1D-4C7E-9B7A-6C2B9E8F1D42}
+AppName=Glyphbind
+AppVersion={#AppVersion}
+AppVerName=Glyphbind {#AppVersion}
+AppPublisher=Kishan Tiwari
+AppContact=kishantiwari@iitkgp.ac.in
+DefaultDirName={autopf}\Glyphbind
+DefaultGroupName=Glyphbind
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+ArchitecturesAllowed={#Arch}compatible
+ArchitecturesInstallIn64BitMode={#Arch}compatible
+OutputDir=..\..\dist
+OutputBaseFilename=Glyphbind-{#AppVersion}-{#Arch}-setup
+SetupIconFile=..\..\assets\logo\glyphbind.ico
+UninstallDisplayIcon={app}\glyphbind-app.exe
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+ChangesAssociations=yes
+ChangesEnvironment=yes
+MinVersion=10.0.17763
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "openwith"; Description: "Add Glyphbind to ""Open with"" for PDF files"; GroupDescription: "Files:"
+Name: "path"; Description: "Add the glyphbind command-line tool to PATH"; GroupDescription: "Command line:"; Flags: unchecked
+
+[Files]
+Source: "{#SourceDir}\glyphbind-app.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\glyphbind.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\*.pdf"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\LICENSE-Inter.txt"; DestDir: "{app}\licences"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Glyphbind"; Filename: "{app}\glyphbind-app.exe"
+Name: "{autodesktop}\Glyphbind"; Filename: "{app}\glyphbind-app.exe"; Tasks: desktopicon
+
+[Registry]
+; "Open with" (the same ProgID as Glyphbind's own Help menu item).
+Root: HKA; Subkey: "Software\Classes\Applications\glyphbind-app.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Glyphbind"; Flags: uninsdeletekey; Tasks: openwith
+Root: HKA; Subkey: "Software\Classes\Glyphbind.PDF"; ValueType: string; ValueData: "PDF document"; Flags: uninsdeletekey; Tasks: openwith
+Root: HKA; Subkey: "Software\Classes\Glyphbind.PDF\DefaultIcon"; ValueType: string; ValueData: """{app}\glyphbind-app.exe"",0"; Tasks: openwith
+Root: HKA; Subkey: "Software\Classes\Glyphbind.PDF\shell\open\command"; ValueType: string; ValueData: """{app}\glyphbind-app.exe"" ""%1"""; Tasks: openwith
+Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: none; ValueName: "Glyphbind.PDF"; Flags: uninsdeletevalue; Tasks: openwith
+Root: HKA; Subkey: "Software\Classes\Applications\glyphbind-app.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""; Flags: uninsdeletekey; Tasks: openwith
+; glyphbind:// links.
+Root: HKA; Subkey: "Software\Classes\glyphbind"; ValueType: string; ValueData: "URL:Glyphbind link"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\glyphbind"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\glyphbind\shell\open\command"; ValueType: string; ValueData: """{app}\glyphbind-app.exe"" ""%1"""
+; PATH (current user, or machine when installed for everyone).
+Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsPath(False); Tasks: path
+Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsPath(True); Tasks: path
+
+[Run]
+Filename: "{app}\glyphbind-app.exe"; Description: "{cm:LaunchProgram,Glyphbind}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function NeedsPath(Machine: Boolean): Boolean;
+var
+  Old: string;
+  Root: Integer;
+  Key: string;
+begin
+  Result := (Machine = IsAdminInstallMode);
+  if not Result then exit;
+  if Machine then begin
+    Root := HKEY_LOCAL_MACHINE;
+    Key := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+  end else begin
+    Root := HKEY_CURRENT_USER;
+    Key := 'Environment';
+  end;
+  if RegQueryStringValue(Root, Key, 'Path', Old) then
+    Result := Pos(';' + Uppercase(ExpandConstant('{app}')) + ';', ';' + Uppercase(Old) + ';') = 0;
+end;

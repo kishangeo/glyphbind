@@ -1,0 +1,526 @@
+//! Finds scale bars on a page (SEM / BSE micrographs, maps, figures): a label such as
+//! "50 µm" — in the page's text, or burned into an image and read with Tesseract —
+//! and the thin straight bar next to it. The bar's length on the page then calibrates
+//! measurements, with no dragging by hand.
+//! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use std::path::Path;
+
+use lopdf::Document;
+
+use crate::error::Result;
+use crate::measure::{parse_length, Scale};
+use crate::render::{RenderSnapshot, RenderedPage};
+
+/// Pixels per point the page is searched at (a 25 pt bar is 100 px, so ±1 px is ±1 %).
+const PX_PER_PT: f32 = 4.0;
+
+/// A scale bar found on a page.
+#[derive(Debug, Clone)]
+pub struct ScaleBar {
+    /// The label as found, e.g. "50 µm".
+    pub label: String,
+    pub value: f64,
+    pub unit: String,
+    /// The bar's two ends in page (user) space.
+    pub start: (f64, f64),
+    pub end: (f64, f64),
+    pub length_pt: f64,
+    pub scale: Scale,
+    /// The label was read from an image (OCR) rather than the page's text.
+    pub from_image: bool,
+}
+
+/// A label candidate: value, unit, text and box in pixels `[x0, y0, x1, y1]` (y down).
+struct Label {
+    value: f64,
+    unit: String,
+    text: String,
+    bbox: [f64; 4],
+    from_image: bool,
+    /// Enlargement a crop was read at (0 = the page's text, or the whole-image pass,
+    /// which only locates bars).
+    zoom: u32,
+}
+
+/// Scale-bar values are round numbers: 1, 2, 2.5, 3, 4 or 5 times a power of ten.
+/// A value read from an image that is not ("7100", "710", "90") is a misreading.
+fn round_value(v: f64) -> bool {
+    if v <= 0.0 || !v.is_finite() {
+        return false;
+    }
+    let m = v / 10f64.powf(v.log10().floor());
+    [1.0, 2.0, 2.5, 3.0, 4.0, 5.0, 10.0].iter().any(|n| (m - n).abs() < 1e-6)
+}
+
+/// Scale-bar labels read by OCR often have µ read as u, p, j or y, and 0 as O.
+fn parse_ocr_length(text: &str) -> Option<(f64, String)> {
+    // Stray marks next to the label ("$10 um", "50 µm.") are dropped.
+    let text = text.trim_matches(|c: char| !(c.is_alphanumeric() || c == 'µ' || c == 'μ'));
+    let t: String = text.chars().map(|c| if c == 'O' || c == 'o' { '0' } else { c }).collect();
+    let split = t.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',')).unwrap_or(t.len());
+    let (num, unit) = t.split_at(split);
+    let unit = match unit.trim().to_lowercase().as_str() {
+        "pm" | "jm" | "ym" | "urn" | "jum" | "pum" | "µrn" | "μrn" | "hm" => "µm".to_string(),
+        "rnm" => "mm".to_string(),
+        "a" => return None, // a stray "A" (panel letter) is not Ångström
+        u => u.replace('0', "o"),
+    };
+    parse_length(&format!("{num} {unit}")).filter(|(v, _)| round_value(*v))
+}
+
+/// Labels in the page's own text: a number followed by a length unit.
+fn text_labels(doc: &Document, page: u32, to_px: &dyn Fn(f64, f64) -> (f64, f64)) -> Vec<Label> {
+    let Ok(glyphs) = crate::text::page_glyphs(doc, page) else { return vec![] };
+    let mut out = Vec::new();
+    for line in crate::text::glyph_lines(&glyphs) {
+        // Split the line into words at spaces and wide gaps.
+        let mut words: Vec<(String, [f64; 4])> = Vec::new();
+        let mut prev: Option<[f64; 4]> = None;
+        for g in line {
+            let gap = prev.is_some_and(|p| g.bbox[0] - p[2] > 0.25 * g.size.max(1.0));
+            if g.text.trim().is_empty() {
+                prev = None;
+                continue;
+            }
+            match words.last_mut() {
+                Some((t, b)) if prev.is_some() && !gap => {
+                    t.push_str(&g.text);
+                    *b = [b[0].min(g.bbox[0]), b[1].min(g.bbox[1]), b[2].max(g.bbox[2]), b[3].max(g.bbox[3])];
+                }
+                _ => words.push((g.text.clone(), g.bbox)),
+            }
+            prev = Some(g.bbox);
+        }
+        // A scale-bar label stands alone (a short line), not inside running text.
+        if words.len() > 4 {
+            continue;
+        }
+        for i in 0..words.len() {
+            let one = parse_length(&words[i].0).map(|l| (l, words[i].0.clone(), words[i].1));
+            let two = words.get(i + 1).and_then(|n| {
+                let t = format!("{} {}", words[i].0, n.0);
+                let b = [words[i].1[0].min(n.1[0]), words[i].1[1].min(n.1[1]), words[i].1[2].max(n.1[2]), words[i].1[3].max(n.1[3])];
+                parse_length(&t).map(|l| (l, t, b))
+            });
+            if let Some(((value, unit), text, b)) = one.or(two).filter(|((_, u), t, _)| u != "Å" || t.contains('Å')) {
+                let (a, c) = (to_px(b[0], b[3]), to_px(b[2], b[1]));
+                out.push(Label { value, unit, text, bbox: [a.0.min(c.0), a.1.min(c.1), a.0.max(c.0), a.1.max(c.1)], from_image: false, zoom: 0 });
+            }
+        }
+    }
+    out
+}
+
+/// Labels burned into an area of the rendered page. Without `ink`, the area is read
+/// twice — as is and inverted — since SEM labels are often white on black. With `ink`
+/// (the luminance of the bar), pixels of that colour become black text on white and
+/// everything else white: a label over mixed backgrounds (gray image, black data bar,
+/// white page) otherwise misreads ("50" as "90"). `zoom` enlarges the area first.
+fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink: Option<(u8, bool)>) -> Vec<Label> {
+    let mut out = Vec::new();
+    let (x0, y0) = (r[0].max(0.0) as u32, r[1].max(0.0) as u32);
+    let (x1, y1) = ((r[2].max(0.0) as u32).min(img.width), (r[3].max(0.0) as u32).min(img.height));
+    if x1 <= x0 + 20 || y1 <= y0 + 10 {
+        return out;
+    }
+    let (w, h) = ((x1 - x0) * zoom, (y1 - y0) * zoom);
+    let mut gray = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let i = (((y0 + y / zoom) * img.width + x0 + x / zoom) * 4) as usize;
+            gray.push(((img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10) as u8);
+        }
+    }
+    let z = zoom as f64;
+    let passes: Vec<Vec<u8>> = match ink {
+        // Hard black/white, or graded by closeness to the ink colour (keeps smooth edges).
+        Some((ink, false)) => vec![gray.iter().map(|v| if v.abs_diff(ink) < 70 { 0 } else { 255 }).collect()],
+        Some((ink, true)) => vec![gray.iter().map(|v| (v.abs_diff(ink) as u32 * 2).min(255) as u8).collect()],
+        None => vec![gray.clone(), gray.iter().map(|v| 255 - v).collect()],
+    };
+    for px in passes {
+        let found = ocr_words(tesseract, &px, w, h);
+        for i in 0..found.len() {
+            let (t, b, line) = &found[i];
+            // The microscope's data bar also prints the working distance ("WD 10.0 mm").
+            if i > 0 && found[i - 1].2 == *line && found[i - 1].0.to_uppercase().ends_with("WD") {
+                continue;
+            }
+            let one = parse_ocr_length(t).map(|l| (l, t.clone(), *b));
+            let two = found.get(i + 1).filter(|n| n.2 == *line).and_then(|n| {
+                let t2 = format!("{t} {}", n.0);
+                parse_ocr_length(&t2).map(|l| (l, t2, [b[0].min(n.1[0]), b[1].min(n.1[1]), b[2].max(n.1[2]), b[3].max(n.1[3])]))
+            });
+            if let Some(((value, unit), text, b)) = one.or(two) {
+                out.push(Label { value, unit, text, bbox: [b[0] / z + x0 as f64, b[1] / z + y0 as f64, b[2] / z + x0 as f64, b[3] / z + y0 as f64], from_image: true, zoom });
+            }
+        }
+    }
+    out
+}
+
+/// Words Tesseract finds in a gray image: text, box in pixels and a line key.
+fn ocr_words(tesseract: &Path, gray: &[u8], w: u32, h: u32) -> Vec<(String, [f64; 4], (u32, u32, u32))> {
+    let mut png = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut png, w, h);
+        e.set_color(png::ColorType::Grayscale);
+        e.set_depth(png::BitDepth::Eight);
+        let Ok(mut wr) = e.write_header() else { return vec![] };
+        if wr.write_image_data(gray).is_err() {
+            return vec![];
+        }
+    }
+    let Ok(tsv) = crate::ocr::recognize_tsv(tesseract, &png) else { return vec![] };
+    tsv.lines()
+        .skip(1)
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            if f.len() < 12 || f[0] != "5" || f[11].trim().is_empty() {
+                return None;
+            }
+            let n = |i: usize| f[i].parse::<f64>().ok();
+            let (x, y, ww, hh) = (n(6)?, n(7)?, n(8)?, n(9)?);
+            let key = (f[2].parse().ok()?, f[3].parse().ok()?, f[4].parse().ok()?);
+            Some((f[11].trim().to_string(), [x, y, x + ww, y + hh], key))
+        })
+        .collect()
+}
+
+/// A straight horizontal bar: row range and column range in pixels.
+#[derive(Debug, Clone, Copy)]
+struct Bar {
+    x0: u32,
+    x1: u32,
+    y0: u32,
+    y1: u32,
+}
+
+/// Thin horizontal bars of light or dark pixels inside `win` (pixels).
+fn bars_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, max_len: u32) -> Vec<Bar> {
+    let lum = |x: u32, y: u32| {
+        let i = ((y * img.width + x) * 4) as usize;
+        (img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10
+    };
+    let mut out = Vec::new();
+    for dark in [true, false] {
+        let on = |x: u32, y: u32| if dark { lum(x, y) < 90 } else { lum(x, y) > 170 };
+        // Runs per row.
+        let mut rows: Vec<Vec<(u32, u32)>> = Vec::new();
+        for y in win[1]..win[3] {
+            let mut runs = Vec::new();
+            let mut x = win[0];
+            while x < win[2] {
+                if on(x, y) {
+                    let s = x;
+                    while x < win[2] && on(x, y) {
+                        x += 1;
+                    }
+                    if x - s >= min_len && x - s <= max_len {
+                        runs.push((s, x - 1));
+                    }
+                } else {
+                    x += 1;
+                }
+            }
+            rows.push(runs);
+        }
+        // Stack rows whose runs share both ends (±1 px) into bars.
+        let mut used: Vec<Vec<bool>> = rows.iter().map(|r| vec![false; r.len()]).collect();
+        for r in 0..rows.len() {
+            for k in 0..rows[r].len() {
+                if used[r][k] {
+                    continue;
+                }
+                let (a, b) = rows[r][k];
+                let mut end = r;
+                while end + 1 < rows.len() {
+                    let Some(j) = rows[end + 1].iter().position(|&(c, d)| c.abs_diff(a) <= 1 && d.abs_diff(b) <= 1) else { break };
+                    used[end + 1][j] = true;
+                    end += 1;
+                }
+                let thick = (end - r + 1) as u32;
+                let len = b - a + 1;
+                if thick <= max_thick && len >= 4 * thick {
+                    let (y0, y1) = (win[1] + r as u32, win[1] + end as u32);
+                    // Not the edge of a larger filled area: the rows just outside must not carry the same run.
+                    let open = |y: u32| (a..=b).filter(|&x| on(x, y)).count() < (len as usize) * 3 / 4;
+                    if (y0 == 0 || open(y0 - 1)) && (y1 + 1 >= img.height || open(y1 + 1)) {
+                        out.push(Bar { x0: a, x1: b, y0, y1 });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The bar that belongs to `label`: close to it, above, below or beside it.
+fn bar_for(img: &RenderedPage, l: &Label, region: [f64; 4], text_boxes: &[[f64; 4]]) -> Option<Bar> {
+    let h = (l.bbox[3] - l.bbox[1]).max(6.0);
+    let lw = (l.bbox[2] - l.bbox[0]).max(h);
+    let clip = |v: f64, lo: f64, hi: f64| v.max(lo).min(hi) as u32;
+    let win = [
+        clip(l.bbox[0] - 8.0 * lw, region[0], region[2]),
+        clip(l.bbox[1] - 4.0 * h, region[1], region[3]),
+        clip(l.bbox[2] + 8.0 * lw, region[0], region[2]),
+        clip(l.bbox[3] + 4.0 * h, region[1], region[3]),
+    ];
+    if win[2] <= win[0] || win[3] <= win[1] {
+        return None;
+    }
+    let max_len = ((region[2] - region[0]) * 0.8) as u32;
+    // A scale bar is at least about half as long as its label ("100 µm" over a 25 µm-wide stub is not one).
+    let bars = bars_in(img, win, (0.8 * h).max(0.5 * (l.bbox[2] - l.bbox[0])).max(8.0) as u32, (1.2 * h).max(3.0) as u32, max_len);
+    let (cx, cy) = ((l.bbox[0] + l.bbox[2]) / 2.0, (l.bbox[1] + l.bbox[3]) / 2.0);
+    bars.into_iter()
+        // Not the label's own letters (an underline-like stroke inside the text box).
+        .filter(|b| !(b.y0 as f64 >= l.bbox[1] && b.y1 as f64 <= l.bbox[3] && b.x0 as f64 >= l.bbox[0] - 1.0 && b.x1 as f64 <= l.bbox[2] + 1.0))
+        // Not a dash, underline or rule inside a line of text.
+        .filter(|b| !text_boxes.iter().any(|t| (b.x0 as f64) < t[2] && (b.x1 as f64) > t[0] && (b.y0 as f64) < t[3] && (b.y1 as f64) > t[1]))
+        .min_by(|a, b| {
+            let d = |b: &Bar| {
+                let (bx, by) = ((b.x0 + b.x1) as f64 / 2.0, (b.y0 + b.y1) as f64 / 2.0);
+                // Horizontal distance counts from the bar's nearer end when the label is beside it.
+                let dx = if cx >= b.x0 as f64 && cx <= b.x1 as f64 { 0.0 } else { (cx - bx).abs().min((cx - b.x0 as f64).abs()).min((cx - b.x1 as f64).abs()) };
+                dx + 2.0 * (cy - by).abs()
+            };
+            d(a).total_cmp(&d(b))
+        })
+}
+
+/// Finds scale bars on `page`. Labels come from the page's text, and — when
+/// `tesseract` is given — from text burned into the page's images.
+// ponytail: horizontal bars only (vertical ones are rare); segmented (checkered) bars are not joined.
+pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tesseract: Option<&Path>) -> Result<Vec<ScaleBar>> {
+    let img = snapshot.render_page(page, PX_PER_PT)?;
+    let (w, h) = (img.width as f64, img.height as f64);
+    let to_px = |x: f64, y: f64| crate::stamp::page_user_to_frac(doc, page, x, y).map(|(fx, fy)| (fx * w, fy * h)).unwrap_or((0.0, 0.0));
+    let to_user = |px: f64, py: f64| crate::stamp::page_frac_to_user(doc, page, px / w, py / h);
+    let regions: Vec<[f64; 4]> = crate::text::page_images(doc, page)?
+        .iter()
+        .filter(|i| i.width >= 32 && i.height >= 32)
+        .map(|i| {
+            let (a, b) = (to_px(i.bbox[0], i.bbox[1]), to_px(i.bbox[2], i.bbox[3]));
+            [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
+        })
+        .filter(|r| r[2] - r[0] > 40.0 && r[3] - r[1] > 40.0)
+        .collect();
+    let text_boxes: Vec<[f64; 4]> = crate::text::page_glyphs(doc, page)
+        .unwrap_or_default()
+        .iter()
+        .filter(|g| !g.text.trim().is_empty())
+        .map(|g| {
+            let (a, c) = (to_px(g.bbox[0], g.bbox[3]), to_px(g.bbox[2], g.bbox[1]));
+            [a.0.min(c.0), a.1.min(c.1), a.0.max(c.0), a.1.max(c.1)]
+        })
+        .collect();
+    let mut labels = text_labels(doc, page, &to_px);
+    // A label from the page text stands apart: no other text on its line within one label height.
+    labels.retain(|l| {
+        let h = l.bbox[3] - l.bbox[1];
+        let zone = [l.bbox[0] - h, l.bbox[1] + 0.2 * h, l.bbox[2] + h, l.bbox[3] - 0.2 * h];
+        !text_boxes.iter().any(|t| {
+            let inside_label = t[0] >= l.bbox[0] - 0.5 && t[2] <= l.bbox[2] + 0.5;
+            !inside_label && t[0] < zone[2] && t[2] > zone[0] && t[1] < zone[3] && t[3] > zone[1]
+        })
+    });
+    if let Some(t) = tesseract {
+        for r in &regions {
+            labels.extend(ocr_labels(&img, *r, t, 1, None).into_iter().map(|l| Label { zoom: 0, ..l }));
+        }
+    }
+    let whole = [0.0, 0.0, w, h];
+    let region_of = |l: &Label| {
+        let (cx, cy) = ((l.bbox[0] + l.bbox[2]) / 2.0, (l.bbox[1] + l.bbox[3]) / 2.0);
+        regions.iter().find(|r| cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3]).copied().unwrap_or(whole)
+    };
+    // Every (label, bar) reading; the same bar is usually read several times.
+    let mut found: Vec<(Label, Bar)> = Vec::new();
+    let add = |l: Label, b: Bar, found: &mut Vec<(Label, Bar)>| found.push((l, b));
+    let same = |a: &Bar, b: &Bar| a.x0.abs_diff(b.x0) <= 2 && a.x1.abs_diff(b.x1) <= 2 && a.y0.abs_diff(b.y0) <= 3;
+    for l in labels {
+        if let Some(b) = bar_for(&img, &l, region_of(&l), &text_boxes) {
+            add(l, b, &mut found);
+        }
+    }
+    // Read a small, enlarged crop around each bar found through the whole image (whole
+    // figures misread digits: "50" came out as "90") and around other bar-like strokes
+    // whose label was not read at all. Only these enlarged readings give the value.
+    if let Some(t) = tesseract {
+        for r in &regions {
+            let win = [r[0].max(0.0) as u32, r[1].max(0.0) as u32, (r[2] as u32).min(img.width), (r[3] as u32).min(img.height)];
+            let mut cands = bars_in(&img, win, 12, 24, ((r[2] - r[0]) * 0.5) as u32);
+            cands.retain(|b| !text_boxes.iter().any(|t| (b.x0 as f64) < t[2] && (b.x1 as f64) > t[0] && (b.y0 as f64) < t[3] && (b.y1 as f64) > t[1]));
+            cands.retain(|b| !found.iter().any(|(_, o)| same(o, b)));
+            // ponytail: at most 12 crops per image (each is two Tesseract runs); figures with many line-like strokes may keep a bar unread.
+            cands.sort_by_key(|b| std::cmp::Reverse(b.x1 - b.x0));
+            // Bars located through the whole image come with their label's box: read just that spot.
+            let mut located: Vec<(Bar, Option<[f64; 4]>)> = Vec::new();
+            for (l, b) in &found {
+                let inside = (b.x0 as f64) >= r[0] && (b.x1 as f64) <= r[2] && (b.y0 as f64) >= r[1] && (b.y1 as f64) <= r[3];
+                if l.from_image && inside && !located.iter().any(|(o, _)| same(o, b)) {
+                    located.push((*b, Some(l.bbox)));
+                }
+            }
+            for (b, label) in located.into_iter().chain(cands.into_iter().map(|b| (b, None))).take(12) {
+                let crop = match label {
+                    Some(lb) => {
+                        let pad = 0.6 * (lb[3] - lb[1]);
+                        [lb[0].min(b.x0 as f64) - pad, lb[1].min(b.y0 as f64) - pad, lb[2].max(b.x1 as f64) + pad, lb[3].max(b.y1 as f64) + pad]
+                    }
+                    None => {
+                        let pad = ((b.x1 - b.x0) as f64 * 0.6).max(30.0);
+                        [b.x0 as f64 - pad, b.y0 as f64 - pad, b.x1 as f64 + pad, b.y1 as f64 + pad]
+                    }
+                };
+                // Only the image itself: the white page around it would read as ink.
+                let crop = [crop[0].max(r[0]), crop[1].max(r[1]), crop[2].min(r[2]), crop[3].min(r[3])];
+                // The bar's colour is the label's colour. Tesseract reads text about 40 px tall
+                // best (enlarging large text turned "50" into "90"), so the label is scaled to
+                // that and read twice (hard and smooth edges). The readings must agree.
+                let mid = ((b.y0 + b.y1) / 2 * img.width + (b.x0 + b.x1) / 2) as usize * 4;
+                let ink = ((img.rgba[mid] as u32 * 3 + img.rgba[mid + 1] as u32 * 6 + img.rgba[mid + 2] as u32) / 10) as u8;
+                // Unknown label: a first reading at 1× tells its height.
+                let label = label.or_else(|| ocr_labels(&img, crop, t, 1, Some((ink, true))).first().map(|l| l.bbox));
+                let Some(lb) = label else { continue };
+                let z = (40.0 / (lb[3] - lb[1]).max(1.0)).round().clamp(1.0, 4.0) as u32;
+                let reads = [(z, false), (z, true)];
+                for (zoom, smooth) in reads {
+                    // The crop was made around this bar: a label read in it belongs to it, when the
+                    // label is within a few label heights of the bar.
+                    for l in ocr_labels(&img, crop, t, zoom, Some((ink, smooth))) {
+                        let lh = (l.bbox[3] - l.bbox[1]).max(6.0);
+                        let gap_y = (l.bbox[1] - b.y1 as f64).max(b.y0 as f64 - l.bbox[3]).max(0.0);
+                        let gap_x = (l.bbox[0] - b.x1 as f64).max(b.x0 as f64 - l.bbox[2]).max(0.0);
+                        if gap_y < 3.0 * lh && gap_x < 3.0 * lh && (b.x1 - b.x0) as f64 >= 0.5 * (l.bbox[2] - l.bbox[0]) {
+                            add(l, b, &mut found);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    found.retain(|(l, _)| !l.from_image || l.zoom > 0);
+    // Image readings at the same spot that disagree ("710 µm" here, "410 µm" there) cancel out.
+    let overlap = |a: &[f64; 4], b: &[f64; 4]| {
+        let ix = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+        let iy = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+        ix * iy > 0.3 * ((a[2] - a[0]) * (a[3] - a[1])).min((b[2] - b[0]) * (b[3] - b[1]))
+    };
+    let conflicted: Vec<bool> = found
+        .iter()
+        .map(|(l, _)| l.from_image && found.iter().any(|(m, _)| m.from_image && overlap(&l.bbox, &m.bbox) && (m.value, &m.unit) != (l.value, &l.unit)))
+        .collect();
+    let found: Vec<(Label, Bar)> = found.into_iter().zip(conflicted).filter(|(_, c)| !c).map(|(f, _)| f).collect();
+    // One answer per bar. The page's own text is exact; a label read from an image counts
+    // only when two readings agree, since a misread digit would silently give a wrong scale.
+    let mut chosen: Vec<(Label, Bar)> = Vec::new();
+    let mut seen: Vec<Bar> = Vec::new();
+    for (i, (_, b)) in found.iter().enumerate() {
+        if seen.iter().any(|s| same(s, b)) {
+            continue;
+        }
+        seen.push(*b);
+        let group: Vec<usize> = (i..found.len()).filter(|&j| same(&found[j].1, b)).collect();
+        let pick = group.iter().copied().find(|&j| !found[j].0.from_image).or_else(|| {
+            let key = |j: usize| (found[j].0.value, found[j].0.unit.clone());
+            let votes = |j: usize| group.iter().filter(|&&k| key(k) == key(j)).count();
+            let first = *group.first()?;
+            // Every reading must agree: one misread ("710 µm" next to "410 µm") rejects the bar.
+            (votes(first) >= 2 && votes(first) == group.len()).then_some(first)
+        });
+        if let Some(j) = pick {
+            chosen.push((Label { text: found[j].0.text.clone(), unit: found[j].0.unit.clone(), ..found[j].0 }, found[j].1));
+        }
+    }
+    let mut out = Vec::new();
+    for (l, b) in chosen {
+        let y = (b.y0 + b.y1) as f64 / 2.0 + 0.5;
+        let (start, end) = (to_user(b.x0 as f64, y)?, to_user(b.x1 as f64 + 1.0, y)?);
+        let length_pt = crate::measure::distance(start, end);
+        let Some(scale) = Scale::from_bar(length_pt, l.value, &l.unit) else { continue };
+        out.push(ScaleBar { label: l.text, value: l.value, unit: l.unit, start, end, length_pt, scale, from_image: l.from_image });
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ocr_misreadings_of_units() {
+        assert_eq!(parse_ocr_length("50 pm"), Some((50.0, "µm".into())));
+        assert_eq!(parse_ocr_length("5O um"), Some((50.0, "µm".into())));
+        assert_eq!(parse_ocr_length("200nm"), Some((200.0, "nm".into())));
+        assert_eq!(parse_ocr_length("1 mm"), Some((1.0, "mm".into())));
+        assert_eq!(parse_ocr_length("$10 um"), Some((10.0, "µm".into())));
+        assert_eq!(parse_ocr_length("Fig"), None);
+        assert_eq!(parse_ocr_length("5A"), None);
+        assert_eq!(parse_ocr_length("7100 um"), None);
+        assert_eq!(parse_ocr_length("90 um"), None);
+        assert_eq!(parse_ocr_length("250 um"), Some((250.0, "µm".into())));
+        assert_eq!(parse_ocr_length("0.5 mm"), Some((0.5, "mm".into())));
+    }
+
+    /// A vector figure: a dark rectangle "image" area, a label in the page text and a bar under it.
+    #[test]
+    fn finds_a_vector_scale_bar_under_its_label() {
+        let mut doc = crate::pages::blank_document(400.0, 300.0);
+        let pid = doc.get_pages()[&1];
+        // Gray "micrograph" area, a 60 pt black bar at y = 80 from x = 100, label above it.
+        let content = b"0.8 g 50 50 300 200 re f 0 g 100 78 60 4 re f BT /F1 10 Tf 112 88 Td (20 \xb5m) Tj ET 0 g 300 200 m 340 200 l S".to_vec();
+        let c = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), content));
+        let font = doc.add_object(lopdf::dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding" });
+        let p = doc.get_dictionary_mut(pid).unwrap();
+        p.set("Contents", c);
+        p.set("Resources", lopdf::dictionary! { "Font" => lopdf::dictionary! { "F1" => font } });
+        let snap = RenderSnapshot::from_document(&doc).unwrap();
+        let found = find_scale_bars(&doc, &snap, 1, None).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        let s = &found[0];
+        assert_eq!((s.value, s.unit.as_str(), s.from_image), (20.0, "µm", false));
+        assert!((s.length_pt - 60.0).abs() < 0.6, "bar measured {} pt", s.length_pt);
+        assert!((s.start.0 - 100.0).abs() < 0.6 && (s.start.1 - 80.0).abs() < 1.5, "{:?}", s.start);
+        assert!((s.scale.units_per_pt - 20.0 / 60.0).abs() < 0.005);
+    }
+
+    /// A micrograph-like picture with the label burned in (white on black, as SEM
+    /// data bars are): found by OCR, with the bar's length right.
+    #[test]
+    fn reads_a_label_burned_into_an_image() {
+        let Some(tess) = crate::ocr::find_tesseract() else { return };
+        // Draw the "micrograph" as a page, then turn it into a picture.
+        let mut art = crate::pages::blank_document(200.0, 100.0);
+        let pid = art.get_pages()[&1];
+        let content = b"0.45 g 0 0 200 100 re f 0 g 0 0 200 40 re f 1 g 110 14 60 5 re f BT /F1 14 Tf 1 g 118 24 Td (50 \xb5m) Tj ET".to_vec();
+        let c = art.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), content));
+        let font = art.add_object(lopdf::dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding" });
+        let p = art.get_dictionary_mut(pid).unwrap();
+        p.set("Contents", c);
+        p.set("Resources", lopdf::dictionary! { "Font" => lopdf::dictionary! { "F1" => font } });
+        let png = RenderSnapshot::from_document(&art).unwrap().render_page(1, 3.0).unwrap().to_png().unwrap();
+        // Place it at the same size on a page: the bar is 60 pt long there too.
+        let mut doc = crate::pages::blank_document(400.0, 300.0);
+        crate::media::add_image(&mut doc, 1, (0.25, 1.0 / 3.0), (0.75, 2.0 / 3.0), &png).unwrap();
+        assert!(crate::text::page_glyphs(&doc, 1).unwrap().is_empty(), "the label exists only as pixels");
+        let snap = RenderSnapshot::from_document(&doc).unwrap();
+        let found = find_scale_bars(&doc, &snap, 1, Some(&tess)).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        let s = &found[0];
+        assert!(s.from_image && s.value == 50.0 && s.unit == "µm", "{s:?}");
+        assert!((s.length_pt - 60.0).abs() < 1.0, "bar measured {} pt", s.length_pt);
+        // Without OCR the label cannot be read, so nothing is claimed.
+        assert!(find_scale_bars(&doc, &snap, 1, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn no_bar_no_result() {
+        let mut doc = crate::pages::blank_document(300.0, 200.0);
+        crate::stamp::add_text_at(&mut doc, 1, 0.1, 0.5, "Grains are 50 µm across", &crate::stamp::TextStyle::default()).unwrap();
+        let snap = RenderSnapshot::from_document(&doc).unwrap();
+        assert!(find_scale_bars(&doc, &snap, 1, None).unwrap().is_empty());
+    }
+}

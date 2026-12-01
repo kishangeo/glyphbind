@@ -1,0 +1,16 @@
+# Build output
+/target
+/dist
+**/*.rs.bk
+*.pdb
+
+# Cargo.lock IS committed: Glyphbind is an application and the release builds use --locked.
+
+# Vercel
+.vercel
+/site/public/config.js
+
+# System files
+.DS_Store
+Thumbs.db
+desktop.ini

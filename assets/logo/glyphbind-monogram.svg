@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Glyphbind monogram: a lowercase g whose bowl is clasped by a binding clip. Author: Kishan Tiwari -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#1E1B4B"/>
+  <path d="M16 128 A112 112 0 0 1 128 16 H384 A112 112 0 0 1 463.2 48.8 L48.8 463.2 A112 112 0 0 1 16 384 Z" fill="#FFFFFF" fill-opacity="0.10" transform="translate(256 256) scale(0.975) translate(-256 -256)"/>
+  <!-- bowl -->
+  <circle cx="246" cy="214" r="84" fill="none" stroke="#FFFFFF" stroke-width="44"/>
+  <!-- stem and descender -->
+  <path d="M330 140 V330 Q330 420 240 420 Q190 420 162 392" fill="none" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round"/>
+  <!-- binding clip across the stem -->
+  <rect x="296" y="196" width="80" height="36" rx="18" fill="#F59E0B"/>
+  <circle cx="356" cy="214" r="7" fill="#1E1B4B"/>
+</svg>
