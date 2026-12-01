@@ -61,9 +61,12 @@ jobs:
           # No build-machine paths in the library (panic locations): they are remapped.
           export CARGO_ENCODED_RUSTFLAGS=$(printf '%s\x1f' "--remap-path-prefix=$GITHUB_WORKSPACE=/src" "--remap-path-prefix=$HOME/.cargo=/cargo" "--remap-path-prefix=$HOME/.rustup=/rustup" | sed 's/\x1f$//')
           ABIS="${{ inputs.abis || 'aarch64-linux-android' }}"
-          args=""
-          for t in $(echo "$ABIS" | tr ',' ' '); do args="$args --target $t"; done
-          cargo apk build --release -p glyphbind-android $args
+          # cargo-apk takes one --target; without it, it builds every build_targets entry of the
+          # crate's metadata (ARM64 and x86_64).
+          case "$ABIS" in
+            *,*) cargo apk build --release -p glyphbind-android ;;
+            *) cargo apk build --release -p glyphbind-android --target "$ABIS" ;;
+          esac
           mkdir -p dist
           cp target/release/apk/Glyphbind.apk dist/Glyphbind-android.apk
       - uses: actions/upload-artifact@v4
