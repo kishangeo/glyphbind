@@ -2,6 +2,8 @@
 
 # Glyphbind
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24707252.svg)](https://doi.org/10.5281/zenodo.24707252)
+
 Author: Kishan Tiwari (kishantiwari@iitkgp.ac.in)
 
 A desktop PDF editor written in Rust, built for reading and working with research
