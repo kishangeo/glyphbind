@@ -1037,3 +1037,18 @@ fn security_policy_with_passwords_is_refused_clearly_off_windows() {
     assert!(h.app.status_message.contains("only possible on Windows") && h.app.status_message.contains("ask for them"), "{}", h.app.status_message);
     assert!(!h.app.policies_file.exists() || !std::fs::read_to_string(&h.app.policies_file).unwrap_or_default().contains("Katol-2026"));
 }
+
+/// The page panel folds away with « and comes back with » from the thin strip it leaves.
+#[test]
+fn page_panel_collapses_and_reopens() {
+    let mut h = Harness::new();
+    h.open_paper("c.pdf", &["Collapsible panel"]);
+    h.frame();
+    assert!(h.app.show_left);
+    let left = egui::Rect::from_min_max(egui::pos2(0.0, 80.0), egui::pos2(500.0, 200.0));
+    h.click_text("«", Some(left));
+    assert!(!h.app.show_left, "« collapses the panel");
+    h.frame();
+    h.click_text("»", Some(left));
+    assert!(h.app.show_left, "» opens it again");
+}

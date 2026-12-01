@@ -598,7 +598,17 @@ fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 
 pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     // (Narrow screens: no room beside the page; Organize shows the pages instead.)
-    if !app.show_left || app.tool == Tool::Organize || super::compact(ctx) {
+    if app.tool == Tool::Organize || super::compact(ctx) {
+        return;
+    }
+    // Collapsed: a thin strip on the left edge with a button to open the panel again.
+    if !app.show_left {
+        SidePanel::left("page_sidebar_collapsed").exact_width(26.0).resizable(false).show(ctx, |ui| {
+            ui.add_space(6.0);
+            if ui.add(egui::Button::new(RichText::new("»").size(16.0)).frame(false)).on_hover_text("Show the page panel (thumbnails, bookmarks, comments, search)").clicked() {
+                app.show_left = true;
+            }
+        });
         return;
     }
     SidePanel::left("page_sidebar")
@@ -621,6 +631,11 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                         app.left_tab = tab;
                     }
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(RichText::new("«").size(16.0)).frame(false)).on_hover_text("Collapse the page panel").clicked() {
+                        app.show_left = false;
+                    }
+                });
             });
             ui.separator();
             match app.left_tab {
