@@ -1,0 +1,89 @@
+# Microsoft Store package: Glyphbind.msixupload (x64 + ARM64 bundle) with the identity that
+# Partner Center gave the app. Start it from the Actions tab (Run workflow) after adding the
+# secrets MSIX_IDENTITY_NAME, MSIX_PUBLISHER and MSIX_PUBLISHER_DISPLAY; upload the artifact's
+# .msixupload in the submission's Packages page. The Store signs the package itself.
+# See packaging/store/SUBMISSION.md.
+# Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+name: store
+on:
+  workflow_dispatch:
+jobs:
+  msix:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    runs-on: windows-latest
+    env:
+      TARGET: ${{ matrix.arch == 'x64' && 'x86_64-pc-windows-msvc' || 'aarch64-pc-windows-msvc' }}
+      IDN: ${{ secrets.MSIX_IDENTITY_NAME }}
+      PUB: ${{ secrets.MSIX_PUBLISHER }}
+      PUBD: ${{ secrets.MSIX_PUBLISHER_DISPLAY }}
+    steps:
+      - name: Partner Center identity is set
+        shell: pwsh
+        run: |
+          if (-not $env:IDN -or -not $env:PUB -or -not $env:PUBD) {
+            Write-Error "Add the secrets MSIX_IDENTITY_NAME, MSIX_PUBLISHER and MSIX_PUBLISHER_DISPLAY (Partner Center → your app → Product identity) first."
+            exit 1
+          }
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: store-${{ matrix.arch }}
+      - name: Build
+        run: cargo build --release --locked --target $env:TARGET -p glyphbind-app -p glyphbind-cli
+      - name: MSIX with the Store identity
+        shell: pwsh
+        run: |
+          ./packaging/msix/build-msix.ps1 -Exe "target/$env:TARGET/release/glyphbind-app.exe" -Cli "target/$env:TARGET/release/glyphbind.exe" `
+            -Arch ${{ matrix.arch }} -IdentityName $env:IDN -Publisher $env:PUB -PublisherDisplayName $env:PUBD
+      - name: Windows App Certification Kit (x64, when the runner has it)
+        if: matrix.arch == 'x64'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $appcert = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          if (-not (Test-Path $appcert)) { Write-Host "::notice::The App Certification Kit is not on this runner; run it on a Windows PC before submitting (see SUBMISSION.md)."; exit 0 }
+          $msix = (Get-ChildItem dist\*.msix | Select-Object -First 1).FullName
+          & $appcert reset
+          & $appcert test -appxpackagepath $msix -reportoutputpath "$PWD\dist\wack-report.xml"
+          Write-Host "Report: dist\wack-report.xml"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-${{ matrix.arch }}
+          path: |
+            dist/*.msix
+            dist/wack-report.xml
+          if-no-files-found: error
+
+  bundle:
+    needs: msix
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: store-*
+          merge-multiple: true
+          path: dist
+      - name: Bundle and .msixupload
+        shell: pwsh
+        run: |
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          New-Item -ItemType Directory -Force bundle | Out-Null
+          Copy-Item dist/*.msix bundle/
+          $v = ((Get-ChildItem bundle/*.msix | Select-Object -First 1).BaseName -split '-')[1]
+          & $makeappx bundle /o /d bundle /bv $v /p "dist/Glyphbind.msixbundle"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Compress-Archive dist/Glyphbind.msixbundle dist/Glyphbind.zip -Force
+          Move-Item dist/Glyphbind.zip dist/Glyphbind.msixupload -Force
+          Get-ChildItem dist | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glyphbind-msixupload
+          path: |
+            dist/Glyphbind.msixupload
+            dist/wack-report.xml

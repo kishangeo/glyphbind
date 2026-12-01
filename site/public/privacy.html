@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- Glyphbind privacy policy. Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in> -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy - Glyphbind</title>
+  <meta name="description" content="Glyphbind collects no personal data. What it stores on your computer, and the few times it connects to the internet at your request.">
+  <meta name="author" content="Kishan Tiwari">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/assets/glyphbind-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-row">
+      <a class="brand" href="/"><img src="/assets/glyphbind-icon.svg" alt="" width="28" height="28"><span>Glyphbind</span></a>
+      <nav aria-label="Main">
+        <a href="/#features">All features</a>
+        <a class="nav-cta" href="/#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="wrap doc">
+    <h1>Privacy policy</h1>
+    <p class="small">Applies to Glyphbind for Windows, macOS, Linux and Android, from version 0.1.0. Last updated 1 December 2026.</p>
+
+    <h2>In short</h2>
+    <p>Glyphbind does not collect, send or sell any personal data. It has no account, no sign-in, no analytics, no telemetry and no advertising. Your documents stay on your device.</p>
+
+    <h2>What stays on your device</h2>
+    <p>Glyphbind keeps these on your own device, in its settings folder, and nowhere else:</p>
+    <ul>
+      <li>Settings, the list of recently opened files with the page you were on, and reading sessions you save.</li>
+      <li>Recovery copies of documents with unsaved changes, so they can be restored after a crash.</li>
+      <li>The search index of a folder of PDFs, if you ask for one (Library).</li>
+      <li>Security policies you save. On Windows, passwords in them are protected with Windows' data protection for your user account.</li>
+      <li>Digital IDs you create or load, and signatures and initials you save.</li>
+    </ul>
+    <p>You can delete all of it by removing the settings folder: <code>%APPDATA%\Glyphbind</code> on Windows, <code>~/Library/Application Support/Glyphbind</code> on macOS, <code>~/.config/Glyphbind</code> on Linux; on Android, clear the app's storage.</p>
+
+    <h2>When Glyphbind connects to the internet</h2>
+    <p>Only when you use one of these features, and only to the service named. Offline mode (on the start screen and in the View menu) blocks all of them.</p>
+    <ul>
+      <li><strong>Looking up a reference:</strong> the DOI or title is sent to Crossref (crossref.org) to fetch the citation.</li>
+      <li><strong>Time-stamping a signature:</strong> a cryptographic hash of the signature (not the document) is sent to the time-stamp server you choose.</li>
+      <li><strong>Checking a certificate:</strong> the certificate's serial number is checked with its issuer's OCSP or CRL service.</li>
+      <li><strong>Adding an OCR language:</strong> the language file is downloaded from the Tesseract project on GitHub.</li>
+      <li><strong>Saving a web page as PDF:</strong> the page you enter is fetched from its own website.</li>
+      <li><strong>Local AI (optional):</strong> only to a model server on your own computer (localhost); nothing leaves the device.</li>
+    </ul>
+    <p>Links you follow open in your own web browser, not in Glyphbind: web and DOI links in documents, help links, and "Look up" on selected text (which opens Wiktionary).</p>
+    <p>These services receive what any visit does (such as your IP address) under their own privacy policies. Glyphbind itself receives nothing.</p>
+
+    <h2>Permissions</h2>
+    <p>On Android, Glyphbind asks for access to your files so it can open and save PDFs you choose, and for internet access for the features above. On Windows (Microsoft Store), it is a desktop program with access to files you open, and it declares internet access for the features above.</p>
+
+    <h2>Children</h2>
+    <p>Glyphbind collects no data from anyone, including children.</p>
+
+    <h2>Changes and contact</h2>
+    <p>If this policy changes, the new version will be published on this page with a new date. Questions: <a href="mailto:kishantiwari@iitkgp.ac.in">kishantiwari@iitkgp.ac.in</a> (Kishan Tiwari, the developer of Glyphbind).</p>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap footer-row">
+      <div>
+        <a class="brand" href="/"><img src="/assets/glyphbind-icon.svg" alt="" width="24" height="24"><span>Glyphbind</span></a>
+        <p class="small">Made by Kishan Tiwari.</p>
+      </div>
+      <p class="small"><a href="/">Back to the home page</a></p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -786,3 +786,26 @@ mod unix_clip {
         String::from_utf8(b).ok()
     }
 }
+
+/// Opens a file, folder or web address with the system's own program for it: Explorer on
+/// Windows, `open` on macOS, `xdg-open` on Linux. (Android: not available.)
+pub fn open_external(target: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
+    let cmd = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "android") {
+        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Opening other programs is not available on Android"));
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(cmd).arg(target).spawn().map(|_| ())
+}
+
+/// Shows a file in its folder (selected, on Windows; the folder itself elsewhere).
+pub fn show_in_folder(file: &std::path::Path) -> std::io::Result<()> {
+    if cfg!(windows) {
+        return std::process::Command::new("explorer").arg(format!("/select,{}", file.display())).spawn().map(|_| ());
+    }
+    open_external(file.parent().unwrap_or(file))
+}

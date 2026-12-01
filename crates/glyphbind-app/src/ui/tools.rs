@@ -2442,7 +2442,7 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 for f in &g.files {
                     ui.horizontal(|ui| {
                         if ui.small_button("📂").on_hover_text("Show in folder").clicked() {
-                            let _ = std::process::Command::new("explorer").arg(format!("/select,{}", f.display())).spawn();
+                            let _ = actions::show_in_folder(f);
                         }
                         if ui.link(actions::display_name(f)).on_hover_text(f.display().to_string()).clicked() {
                             open = Some((f.clone(), 1));
@@ -3431,7 +3431,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
                             Some(Ok(bytes)) => {
                                 let dir = std::env::temp_dir().join("glyphbind-media");
                                 let path = dir.join(item.file_name());
-                                let opened = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, bytes)).and_then(|_| std::process::Command::new("explorer").arg(&path).spawn().map(|_| ()));
+                                let opened = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, bytes)).and_then(|_| actions::open_external(&path));
                                 app.status_message = match opened {
                                     Ok(()) => format!("Opened {}", item.file_name()),
                                     Err(e) => format!("⚠ {e}"),

@@ -296,7 +296,7 @@ pub fn apply_selection(ctx: &egui::Context, app: &mut GlyphbindApp, action: SelA
             if glyphbind_core::net::is_offline() {
                 app.status_message = "Offline mode is on: looking up a word needs the internet".into();
             } else if !word.is_empty() {
-                let _ = std::process::Command::new("explorer").arg(format!("https://en.wiktionary.org/wiki/{word}")).spawn();
+                ctx.open_url(egui::OpenUrl::new_tab(format!("https://en.wiktionary.org/wiki/{word}")));
             }
         }
     }

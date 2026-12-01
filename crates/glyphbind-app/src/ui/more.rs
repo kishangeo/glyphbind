@@ -590,7 +590,7 @@ pub fn plugin_checks(ui: &mut Ui, app: &mut GlyphbindApp) {
         if ui.button("Open plugin folder").clicked() {
             let dir = glyphbind_core::plugins::plugins_dir();
             let _ = glyphbind_core::plugins::write_examples(&dir);
-            let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+            let _ = crate::actions::open_external(&dir);
         }
     });
 }

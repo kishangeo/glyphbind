@@ -13,6 +13,13 @@
 #ifndef Arch
   #define Arch "x64"
 #endif
+; Inno Setup's names: "x64compatible" (x64 and ARM64 Windows, which runs x64 programs) and
+; "arm64" (ARM64 Windows only; there is no "arm64compatible").
+#if Arch == "arm64"
+  #define ArchId "arm64"
+#else
+  #define ArchId "x64compatible"
+#endif
 #ifndef SourceDir
   #define SourceDir "..\..\dist\stage-" + Arch
 #endif
@@ -29,8 +36,8 @@ DefaultGroupName=Glyphbind
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-ArchitecturesAllowed={#Arch}compatible
-ArchitecturesInstallIn64BitMode={#Arch}compatible
+ArchitecturesAllowed={#ArchId}
+ArchitecturesInstallIn64BitMode={#ArchId}
 OutputDir=..\..\dist
 OutputBaseFilename=Glyphbind-{#AppVersion}-{#Arch}-setup
 SetupIconFile=..\..\assets\logo\glyphbind.ico
