@@ -199,6 +199,8 @@ jobs:
         # Fixed names (no version) so that
         #   https://github.com/OWNER/REPO/releases/latest/download/<name>
         # always gives the newest build: the download website links to these.
+        # MSIX files stay as build artifacts, not release downloads: unsigned, they do not install,
+        # and the Store package needs the Partner Center identity (store.yml or a local build).
         run: |
           mkdir out
           cd built
@@ -208,10 +210,6 @@ jobs:
               *-arm64-setup.exe)          n=Glyphbind-windows-arm64-setup.exe ;;
               *-windows-x64.zip)          n=Glyphbind-windows-x64.zip ;;
               *-windows-arm64.zip)        n=Glyphbind-windows-arm64.zip ;;
-              *-x64.msix)                 n=Glyphbind-windows-x64.msix ;;
-              *-arm64.msix)               n=Glyphbind-windows-arm64.msix ;;
-              *.msixbundle)               n=Glyphbind.msixbundle ;;
-              *.msixupload)               n=Glyphbind.msixupload ;;
               *-macos-universal.dmg)      n=Glyphbind-macos-universal.dmg ;;
               *-linux-x86_64.tar.gz)      n=Glyphbind-linux-x86_64.tar.gz ;;
               *-linux-aarch64.tar.gz)     n=Glyphbind-linux-aarch64.tar.gz ;;
