@@ -507,6 +507,8 @@ fn barcode_field_is_dragged_out_and_follows_the_form() {
     assert_eq!(code.value, "Sample\nKatol");
 }
 
+/// Saved passwords use Windows' data protection, so this runs on Windows only.
+#[cfg(windows)]
 #[test]
 fn security_policy_is_saved_and_applied_from_the_protect_panel() {
     let mut h = Harness::new();
@@ -1015,4 +1017,23 @@ fn comment_panel_keeps_its_width_with_comments() {
     assert!((start - end).abs() < 2.0, "the tool panel grew from x = {start} to x = {end}");
     // And it settles near its normal width (about 320 px of a 1400 px window), not at the cap.
     assert!(end > 1400.0 - 480.0, "the tool panel is {} px wide", 1400.0 - end);
+}
+
+/// macOS and Linux have no Windows data protection: saving a password in a policy is refused
+/// with a message that says what to do instead, and nothing is saved.
+#[cfg(not(windows))]
+#[test]
+fn security_policy_with_passwords_is_refused_clearly_off_windows() {
+    let mut h = Harness::new();
+    h.app.policies_file = h.dir.join("policies.json");
+    h.open_paper("p.pdf", &["Draft results"]);
+    h.app.tool = Tool::Protect;
+    h.frame();
+    h.click_text("Security policies", None);
+    h.app.protection.user_password = "Katol-2026".into();
+    h.app.policy_name = "Group drafts".into();
+    h.frame();
+    h.click_text("Save password settings", None);
+    assert!(h.app.status_message.contains("only possible on Windows") && h.app.status_message.contains("ask for them"), "{}", h.app.status_message);
+    assert!(!h.app.policies_file.exists() || !std::fs::read_to_string(&h.app.policies_file).unwrap_or_default().contains("Katol-2026"));
 }

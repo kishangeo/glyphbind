@@ -64,7 +64,7 @@ fn dpapi(data: &[u8], protect: bool) -> Result<Vec<u8>> {
 
 #[cfg(not(windows))]
 fn dpapi(_: &[u8], _: bool) -> Result<Vec<u8>> {
-    Err(bad("Saving passwords needs Windows data protection; let the policy ask for them instead"))
+    Err(bad("Saving passwords in a policy is only possible on Windows (it uses Windows' data protection); let the policy ask for them instead"))
 }
 
 impl Policy {
