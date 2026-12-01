@@ -6,7 +6,7 @@ PackageVersion: 0.1.0
 PackageLocale: en-US
 Publisher: Kishan Tiwari
 PackageName: Glyphbind
-License: Proprietary
+License: MIT
 ShortDescription: A fast PDF editor and reader for research documents.
 Moniker: glyphbind
 Installers:

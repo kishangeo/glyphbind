@@ -107,7 +107,7 @@ research papers
 
 ## Additional license terms
 
-(leave empty, or paste your licence once you have chosen one)
+MIT licence: https://github.com/kishangeo/glyphbind/blob/main/LICENSE
 
 ## Developed by
 

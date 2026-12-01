@@ -15,7 +15,7 @@
     if (repo) a.href = latest(a.dataset.asset);
     else a.removeAttribute("href");
   });
-  const links = { repo: gh, releases: gh + "/releases" };
+  const links = { repo: gh, releases: gh + "/releases", license: gh + "/blob/main/LICENSE" };
   document.querySelectorAll("[data-link]").forEach((a) => {
     if (repo) a.href = links[a.dataset.link];
     else a.hidden = true;

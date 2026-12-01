@@ -14,7 +14,7 @@ foreach ($f in "target\release\glyphbind-app.exe", "target\release\glyphbind.exe
 }
 Copy-Item target\release\glyphbind-app.exe (Join-Path $stage "glyphbind-app.exe")
 Copy-Item target\release\glyphbind.exe (Join-Path $stage "glyphbind.exe")
-Copy-Item README.md $stage
+Copy-Item README.md, LICENSE $stage
 Get-ChildItem docs -Filter *.pdf | Copy-Item -Destination $stage
 New-Item -ItemType Directory -Force (Join-Path $stage "licences") | Out-Null
 Copy-Item assets\fonts\LICENSE-Inter.txt (Join-Path $stage "licences")

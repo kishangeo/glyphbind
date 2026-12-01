@@ -45,7 +45,7 @@ jobs:
           $stage = "dist/stage-${{ matrix.arch }}"
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item target/$env:TARGET/release/glyphbind-app.exe, target/$env:TARGET/release/glyphbind.exe $stage/
-          Copy-Item docs/*.pdf, assets/fonts/LICENSE-Inter.txt, README.md $stage/
+          Copy-Item docs/*.pdf, assets/fonts/LICENSE-Inter.txt, README.md, LICENSE $stage/
       - name: Sign the programs
         if: env.PFX != ''
         shell: pwsh

@@ -59,6 +59,7 @@ Source: "{#SourceDir}\glyphbind-app.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\glyphbind.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\*.pdf"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\LICENSE-Inter.txt"; DestDir: "{app}\licences"; Flags: ignoreversion
+Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\Glyphbind"; Filename: "{app}\glyphbind-app.exe"

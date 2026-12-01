@@ -31,5 +31,6 @@
       "scheme": "url"
     }
   ],
-  "language": "eng"
+  "language": "eng",
+  "license": "MIT"
 }
