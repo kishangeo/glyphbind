@@ -138,9 +138,19 @@ For Flathub, generate the crate list first (Flatpak builds have no network):
 
 ## winget
 
-After a release, put the zip's URL
-(`https://github.com/OWNER/REPO/releases/download/vX.Y.Z/Glyphbind-windows-x64.zip`) and SHA-256 into `packaging/winget/KishanTiwari.Glyphbind.yaml`,
-run `winget validate`, and submit it to the winget-pkgs repository.
+`winget/manifests/k/KishanTiwari/Glyphbind/<version>/` holds the three manifests (version,
+installer, locale) in winget-pkgs' layout, pointing at the release's setup programs. For a new
+release, copy the folder, change the version, URLs and SHA-256 (from the release's
+SHA256SUMS.txt), run `winget validate --manifest <folder>`, and submit the folder to
+https://github.com/microsoft/winget-pkgs as a pull request. Once merged:
+`winget install KishanTiwari.Glyphbind`.
+
+## Homebrew (macOS)
+
+`homebrew/glyphbind.rb` is a cask. Put it in a tap repository
+(`github.com/kishangeo/homebrew-tap`, file `Casks/glyphbind.rb`); then
+`brew install --cask kishangeo/tap/glyphbind`. For a new release, change `version` and
+`sha256` (of Glyphbind-macos-universal.dmg, from SHA256SUMS.txt).
 
 ## Icons
 

@@ -209,6 +209,38 @@ pub fn check_references(doc: &Document, online: bool) -> crate::error::Result<Ve
     Ok(out)
 }
 
+/// The paper's reference list as BibTeX (for Zotero, JabRef, LaTeX). With `online`, entries
+/// with a DOI are filled from Crossref; the rest become `@misc` entries holding the text as
+/// printed, so nothing is lost.
+pub fn references_bibtex(doc: &Document, online: bool) -> crate::error::Result<String> {
+    let refs = reference_list(doc);
+    if refs.entries.is_empty() {
+        return Err(crate::error::GlyphbindError::InvalidArgument("No reference list found (no \"References\" heading)".into()));
+    }
+    let mut out = String::new();
+    for (i, r) in refs.entries.iter().enumerate() {
+        let doi = crate::reference::find_doi(&r.text);
+        if let (true, Some(d)) = (online, &doi) {
+            if let Ok(w) = crate::reference::lookup(d) {
+                out.push_str(&w.bibtex());
+                out.push('\n');
+                continue;
+            }
+        }
+        let key = format!("{}{}_{}", r.author.replace([' ', '\''], ""), r.year, i + 1);
+        let esc = |s: &str| s.replace('&', "\\&").replace('%', "\\%").replace(['{', '}'], "");
+        let mut fields = vec![format!("  note = {{{}}}", esc(&r.text))];
+        if !r.year.is_empty() {
+            fields.push(format!("  year = {{{}}}", r.year.trim_end_matches(char::is_alphabetic)));
+        }
+        if let Some(d) = doi {
+            fields.push(format!("  doi = {{{d}}}"));
+        }
+        out.push_str(&format!("@misc{{{key},\n{}\n}}\n\n", fields.join(",\n")));
+    }
+    Ok(out)
+}
+
 /// "Retracted", "Withdrawn" or "Expression of concern" when Crossref's record of a work
 /// says it was updated so (Crossref carries the Retraction Watch data).
 pub fn retraction(crossref_json: &str) -> Option<String> {

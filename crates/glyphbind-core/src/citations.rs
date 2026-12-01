@@ -97,6 +97,9 @@ fn column_lines(doc: &Document, page: u32) -> Vec<TextLine> {
             }
         }
     }
+    // A manuscript's margin line numbers are neither text nor a column of their own.
+    let margin = crate::peerreview::line_numbers(doc, page);
+    segs.retain(|s| !(s.text.chars().all(|c| c.is_ascii_digit()) && margin.iter().any(|(_, y)| (y - (s.bbox[1] + s.bbox[3]) / 2.0).abs() < 1.0)));
     // Stray sub/superscripts (e.g. the "2" of SiO2 sitting apart from its line) are dropped.
     let mut sizes: Vec<f64> = segs.iter().map(|s| s.size).collect();
     sizes.sort_by(f64::total_cmp);

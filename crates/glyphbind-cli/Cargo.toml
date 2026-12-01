@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+offline-only = ["glyphbind-core/offline-only"]
+
 [dependencies]
 glyphbind-core = { path = "../glyphbind-core" }
 clap = { workspace = true }

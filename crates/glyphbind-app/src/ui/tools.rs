@@ -1045,6 +1045,20 @@ fn peer_review(ui: &mut Ui, app: &mut GlyphbindApp) {
             check(&c[1], app, true);
         }
     });
+    if wide(ui, "📚 Save the reference list as BibTeX…").on_hover_text("For Zotero (File → Import), JabRef or LaTeX. Entries with a DOI are filled in from Crossref unless offline mode is on.").clicked() {
+        if let Some(doc) = app.session.as_ref().map(|s| s.document.clone()) {
+            let name = format!("{}_references.bib", actions::stem(app));
+            if let Some(path) = crate::dialog::FileDialog::new().add_filter("BibTeX", &["bib"]).set_file_name(&name).save_file() {
+                let online = !glyphbind_core::net::is_offline();
+                app.spawn_job(ui.ctx(), "Writing the reference list", move || {
+                    JobResult::Status(match peerreview::references_bibtex(&doc, online).map_err(|e| e.to_string()).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+                        Ok(()) => format!("Saved {}", path.display()),
+                        Err(e) => format!("⚠ {e}"),
+                    })
+                });
+            }
+        }
+    }
     if let Some(issues) = app.ref_issues.clone() {
         if issues.is_empty() {
             ui.label("✔ No problems found in the reference list.");

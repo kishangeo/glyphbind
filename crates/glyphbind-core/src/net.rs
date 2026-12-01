@@ -13,8 +13,9 @@ pub fn set_offline(on: bool) {
     OFFLINE.store(on, Ordering::Relaxed);
 }
 
+/// Always true in an `offline-only` build.
 pub fn is_offline() -> bool {
-    OFFLINE.load(Ordering::Relaxed)
+    cfg!(feature = "offline-only") || OFFLINE.load(Ordering::Relaxed)
 }
 
 /// `Ok` when the internet may be used for `what` (e.g. "looking up the DOI"),
@@ -24,5 +25,15 @@ pub fn allowed(what: &str) -> Result<()> {
         Err(GlyphbindError::InvalidArgument(format!("Offline mode is on: {what} needs the internet, so it was not done")))
     } else {
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "offline-only"))]
+mod tests {
+    #[test]
+    fn offline_only_build_cannot_go_online() {
+        super::set_offline(false);
+        assert!(super::is_offline());
+        assert!(crate::reference::lookup("10.1000/1").is_err());
     }
 }

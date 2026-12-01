@@ -581,6 +581,13 @@ enum Commands {
         #[arg(long)]
         online: bool,
     },
+    /// The reference list as BibTeX (Zotero, JabRef, LaTeX); --online fills entries with a
+    /// DOI from Crossref
+    RefsBibtex {
+        input: PathBuf,
+        #[arg(long)]
+        online: bool,
+    },
     /// Margin line numbers found on a page, as JSON
     LineNumbers {
         input: PathBuf,
@@ -2233,6 +2240,10 @@ fn run(cli: Cli) -> Res {
             for i in glyphbind_core::peerreview::check_references(&s.document, online)? {
                 println!("{} (p. {}): {}", i.what, i.page, i.problem);
             }
+        }
+        Commands::RefsBibtex { input, online } => {
+            let s = open(&input)?;
+            print!("{}", glyphbind_core::peerreview::references_bibtex(&s.document, online)?);
         }
         Commands::LineNumbers { input, page } => {
             let s = open(&input)?;
