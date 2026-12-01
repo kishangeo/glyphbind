@@ -79,21 +79,69 @@
     document.querySelectorAll("#cli-count").forEach((el) => (el.textContent = cfg.commands + " commands"));
   }
 
-  // Screenshot viewer.
+  // Screenshot viewer: every app screenshot on the page opens large; arrows and keys go
+  // through them in page order.
   const viewer = document.getElementById("viewer");
   const vImg = document.getElementById("viewer-img");
   const vCap = document.getElementById("viewer-caption");
-  document.querySelectorAll(".shot").forEach((b) => {
-    b.addEventListener("click", () => {
-      vImg.src = b.dataset.full;
-      vImg.alt = b.querySelector("img").alt;
-      vCap.textContent = b.dataset.caption || "";
+  const vCount = document.getElementById("viewer-count");
+  const shots = [];
+  document.querySelectorAll(".hero-shot img, .cell img, .shot").forEach((el) => {
+    const img = el.tagName === "IMG" ? el : el.querySelector("img");
+    const src = new URL(el.dataset.full || img.getAttribute("src"), location.href).href;
+    if (shots.some((s) => s.src === src)) {
+      // The same picture twice on the page opens the same slide.
+      const k = shots.findIndex((s) => s.src === src);
+      bind(el, k);
+      return;
+    }
+    shots.push({ src, alt: img.alt, caption: el.dataset.caption || img.alt });
+    bind(el, shots.length - 1);
+  });
+  let at = 0;
+  function bind(el, k) {
+    el.classList.add("zoomable");
+    if (el.tagName === "IMG") {
+      el.tabIndex = 0;
+      el.setAttribute("role", "button");
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          show(k);
+        }
+      });
+    }
+    el.addEventListener("click", () => show(k));
+  }
+  function show(k) {
+    at = (k + shots.length) % shots.length;
+    const s = shots[at];
+    vImg.src = s.src;
+    vImg.alt = s.alt;
+    vCap.textContent = s.caption;
+    vCount.textContent = at + 1 + " / " + shots.length;
+    if (!viewer.open) {
       if (typeof viewer.showModal === "function") viewer.showModal();
-      else window.open(b.dataset.full, "_blank", "noopener");
-    });
+      else window.open(s.src, "_blank", "noopener");
+    }
+  }
+  document.getElementById("viewer-prev").addEventListener("click", () => show(at - 1));
+  document.getElementById("viewer-next").addEventListener("click", () => show(at + 1));
+  viewer.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") show(at - 1);
+    if (e.key === "ArrowRight") show(at + 1);
   });
   viewer.addEventListener("click", (e) => {
     if (e.target === viewer) viewer.close();
+  });
+  // Swipe on touch screens.
+  let x0 = null;
+  viewer.addEventListener("touchstart", (e) => (x0 = e.touches[0].clientX), { passive: true });
+  viewer.addEventListener("touchend", (e) => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0;
+    if (Math.abs(dx) > 50) show(at + (dx < 0 ? 1 : -1));
+    x0 = null;
   });
 
   // Fade sections in once, as they come into view.

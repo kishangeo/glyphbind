@@ -377,10 +377,14 @@
     </div>
   </footer>
 
-  <dialog id="viewer" aria-label="Screenshot">
+  <dialog id="viewer" aria-label="Screenshot viewer">
     <form method="dialog"><button class="close" aria-label="Close">Close</button></form>
-    <img id="viewer-img" alt="">
-    <p id="viewer-caption"></p>
+    <button class="nav-btn prev" id="viewer-prev" aria-label="Previous screenshot">&#8249;</button>
+    <figure>
+      <img id="viewer-img" alt="">
+      <figcaption><span id="viewer-caption"></span> <span id="viewer-count" class="count"></span></figcaption>
+    </figure>
+    <button class="nav-btn next" id="viewer-next" aria-label="Next screenshot">&#8250;</button>
   </dialog>
 </body>
 </html>
