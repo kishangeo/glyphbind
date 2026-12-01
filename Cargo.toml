@@ -19,6 +19,7 @@ edition = "2021"
 license = "Apache-2.0 OR MIT"
 authors = ["Glyphbind Contributors"]
 repository = "https://github.com/kishangeo/glyphbind"
+homepage = "https://glyphbind.vercel.app"
 
 [workspace.dependencies]
 lopdf = "0.47"

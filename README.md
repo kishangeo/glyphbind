@@ -14,6 +14,8 @@ The same engine is available as a command-line tool for scripts and batch work.
 
 ## Download
 
+**Website and downloads: https://glyphbind.vercel.app**
+
 Installers for Windows (x64 and ARM), macOS (Apple Silicon and Intel) and Linux (AppImage,
 .deb, tar.gz) are on the Releases page. How releases and the download website (Vercel) are
 made: [packaging/README.md](packaging/README.md).

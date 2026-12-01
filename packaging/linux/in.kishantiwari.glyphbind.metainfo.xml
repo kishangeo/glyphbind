@@ -17,6 +17,8 @@
       Everything runs on your computer.
     </p>
   </description>
+  <url type="homepage">https://glyphbind.vercel.app</url>
+  <url type="bugtracker">https://github.com/kishangeo/glyphbind/issues</url>
   <launchable type="desktop-id">glyphbind.desktop</launchable>
   <provides>
     <binary>glyphbind-app</binary>

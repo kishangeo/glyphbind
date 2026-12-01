@@ -1,0 +1,35 @@
+{
+  "upload_type": "software",
+  "title": "Glyphbind: a desktop PDF editor for research papers, reports and legal files",
+  "creators": [
+    {
+      "name": "Tiwari, Kishan"
+    }
+  ],
+  "description": "<p>Glyphbind is a desktop PDF editor written in Rust for Windows, macOS, Linux and Android. It reads, comments, edits, redacts, signs (certificate signatures with time stamps), runs OCR, checks accessibility (tagging and a 32-rule check) and print readiness (PDF/A, PDF/X, PDF/E, preflight, ink separations), compares document versions, searches a whole folder of PDFs, takes references from DOIs, and measures on micrographs from their scale bars. A command-line tool shares the same engine. It works offline, with no account and no telemetry.</p><p>Website: <a href=\"https://glyphbind.vercel.app\">https://glyphbind.vercel.app</a></p>",
+  "keywords": [
+    "PDF",
+    "PDF editor",
+    "annotation",
+    "redaction",
+    "digital signatures",
+    "OCR",
+    "accessibility",
+    "PDF/A",
+    "research software",
+    "Rust"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/kishangeo/glyphbind",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://glyphbind.vercel.app",
+      "relation": "isDocumentedBy",
+      "scheme": "url"
+    }
+  ],
+  "language": "eng"
+}

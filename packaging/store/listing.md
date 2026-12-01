@@ -115,7 +115,7 @@ Kishan Tiwari
 
 ## Website
 
-https://YOUR-VERCEL-ADDRESS/
+https://glyphbind.vercel.app/
 
 ## Support contact info
 
@@ -123,7 +123,7 @@ kishantiwari@iitkgp.ac.in
 
 ## Privacy policy URL
 
-https://YOUR-VERCEL-ADDRESS/privacy
+https://glyphbind.vercel.app/privacy
 
 ## Screenshots (in this order, with these captions)
 

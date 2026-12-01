@@ -58,8 +58,8 @@ Partner Center → the app → **Start your submission**, then each page:
 
 **Properties**
 - Category: **Productivity** (subcategory: none).
-- Privacy policy URL: `https://YOUR-VERCEL-ADDRESS/privacy`.
-- Website: `https://YOUR-VERCEL-ADDRESS/`. Support contact: `kishantiwari@iitkgp.ac.in`.
+- Privacy policy URL: `https://glyphbind.vercel.app/privacy`.
+- Website: `https://glyphbind.vercel.app/`. Support contact: `kishantiwari@iitkgp.ac.in`.
 - "This product accesses, collects or transmits personal information": **No**.
 - Product declarations: leave unticked except "This app has been tested to meet accessibility
   guidelines" only if you have tested it with a screen reader yourself (otherwise leave it).

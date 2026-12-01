@@ -72,6 +72,7 @@ Architecture: $DEBARCH
 Maintainer: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Installed-Size: $SIZE
 Depends: libc6, libxkbcommon0, libgl1, libegl1
+Homepage: https://glyphbind.vercel.app
 Recommends: hunspell, espeak-ng, cups-client, xdg-utils, tesseract-ocr, wl-clipboard | xclip
 Description: PDF editor for research documents
  Read, edit, annotate, sign, redact, OCR and check PDF files. Everything runs locally.
