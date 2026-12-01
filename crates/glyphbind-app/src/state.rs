@@ -1241,7 +1241,7 @@ impl GlyphbindApp {
             search_hits: Vec::new(),
             search_done: false,
             focus_search: false,
-            status_message: "Ready — open a PDF, drop one on the window, or combine files.".into(),
+            status_message: if cfg!(target_os = "android") { "Ready: open a PDF or start a new one.".into() } else { "Ready — open a PDF, drop one on the window, or combine files.".into() },
             render: None,
             snapshots: SnapshotWorker::new(egui_ctx.clone()),
             render_error: None,

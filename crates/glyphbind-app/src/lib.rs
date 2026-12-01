@@ -95,9 +95,16 @@ impl GlyphbindApp {
         if self.palette.is_none() {
             ui::shortcuts(ctx, self);
         }
-        // Android draws the app under the status bar: keep the menus below it.
-        #[cfg(target_os = "android")]
-        egui::TopBottomPanel::top("android_status_bar").exact_height(30.0).frame(egui::Frame::none().fill(ctx.style().visuals.panel_fill)).show(ctx, |_| {});
+        // Android draws the app under the status bar and the navigation bar / taskbar: keep the
+        // app between them.
+        let (top, bottom) = system_bar_gaps(ctx);
+        let fill = egui::Frame::none().fill(ctx.style().visuals.panel_fill);
+        if top > 0.0 {
+            egui::TopBottomPanel::top("system_status_bar").exact_height(top).frame(fill).show_separator_line(false).show(ctx, |_| {});
+        }
+        if bottom > 0.0 {
+            egui::TopBottomPanel::bottom("system_navigation_bar").exact_height(bottom).frame(fill).show_separator_line(false).show(ctx, |_| {});
+        }
         ui::topbar::show(ctx, self);
         ui::statusbar(ctx, self);
         ui::rail::show(ctx, self);
@@ -111,6 +118,27 @@ impl GlyphbindApp {
         ui::dialogs::show(ctx, self);
         ui::commands::customize_window(ctx, self);
         filebrowser::show(ctx, self);
+    }
+}
+
+/// Where the system's own bars cover the window, in pixels from the top and bottom (Android):
+/// set by the Android app from the window's content rectangle.
+pub type SystemBarsFn = dyn Fn() -> Option<(f32, f32)> + Send + Sync;
+static SYSTEM_BARS: std::sync::OnceLock<Box<SystemBarsFn>> = std::sync::OnceLock::new();
+
+/// Tells the app how to find the system bars' size (called once, by the Android app).
+pub fn set_system_bars(f: Box<SystemBarsFn>) {
+    let _ = SYSTEM_BARS.set(f);
+}
+
+/// The gaps to leave at the top and bottom, in points.
+fn system_bar_gaps(ctx: &egui::Context) -> (f32, f32) {
+    let ppp = ctx.pixels_per_point();
+    match SYSTEM_BARS.get().and_then(|f| f()) {
+        Some((t, b)) => ((t / ppp).clamp(0.0, 120.0), (b / ppp).clamp(0.0, 120.0)),
+        // Android before the content rectangle is known: about a status bar's height.
+        None if cfg!(target_os = "android") => (30.0, 0.0),
+        None => (0.0, 0.0),
     }
 }
 

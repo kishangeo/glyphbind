@@ -1,7 +1,8 @@
 #!/bin/sh
 # Installs the APK on the running emulator and saves screenshots of Glyphbind:
 #   sh packaging/android/screens.sh APK OUTDIR "x,y;x,y"
-# Taps are in screen pixels and are made one after another, with a screenshot after each.
+# Taps are in screen pixels, made on the start screen one after another, with a screenshot after
+# each; then the start screen is scrolled and photographed.
 # Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 set -u
 APK=$1
@@ -23,10 +24,6 @@ shot() {
 adb shell am start -n "$PKG/android.app.NativeActivity"
 sleep 25
 shot 01-start
-# Scroll the start screen.
-adb shell input swipe 540 1800 540 600 400
-sleep 3
-shot 02-start-scrolled
 n=3
 if [ -n "$TAPS" ]; then
   echo "$TAPS" | tr ';' '\n' | while IFS=, read -r x y; do
@@ -37,5 +34,13 @@ if [ -n "$TAPS" ]; then
     n=$((n + 1))
   done
 fi
+# Back to the start screen, then scroll it.
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb shell am start -n "$PKG/android.app.NativeActivity"
+sleep 4
+adb shell input swipe 540 1800 540 600 400
+sleep 3
+shot 02-start-scrolled
 adb logcat -d -s RustStdoutStderr:V > "$OUT/log.txt" 2>/dev/null || true
 ls -l "$OUT"
