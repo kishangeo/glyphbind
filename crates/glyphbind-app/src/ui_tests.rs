@@ -200,6 +200,22 @@ fn right_click_menu_selects_all_text_and_highlights() {
 }
 
 #[test]
+fn thumbnail_menu_copies_and_pastes_a_page() {
+    let mut h = Harness::new();
+    h.open_paper("t.pdf", &["Seifertite forms from cristobalite"]);
+    h.settle();
+    let (_, img) = h.app.page_rect.unwrap();
+    // The first thumbnail: in the page panel, just left of the page, below the tab row.
+    let thumb = Pos2::new(img.left() - 120.0, img.top() + 130.0);
+    h.right_click(thumb);
+    h.click_text("Copy", None);
+    assert!(h.app.page_clipboard.is_some(), "{:?}", h.app.status_message);
+    h.right_click(thumb);
+    h.click_text("Paste", None);
+    assert_eq!(h.app.page_count(), 2, "{:?}", h.app.status_message);
+}
+
+#[test]
 fn a_rail_tool_is_pinned_to_the_toolbar_and_works_from_there() {
     let mut h = Harness::new();
     h.open_paper("c.pdf", &["Text"]);

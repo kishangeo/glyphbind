@@ -90,6 +90,11 @@ pub fn thumb_cell(
         app.select_page(page);
         app.tool = Tool::View;
     }
+    if resp.secondary_clicked() && !app.selection.contains(&page) {
+        app.selection.clear();
+        app.select_page(page);
+    }
+    resp.context_menu(|ui| thumb_menu(ui, app, info));
 
     // Fit the page (as displayed, i.e. after /Rotate) into the thumbnail box.
     let (w_pt, h_pt) = if info.rotation % 180 == 90 {
@@ -674,4 +679,124 @@ fn layers_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
     if ui.button("Flatten layers").on_hover_text("Keeps what is shown as ordinary content and removes hidden layers' content").clicked() {
         app.edit(|d| glyphbind_core::layers::flatten_layers(d).map(|n| format!("Layers flattened; {n} hidden item(s) removed")));
     }
+}
+
+/// Right-click menu on a page thumbnail (as in Acrobat's Page Thumbnails panel): acts on the
+/// selected pages, or the page clicked.
+fn thumb_menu(ui: &mut Ui, app: &mut GlyphbindApp, info: &PageSummary) {
+    use glyphbind_core::pages;
+    let targets = app.target_pages();
+    let k = targets.len();
+    let cur = app.selected_page;
+    let (first, last) = (*targets.first().unwrap_or(&cur), *targets.last().unwrap_or(&cur));
+    let all = k >= app.page_count() as usize;
+    let mut close = false;
+    ui.menu_button("Insert pages", |ui| {
+        if ui.button("From file…").clicked() {
+            if let Some(other) = super::tools::pick_pdf("Insert pages after this page") {
+                app.edit(|d| pages::insert_document(d, other, last).map(|n| format!("Inserted {n} page(s) after page {last}")));
+            }
+            close = true;
+        }
+        let paste = ui.add_enabled(app.page_clipboard.is_some(), egui::Button::new("From clipboard"));
+        if paste.clicked() {
+            paste_pages(app, last);
+            close = true;
+        }
+        let (w, h) = (info.width_pt, info.height_pt);
+        if ui.button("A blank page").clicked() {
+            app.edit(|d| pages::insert_blank_page(d, last, w, h).map(|_| format!("Inserted a blank page after page {last}")));
+            close = true;
+        }
+    });
+    if ui.button("Extract pages…").clicked() {
+        if let Some(s) = &app.session {
+            match pages::extract_pages(&s.document, &targets) {
+                Ok(doc) => {
+                    let name = format!("{}_pages.pdf", crate::actions::stem(app));
+                    crate::actions::save_new_document(app, doc, &name);
+                }
+                Err(e) => app.status_message = format!("⚠ {e}"),
+            }
+        }
+        close = true;
+    }
+    if ui.button("Replace pages…").clicked() {
+        if let Some(other) = super::tools::pick_pdf("Replace the selected pages with") {
+            app.edit(|d| pages::replace_pages(d, first, last, other).map(|n| format!("Replaced pages {first}-{last} with {n} page(s)")));
+            app.selection.clear();
+        }
+        close = true;
+    }
+    if ui.add_enabled(!all, egui::Button::new("Delete pages").shortcut_text("Del")).clicked() {
+        super::tools::delete_selected(app);
+        close = true;
+    }
+    ui.separator();
+    if ui.button("Crop pages…").clicked() {
+        app.tool = Tool::Edit;
+        close = true;
+    }
+    ui.menu_button("Rotate pages", |ui| {
+        for (label, deg) in [("Clockwise", 90), ("Anticlockwise", -90), ("180°", 180)] {
+            if ui.button(label).clicked() {
+                let p = targets.clone();
+                app.edit(|d| pages::rotate_pages(d, &p, deg).map(|_| format!("Rotated {} page(s)", p.len())));
+                close = true;
+            }
+        }
+    });
+    if ui.button("Page transitions…").clicked() {
+        app.tool = Tool::Organize;
+        close = true;
+    }
+    ui.separator();
+    if ui.add_enabled(!all, egui::Button::new("Cut")).clicked() {
+        copy_pages(app, &targets);
+        super::tools::delete_selected(app);
+        close = true;
+    }
+    if ui.button("Copy").clicked() {
+        copy_pages(app, &targets);
+        close = true;
+    }
+    if ui.add_enabled(app.page_clipboard.is_some(), egui::Button::new("Paste")).on_hover_text("After this page").clicked() {
+        paste_pages(app, last);
+        close = true;
+    }
+    ui.separator();
+    if ui.button("Page labels…").clicked() {
+        app.tool = Tool::Organize;
+        close = true;
+    }
+    if ui.button("Print pages…").clicked() {
+        if let Some(doc) = app.session.as_ref().and_then(|s| pages::extract_pages(&s.document, &targets).ok()) {
+            crate::actions::print_document(app, doc, &format!("{k} page(s)"));
+        }
+        close = true;
+    }
+    ui.separator();
+    if ui.button("Page properties…").clicked() {
+        app.status_message = format!("Page {} · {:.0} × {:.0} pt ({:.0} × {:.0} mm) · rotated {}°", info.page_number, info.width_pt, info.height_pt, info.width_pt / 72.0 * 25.4, info.height_pt / 72.0 * 25.4, info.rotation);
+        close = true;
+    }
+    if close {
+        ui.close_menu();
+    }
+}
+
+fn copy_pages(app: &mut GlyphbindApp, pages: &[u32]) {
+    let Some(s) = &app.session else { return };
+    match glyphbind_core::pages::extract_pages(&s.document, pages) {
+        Ok(doc) => {
+            app.page_clipboard = Some(doc);
+            app.status_message = format!("{} page(s) ready to paste", pages.len());
+        }
+        Err(e) => app.status_message = format!("⚠ {e}"),
+    }
+}
+
+fn paste_pages(app: &mut GlyphbindApp, after: u32) {
+    let Some(doc) = app.page_clipboard.clone() else { return };
+    app.edit(|d| glyphbind_core::pages::insert_document(d, doc, after).map(|n| format!("Pasted {n} page(s) after page {after}")));
 }

@@ -506,6 +506,8 @@ pub struct GlyphbindApp {
     pub md_links: bool,
     /// Thumbnail size in the Organize grid (1 = the sidebar's size).
     pub grid_scale: f32,
+    /// Pages cut or copied from the thumbnails (right-click), for Paste.
+    pub page_clipboard: Option<lopdf::Document>,
     pub active_tab: usize,
     pub overview: Option<DocumentOverview>,
     pub selected_page: u32,
@@ -935,6 +937,7 @@ impl GlyphbindApp {
             cite_flash: None,
             md_links: true,
             grid_scale: 1.0,
+            page_clipboard: None,
             active_tab: 0,
             overview: None,
             selected_page: 1,

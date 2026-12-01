@@ -388,10 +388,52 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
                 ui.close_menu();
             }
         }
-        if ui.button("✏  Replace…").clicked() {
+        if ui.button("M↓  Copy with formatting (Markdown)").clicked() {
+            sel_action = Some(SelAction::CopyMarkdown);
+            ui.close_menu();
+        }
+        if ui.button("✏  Edit text…").clicked() {
             app.replace_open = true;
             app.settings.selection_toolbar = Some(true);
             ui.close_menu();
+        }
+        if ui.button("📤  Export selection as…").clicked() {
+            let text = app.text_selection.as_ref().map(|s| s.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("
+")).unwrap_or_default();
+            if let Some(path) = crate::dialog::FileDialog::new().add_filter("Text", &["txt"]).add_filter("Markdown", &["md"]).set_file_name("selection.txt").save_file() {
+                app.status_message = match std::fs::write(&path, text) {
+                    Ok(()) => format!("Saved the selection to {}", path.display()),
+                    Err(e) => format!("⚠ {e}"),
+                };
+            }
+            ui.close_menu();
+        }
+        if ui.button("🔖  Add bookmark").clicked() {
+            let title: String = app.text_selection.as_ref().map(|s| s.lines.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ")).unwrap_or_default().chars().take(80).collect();
+            app.edit(|d| glyphbind_core::outline::add_bookmark(d, &title, page).map(|_| format!("Added bookmark \"{title}\"")));
+            ui.close_menu();
+        }
+        if ui.button("🔗  Create link…").on_hover_text("Then drag over the area the link covers").clicked() {
+            app.click_tool = ClickTool::Link;
+            ui.close_menu();
+        }
+        let word: String = app.text_selection.as_ref().and_then(|s| s.lines.first()).and_then(|l| l.text.split_whitespace().next()).unwrap_or("").chars().filter(|c| c.is_alphanumeric() || *c == '-').take(30).collect();
+        if !word.is_empty() && ui.button(format!("📖  Look up \"{word}\"")).clicked() {
+            sel_action = Some(SelAction::LookUp);
+            ui.close_menu();
+        }
+        ui.separator();
+    } else {
+        if ui.button("🔖  Add bookmark").clicked() {
+            let title = format!("Page {}", app.page_label(page));
+            app.edit(|d| glyphbind_core::outline::add_bookmark(d, &title, page).map(|_| format!("Added bookmark \"{title}\"")));
+            ui.close_menu();
+        }
+        for (label, t) in [("🔤  Add text", ClickTool::AddText), ("🖼  Add image…", ClickTool::Image)] {
+            if ui.button(label).clicked() {
+                app.click_tool = t;
+                ui.close_menu();
+            }
         }
         ui.separator();
     }
@@ -442,6 +484,19 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
         app.strip.reset();
         app.settings.night = !night;
         app.settings.save();
+        ui.close_menu();
+    }
+    ui.separator();
+    if ui.button("🖶  Print…").clicked() {
+        crate::actions::print(app, ui.ctx());
+        ui.close_menu();
+    }
+    if ui.button("🔍  Find").clicked() {
+        super::commands::run(ui.ctx(), app, "find");
+        ui.close_menu();
+    }
+    if ui.button("🔬  Document properties…").clicked() {
+        app.tool = crate::state::Tool::Inspect;
         ui.close_menu();
     }
     ui.separator();

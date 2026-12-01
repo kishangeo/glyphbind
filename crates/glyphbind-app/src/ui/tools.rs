@@ -100,7 +100,7 @@ pub fn delete_selected(app: &mut GlyphbindApp) {
     app.selection.clear();
 }
 
-fn pick_pdf(title: &str) -> Option<lopdf::Document> {
+pub(crate) fn pick_pdf(title: &str) -> Option<lopdf::Document> {
     let path = crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]).set_title(title).pick_file()?;
     lopdf::Document::load(path).ok()
 }
