@@ -71,7 +71,16 @@ Root: HKA; Subkey: "Software\Classes\Applications\glyphbind-app.exe"; ValueType:
 Root: HKA; Subkey: "Software\Classes\Glyphbind.PDF"; ValueType: string; ValueData: "PDF document"; Flags: uninsdeletekey; Tasks: openwith
 Root: HKA; Subkey: "Software\Classes\Glyphbind.PDF\DefaultIcon"; ValueType: string; ValueData: """{app}\glyphbind-app.exe"",0"; Tasks: openwith
 Root: HKA; Subkey: "Software\Classes\Glyphbind.PDF\shell\open\command"; ValueType: string; ValueData: """{app}\glyphbind-app.exe"" ""%1"""; Tasks: openwith
-Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: none; ValueName: "Glyphbind.PDF"; Flags: uninsdeletevalue; Tasks: openwith
+; (An empty string value: Windows lists the ProgID only when the value exists.)
+Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "Glyphbind.PDF"; ValueData: ""; Flags: uninsdeletevalue; Tasks: openwith
+Root: HKA; Subkey: "Software\Classes\Glyphbind.PDF"; ValueType: string; ValueName: "FriendlyTypeName"; ValueData: "PDF document"; Tasks: openwith
+Root: HKA; Subkey: "Software\Classes\Applications\glyphbind-app.exe\shell\open\command"; ValueType: string; ValueData: """{app}\glyphbind-app.exe"" ""%1"""; Tasks: openwith
+; Settings > Apps > Default apps: Glyphbind as a PDF program.
+Root: HKA; Subkey: "Software\Glyphbind\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Glyphbind"; Flags: uninsdeletekey; Tasks: openwith
+Root: HKA; Subkey: "Software\Glyphbind\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "PDF editor for research papers, reports and legal files"; Tasks: openwith
+Root: HKA; Subkey: "Software\Glyphbind\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "Glyphbind.PDF"; Tasks: openwith
+Root: HKA; Subkey: "Software\Glyphbind\Capabilities\URLAssociations"; ValueType: string; ValueName: "glyphbind"; ValueData: "glyphbind"; Tasks: openwith
+Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Glyphbind"; ValueData: "Software\Glyphbind\Capabilities"; Flags: uninsdeletevalue; Tasks: openwith
 Root: HKA; Subkey: "Software\Classes\Applications\glyphbind-app.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""; Flags: uninsdeletekey; Tasks: openwith
 ; glyphbind:// links.
 Root: HKA; Subkey: "Software\Classes\glyphbind"; ValueType: string; ValueData: "URL:Glyphbind link"; Flags: uninsdeletekey

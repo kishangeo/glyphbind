@@ -49,5 +49,15 @@ sleep 4
 adb shell input swipe 540 1800 540 600 400
 sleep 3
 shot 02-start-scrolled
+# Is Glyphbind offered for PDFs ("Open with")? Then open the sample PDF the way a file manager
+# does (an ACTION_VIEW request), with the app closed first.
+adb shell cmd package query-activities --brief -a android.intent.action.VIEW -t application/pdf > "$OUT/pdf-handlers.txt" 2>&1 || true
+adb shell am force-stop "$PKG"
+sleep 2
+adb shell am start -a android.intent.action.VIEW -t application/pdf -d "file:///sdcard/Download/Glyphbind-User-Manual.pdf" -n "$PKG/android.app.NativeActivity"
+sleep 40
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
+sleep 2
+shot 04-opened-from-another-app
 adb logcat -d -s RustStdoutStderr:V > "$OUT/log.txt" 2>/dev/null || true
 ls -l "$OUT"

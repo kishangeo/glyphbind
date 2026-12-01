@@ -18,6 +18,8 @@ path = "src/lib.rs"
 glyphbind-app = { path = "../glyphbind-app" }
 eframe = { workspace = true, features = ["android-native-activity"] }
 winit = { version = "0.30", features = ["android-native-activity"] }
+# Reading a PDF that another app opens or shares with Glyphbind (a content:// address).
+jni = "0.21"
 
 [package.metadata.android]
 package = "in.kishantiwari.glyphbind"
@@ -37,6 +39,20 @@ theme = "@android:style/Theme.DeviceDefault.NoActionBar"
 [package.metadata.android.application.activity]
 config_changes = "orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density"
 launch_mode = "singleTask"
+
+# "Open with" for PDF files (file managers, mail, downloads) ...
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.VIEW"]
+categories = ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"]
+[[package.metadata.android.application.activity.intent_filter.data]]
+mime_type = "application/pdf"
+
+# ... and "Share" to Glyphbind.
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.SEND"]
+categories = ["android.intent.category.DEFAULT"]
+[[package.metadata.android.application.activity.intent_filter.data]]
+mime_type = "application/pdf"
 
 # Time stamps, certificate checks, DOI look-ups (all optional; offline mode turns them off).
 [[package.metadata.android.uses_permission]]
