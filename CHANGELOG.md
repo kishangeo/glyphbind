@@ -5,6 +5,16 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## Unreleased
+
+- Peer review: a reviewer report from your comments, each tied to the manuscript's own line numbers (L42–45), with major and minor points.
+- Reference check: references never cited in the text and, online, DOIs Crossref does not know and retracted papers.
+- The reference list as BibTeX for Zotero, JabRef and LaTeX, filled in from Crossref.
+- Measure: count grains on a micrograph (sizes, statistics, histogram, CSV) and digitize plots into CSV.
+- Reference lists in line-numbered manuscripts are read correctly.
+- An offline-only build (`--features offline-only`) that can never use the internet.
+- Install with winget (manifests ready to submit) and Homebrew (a cask).
+
 ## 0.1.3 - 2026-12-01
 
 - Right-click a page thumbnail to insert (from a file, the clipboard or a blank page), extract, replace, delete, rotate, cut, copy, paste or print pages, and to see a page's size.

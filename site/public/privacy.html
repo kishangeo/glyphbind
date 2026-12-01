@@ -51,6 +51,7 @@
     <p>Only when you use one of these features, and only to the service named. Offline mode (on the start screen and in the View menu) blocks all of them.</p>
     <ul>
       <li><strong>Looking up a reference:</strong> the DOI or title is sent to Crossref (crossref.org) to fetch the citation.</li>
+      <li><strong>Checking a manuscript's references online, or saving them as BibTeX:</strong> each DOI in the reference list (and nothing else) is sent to Crossref, to find unknown DOIs and retracted papers or to fill in the entries.</li>
       <li><strong>Time-stamping a signature:</strong> a cryptographic hash of the signature (not the document) is sent to the time-stamp server you choose.</li>
       <li><strong>Checking a certificate:</strong> the certificate's serial number is checked with its issuer's OCSP or CRL service.</li>
       <li><strong>Adding an OCR language:</strong> the language file is downloaded from the Tesseract project on GitHub.</li>
@@ -59,6 +60,7 @@
     </ul>
     <p>Links you follow open in your own web browser, not in Glyphbind: web and DOI links in documents, help links, and "Look up" on selected text (which opens Wiktionary).</p>
     <p>These services receive what any visit does (such as your IP address) under their own privacy policies. Glyphbind itself receives nothing.</p>
+    <p>For places where the internet must never be used, Glyphbind can be built from its source with <code>cargo build --release --features offline-only</code>: offline mode is then locked on and cannot be switched off, so none of the connections above can happen. Every one of them is checked against that switch in the source code (<code>crates/glyphbind-core/src/net.rs</code>).</p>
 
     <h2>Permissions</h2>
     <p>On Android, Glyphbind asks for access to your files so it can open and save PDFs you choose, and for internet access for the features above. On Windows (Microsoft Store), it is a desktop program with access to files you open, and it declares internet access for the features above.</p>

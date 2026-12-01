@@ -195,6 +195,19 @@ drag over the map area. Acrobat and GIS programs read it the same way. Geographi
 (latitude/longitude), UTM and Transverse Mercator maps are supported (the datum is taken as
 WGS 84). Other projections, such as Lambert or Albers, are not.
 
+**Count grains** (Measure → ⬤ Count grains): for a micrograph, set the **Threshold** so grains
+are darker than it (or tick *Grains are lighter* for bright grains on a dark matrix), set the
+smallest grain in pixels to ignore specks, then press **⬤ Drag over the micrograph** and drag a
+box over the image. Every grain inside becomes an area measurement with its equivalent-circle
+diameter, so the table, summary, histogram and CSV above cover them. Grains cut by the box edge
+are left out, because their size is unknown. Calibrate the scale first for real units.
+
+**Digitize a plot** (Measure → 📈 Digitize a plot) reads data back out of a published graph.
+Type the values of two ticks on the x axis and two on the y axis (tick *log* for a logarithmic
+axis), press **📈 Click ticks and points**, click those four ticks on the plot in the order x1,
+x2, y1, y2, then click the data points. **📋 Copy CSV** gives x,y for every point; **↶ Undo
+point** and **Clear** correct mistakes. Zoom in first for accuracy.
+
 ## 5. Organizing, editing and commenting
 
 ### 5.1 Organize
@@ -267,6 +280,24 @@ colours**, or **Recolour** all text and drawing in one colour on another (high c
 pictures, for offices that insist on "a scan").
 
 ### 5.3 Comment
+
+**Peer review** (Comment → 🎓 Peer review), for refereeing a manuscript with line numbers in
+its margin. Comment as usual: highlight, strike out or add notes. Start a comment with
+**Major:** (or make it red) for a major point; everything else is a minor point.
+**📋 Copy report** (or **💾 Save report…**) gives a reviewer report ready to paste into the
+journal's form: a summary placeholder, then *Major comments* and *Minor comments* in manuscript
+order. Each comment carries the manuscript's own line numbers ("L42–45") and the text it
+refers to; a struck-out passage becomes "Delete “…”". Pages without margin line numbers use the
+page number instead.
+
+**📚 Check references** looks for references that are never cited in the text, including
+author–year citations broken across lines. **🌐 …and DOIs online** also looks up each DOI in
+the list on Crossref: DOIs Crossref does not know, and papers that were retracted, withdrawn
+or carry an expression of concern. Only the DOIs are sent. Click a finding to go to it.
+**📚 Save the reference list as BibTeX…** writes the list for Zotero (File → Import), JabRef or
+LaTeX; entries with a DOI are filled in from Crossref (unless offline mode is on), the others
+keep their printed text. Command line: `glyphbind review-report ms.pdf`,
+`glyphbind check-refs ms.pdf --online`, `glyphbind refs-bibtex ms.pdf --online`.
 
 **Articles** (Bookmarks panel → Articles): an article is a chain of boxes, column to column and
 page to page, that readers follow in order. Click a part to go to it, 🗑 to delete an article,
