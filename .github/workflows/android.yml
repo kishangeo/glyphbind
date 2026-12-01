@@ -1,0 +1,56 @@
+# Builds the Android APK (arm64, plus x86_64 for emulators) with cargo-apk and keeps it as a
+# downloadable artifact. Runs on pushes that change the code, from the Actions tab, and from the
+# release workflow (which attaches the APK to the release).
+# Signing: secrets ANDROID_KEYSTORE_BASE64 (a .jks / .keystore, base64) and
+# ANDROID_KEYSTORE_PASSWORD, alias "glyphbind". Keep that keystore safe: Android only installs an
+# update signed with the same key. Without the secrets a throwaway key is made (testing only).
+# Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+name: android
+on:
+  push:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+  workflow_call:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - name: cargo-apk
+        run: cargo install cargo-apk --locked
+      - name: Signing key
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: signing with a throwaway key (updates will not install over this APK)"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/release.keystore" -alias glyphbind -keyalg RSA -keysize 3072 -validity 10000 \
+              -storepass throwaway -keypass throwaway -dname "CN=Glyphbind test"
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=throwaway" >> "$GITHUB_ENV"
+          fi
+          echo "CARGO_APK_RELEASE_KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+      - name: Build the APK
+        run: |
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          cargo apk build --release -p glyphbind-android
+          mkdir -p dist
+          cp target/release/apk/Glyphbind.apk dist/Glyphbind-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.apk
+
