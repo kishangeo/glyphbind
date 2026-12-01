@@ -32,7 +32,7 @@ if ($iscc) {
     $inst = "dist\stage-x64"
     if (Test-Path $inst) { Remove-Item -Recurse -Force $inst }
     New-Item -ItemType Directory -Force $inst | Out-Null
-    Copy-Item target\release\glyphbind-app.exe, target\release\glyphbind.exe, assets\fonts\LICENSE-Inter.txt $inst
+    Copy-Item target\release\glyphbind-app.exe, target\release\glyphbind.exe, assets\fonts\LICENSE-Inter.txt, LICENSE $inst
     Get-ChildItem docs -Filter *.pdf | Copy-Item -Destination $inst
     & $iscc /Q "/DAppVersion=$version" "/DArch=x64" packaging\windows\glyphbind.iss
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
