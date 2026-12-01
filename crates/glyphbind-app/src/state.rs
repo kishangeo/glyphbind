@@ -1760,7 +1760,8 @@ impl GlyphbindApp {
         }
         match DocumentSession::open(&path) {
             Ok(session) => {
-                self.status_message = format!("Opened {}", path.display());
+                // Android: just the name (the app's own storage path means nothing to the user).
+                self.status_message = if cfg!(target_os = "android") { format!("Opened {}", crate::actions::display_name(&path)) } else { format!("Opened {}", path.display()) };
                 self.open_session(session);
             }
             Err(GlyphbindError::PasswordRequired) => {
