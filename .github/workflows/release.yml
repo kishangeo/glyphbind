@@ -232,7 +232,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -n 1)
           tag="${GITHUB_REF_NAME}"
           case "$tag" in v*) ;; *) tag="v$version" ;; esac
           cat > notes.md <<EOF

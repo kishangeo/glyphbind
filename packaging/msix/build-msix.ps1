@@ -17,13 +17,17 @@ param(
     [string] $PublisherDisplayName = "Kishan Tiwari",
     [string] $OutDir = "dist",
     [string] $Pfx = "",
-    [string] $PfxPassword = ""
+    [string] $PfxPassword = "",
+    # A folder with makeappx.exe / makepri.exe when the Windows SDK is not installed, e.g. the
+    # x64 folder of Microsoft's "Microsoft.Windows.SDK.BuildTools" NuGet package.
+    [string] $SdkBin = $env:WINDOWS_SDK_BIN
 )
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $root
 
 function Find-SdkTool([string] $name) {
+    if ($SdkBin -and (Test-Path (Join-Path $SdkBin $name))) { return (Join-Path $SdkBin $name) }
     $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
     $hit = Get-ChildItem $kits -Directory -Filter "10.*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending |
         ForEach-Object { Join-Path $_.FullName "x64\$name" } | Where-Object { Test-Path $_ } | Select-Object -First 1

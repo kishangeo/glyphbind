@@ -1,0 +1,7 @@
+# Files read on macOS / Linux must keep Unix line endings, whatever system commits them.
+*.sh        text eol=lf
+*.desktop   text eol=lf
+*.plist     text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+packaging/linux/*.xml text eol=lf

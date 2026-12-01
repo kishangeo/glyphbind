@@ -10,7 +10,7 @@
 # Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 set -eu
 cd "$(dirname "$0")/../.."
-VERSION=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+VERSION=$(tr -d '\r' < Cargo.toml | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -n 1)
 ARCH=$(uname -m)
 case "$ARCH" in x86_64) DEBARCH=amd64 ;; aarch64) DEBARCH=arm64 ;; *) DEBARCH=$ARCH ;; esac
 OUT=dist
