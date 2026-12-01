@@ -936,6 +936,14 @@ fn commit_click(app: &mut GlyphbindApp, page: u32, (fx, fy): Frac) {
         ClickTool::Loupe => {
             app.loupe_req = Some((page, (fx, fy)));
         }
+        ClickTool::Digitize => {
+            app.digitize_pts.push((fx, fy));
+            let n = app.digitize_pts.len();
+            app.status_message = match n {
+                1..=4 => format!("Tick {n} of 4 set — next: {}", ["second x tick", "first y tick", "second y tick", "the data points"][n - 1]),
+                _ => format!("{} data point(s)", n - 4),
+            };
+        }
         ClickTool::Corners => {
             app.corner_pts.push((fx, fy));
             let n = app.corner_pts.len();
@@ -1010,6 +1018,7 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
         ClickTool::Snapshot => {
             app.snapshot_req = Some((page, from, to));
         }
+        ClickTool::Grains => count_grains(app, page, from, to, rect),
         ClickTool::ZoomBox => {
             let (w, h) = shown_size(app, page);
             let (bw, bh) = (((to.0 - from.0).abs() as f32 * w).max(5.0), ((to.1 - from.1).abs() as f32 * h).max(5.0));
@@ -1593,4 +1602,44 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         app.select_page(current);
     }
     ui.data_mut(|d| d.insert_temp(seen_id, app.selected_page));
+}
+
+/// Counts the grains in the dragged area and adds each as an area measurement (so the
+/// table, statistics, histogram and CSV of the Measure panel cover them).
+fn count_grains(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac, rect: [f64; 4]) {
+    let Some(snap) = app.render.clone() else { return };
+    let img = match snap.render_page(page, 3.0) {
+        Ok(i) => i,
+        Err(e) => {
+            app.status_message = format!("⚠ {e}");
+            return;
+        }
+    };
+    let (w, h) = (img.width as f64, img.height as f64);
+    let (x0, x1) = ((from.0.min(to.0) * w) as usize, (from.0.max(to.0) * w).ceil() as usize);
+    let (y0, y1) = ((from.1.min(to.1) * h) as usize, (from.1.max(to.1) * h).ceil() as usize);
+    let (x1, y1) = (x1.min(img.width as usize), y1.min(img.height as usize));
+    if x1 <= x0 + 2 || y1 <= y0 + 2 {
+        return;
+    }
+    let cw = x1 - x0;
+    let mut crop = Vec::with_capacity(cw * (y1 - y0) * 4);
+    for y in y0..y1 {
+        let row = (y * img.width as usize + x0) * 4;
+        crop.extend_from_slice(&img.rgba[row..row + cw * 4]);
+    }
+    let found = glyphbind_core::measure::particles(&crop, cw, y1 - y0, app.grain_threshold, app.grain_bright, app.grain_min);
+    // Pixels → user space: the crop spans the dragged rectangle.
+    let (sx, sy) = ((rect[2] - rect[0]) / cw as f64, (rect[3] - rect[1]) / (y1 - y0) as f64);
+    for p in &found {
+        let area = p.pixels as f64 * sx * sy;
+        let (cx, cy) = (rect[0] + p.centre.0 * sx, rect[3] - p.centre.1 * sy);
+        let r = (area / std::f64::consts::PI).sqrt();
+        let points = (0..12).map(|k| {
+            let a = k as f64 * std::f64::consts::TAU / 12.0;
+            (cx + r * a.cos(), cy + r * a.sin())
+        }).collect();
+        app.measurements.push(crate::state::Measurement { page, points, area: true, size_pt: area, perimeter_pt: std::f64::consts::TAU * r });
+    }
+    app.status_message = format!("Counted {} grain(s) on page {page} (grains cut by the box edge are left out)", found.len());
 }

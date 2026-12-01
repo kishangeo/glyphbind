@@ -160,7 +160,7 @@ pub fn guess_title(doc: &Document) -> Option<String> {
     (t.len() >= 10).then_some(t)
 }
 
-fn crossref_get(url: &str) -> Result<String> {
+pub(crate) fn crossref_get(url: &str) -> Result<String> {
     crate::net::allowed("looking up the reference on Crossref")?;
     ureq::get(url)
         .header("User-Agent", "Glyphbind/0.1 (desktop PDF editor)")

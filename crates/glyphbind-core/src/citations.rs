@@ -128,13 +128,19 @@ pub fn reference_list(doc: &Document) -> References {
     let start_top = pages[(hp - 1) as usize].1[hi].bbox[3];
     // Lines after the heading, without running headers and footers (top / bottom 6 % of a page).
     let band = |p: u32| crate::inspect::page_box(doc, doc.get_pages()[&p], b"MediaBox").map_or((0.0, 792.0), |b| (b[1] + (b[3] - b[1]) * 0.06, b[3] - (b[3] - b[1]) * 0.06));
+    // A manuscript's margin line numbers are not reference numbers.
+    let margin: std::collections::HashMap<u32, Vec<f64>> =
+        pages.iter().filter(|(p, _)| *p >= hp).map(|(p, _)| (*p, crate::peerreview::line_numbers(doc, *p).into_iter().map(|n| n.1).collect())).collect();
+    let is_line_number = |p: u32, l: &TextLine| {
+        l.text.chars().all(|c| c.is_ascii_digit()) && margin.get(&p).is_some_and(|ys| ys.iter().any(|y| (y - (l.bbox[1] + l.bbox[3]) / 2.0).abs() < 1.0))
+    };
     let body: Vec<(u32, &TextLine)> = pages
         .iter()
         .filter(|(p, _)| *p >= hp)
         .flat_map(|(p, lines)| lines.iter().enumerate().filter(move |(i, _)| *p > hp || *i > hi).map(move |(_, l)| (*p, l)))
         .filter(|(p, l)| {
             let (lo, hi) = band(*p);
-            l.bbox[1] > lo && l.bbox[3] < hi
+            l.bbox[1] > lo && l.bbox[3] < hi && !is_line_number(*p, l)
         })
         .collect();
     if body.is_empty() {
@@ -171,9 +177,19 @@ pub fn reference_list(doc: &Document) -> References {
         // Author–year: entries start at the column's left edge, continuation lines are indented.
         let mid = |p: u32| crate::inspect::page_box(doc, doc.get_pages()[&p], b"MediaBox").map_or(300.0, |b| (b[0] + b[2]) / 2.0);
         let col_left = |p: u32, x: f64| body.iter().filter(|(q, l)| *q == p && (l.bbox[0] < mid(p)) == (x < mid(p))).map(|(_, l)| l.bbox[0]).fold(f64::MAX, f64::min);
+        // An entry starts "Surname, A." / "Le Bas, M.J." / "SMITH J."; lists without hanging
+        // indents (manuscripts) are told apart by that alone.
+        let author_start = regex::Regex::new(r"^[A-Z][\p{L}'’-]+(?:\s+[\p{L}'’-]+){0,2},?\s+(?:[A-Z]\.|[A-Z][a-z]?\.?-?[A-Z]?\.)").unwrap();
+        let strict = body.iter().filter(|(_, l)| author_start.is_match(l.text.trim())).count() >= 3;
         for (p, l) in &body {
+            // The list ends at the figure captions or an appendix that may follow it.
+            let t = l.text.trim().to_lowercase();
+            if ["figure captions", "list of figures", "list of tables", "table captions", "appendix", "supplementary"].iter().any(|h| t.starts_with(h)) {
+                break;
+            }
             let left = col_left(*p, l.bbox[0]);
-            let starts = (l.bbox[0] - left).abs() < 2.5 && l.text.chars().next().is_some_and(|c| c.is_uppercase());
+            let at_left = (l.bbox[0] - left).abs() < 2.5 && l.text.chars().next().is_some_and(|c| c.is_uppercase());
+            let starts = at_left && (!strict || author_start.is_match(l.text.trim()));
             if starts || entries.is_empty() {
                 entries.push(Reference { number: None, author: first_surname(&l.text), year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
             } else {

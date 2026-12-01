@@ -216,6 +216,42 @@ fn thumbnail_menu_copies_and_pastes_a_page() {
 }
 
 #[test]
+fn digitizer_turns_clicks_into_values() {
+    let mut h = Harness::new();
+    h.open_paper("d.pdf", &["Plot"]);
+    h.app.click_tool = ClickTool::Digitize;
+    h.app.digitize_vals = ["0".into(), "10".into(), "0".into(), "100".into()];
+    // Ticks: x 0 at 100 pt, x 10 at 300 pt; y 0 at 650 pt, y 100 at 750 pt. Point (200, 700).
+    for (x, y) in [(100.0, 650.0), (300.0, 650.0), (60.0, 650.0), (60.0, 750.0), (200.0, 700.0)] {
+        let p = h.screen_of(x, y);
+        h.click(p);
+        // Half a second (egui advances 1/60 s a frame), so clicks are not double-clicks.
+        for _ in 0..30 {
+            h.frame();
+        }
+    }
+    assert_eq!(h.app.digitize_pts.len(), 5, "{:?}", h.app.status_message);
+    let p = &h.app.digitize_pts;
+    let ax = glyphbind_core::measure::Axis { a: (p[0].0, 0.0), b: (p[1].0, 10.0), log: false };
+    let ay = glyphbind_core::measure::Axis { a: (p[2].1, 0.0), b: (p[3].1, 100.0), log: false };
+    assert!((ax.value(p[4].0) - 5.0).abs() < 0.2 && (ay.value(p[4].1) - 50.0).abs() < 2.0, "{p:?}");
+}
+
+#[test]
+fn grains_are_counted_in_a_dragged_area() {
+    let mut h = Harness::new();
+    h.open_paper("g.pdf", &["oooo oooo oooo"]);
+    h.app.click_tool = ClickTool::Grains;
+    h.app.grain_min = 4;
+    // The text block starts 10 % from the top-left (14 pt): a box well around it.
+    let (a, b) = (h.screen_of(30.0, 800.0), h.screen_of(300.0, 700.0));
+    h.drag(a, b);
+    let n = h.app.measurements.len();
+    assert!(n >= 10, "{n} grains · {:?}", h.app.status_message);
+    assert!(h.app.measurements.iter().all(|m| m.area && m.size_pt > 0.0));
+}
+
+#[test]
 fn a_rail_tool_is_pinned_to_the_toolbar_and_works_from_there() {
     let mut h = Harness::new();
     h.open_paper("c.pdf", &["Text"]);

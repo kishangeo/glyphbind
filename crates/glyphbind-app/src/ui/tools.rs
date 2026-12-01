@@ -1007,7 +1007,58 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
     super::more::edit(ui, app);
 }
 
+/// Peer review: the reviewer report from the comments (with the manuscript's line numbers)
+/// and the reference-list check.
+fn peer_review(ui: &mut Ui, app: &mut GlyphbindApp) {
+    use glyphbind_core::peerreview;
+    hint(ui, app, "Comment the manuscript as usual; start a comment with \"Major:\" (or make it red) for a major point. The report gives each comment its line numbers (L42–45).");
+    let report = |app: &GlyphbindApp| app.session.as_ref().map(|s| peerreview::reviewer_report(&s.document, &actions::stem(app)));
+    ui.columns(2, |c| {
+        if wide(&mut c[0], "📋 Copy report").on_hover_text("Major and minor comments with line numbers, ready to paste into the journal's form").clicked() {
+            if let Some(r) = report(app) {
+                c[0].ctx().copy_text(r);
+                app.status_message = "Copied the reviewer report".into();
+            }
+        }
+        if wide(&mut c[1], "💾 Save report…").clicked() {
+            if let Some(r) = report(app) {
+                let name = format!("{}_review.txt", actions::stem(app));
+                if let Some(path) = crate::dialog::FileDialog::new().add_filter("Text", &["txt"]).set_file_name(&name).save_file() {
+                    app.status_message = match std::fs::write(&path, r) {
+                        Ok(()) => format!("Saved {}", path.display()),
+                        Err(e) => format!("⚠ {e}"),
+                    };
+                }
+            }
+        }
+    });
+    let check = |ui: &Ui, app: &mut GlyphbindApp, online: bool| {
+        let Some(doc) = app.session.as_ref().map(|s| s.document.clone()) else { return };
+        app.ref_issues = None;
+        app.spawn_job(ui.ctx(), "Checking the references", move || JobResult::RefCheck(peerreview::check_references(&doc, online).map_err(|e| e.to_string())));
+    };
+    ui.columns(2, |c| {
+        if wide(&mut c[0], "📚 Check references").on_hover_text("References never cited in the text (no internet)").clicked() {
+            check(&c[0], app, false);
+        }
+        if wide(&mut c[1], "🌐 …and DOIs online").on_hover_text("Also looks every DOI up on Crossref: unknown DOIs and retracted papers. Only the DOIs are sent.").clicked() {
+            check(&c[1], app, true);
+        }
+    });
+    if let Some(issues) = app.ref_issues.clone() {
+        if issues.is_empty() {
+            ui.label("✔ No problems found in the reference list.");
+        }
+        for i in issues {
+            if ui.link(format!("p. {} · {}: {}", i.page, i.what, i.problem)).on_hover_text("Go to the reference").clicked() {
+                app.select_page(i.page);
+            }
+        }
+    }
+}
+
 fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
+    egui::CollapsingHeader::new(RichText::new("🎓 Peer review").strong()).id_salt("peer_review").show(ui, |ui| peer_review(ui, app));
     let open = std::mem::take(&mut app.spell_open).then_some(true);
     egui::CollapsingHeader::new(RichText::new("✓ Spelling").strong()).open(open).show(ui, |ui| spelling(ui, app));
     section(ui, "Text");
@@ -2496,6 +2547,62 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     }
 }
 
+/// Grain counting on a micrograph: threshold, then drag over the image.
+fn grains_section(ui: &mut Ui, app: &mut GlyphbindApp) {
+    egui::CollapsingHeader::new(RichText::new("⬤ Count grains").strong()).id_salt("grains").show(ui, |ui| {
+        hint(ui, app, "Grains darker (or lighter) than the threshold are counted in the area you drag; each becomes an area measurement with its equivalent diameter. Calibrate the scale first for real units.");
+        ui.horizontal(|ui| {
+            ui.label("Threshold");
+            ui.add(egui::Slider::new(&mut app.grain_threshold, 1..=254));
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut app.grain_bright, "Grains are lighter");
+            ui.label("Smallest");
+            ui.add(egui::DragValue::new(&mut app.grain_min).range(1..=100_000).suffix(" px"));
+        });
+        click_tool_button(ui, app, ClickTool::Grains, "⬤ Drag over the micrograph");
+    });
+}
+
+/// Plot digitizer: four axis ticks, then data points, out as CSV.
+fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
+    use glyphbind_core::measure::{digitize_csv, Axis};
+    egui::CollapsingHeader::new(RichText::new("📈 Digitize a plot").strong()).id_salt("digitize").show(ui, |ui| {
+        hint(ui, app, "Type the values of two x-axis ticks and two y-axis ticks, click those four ticks on the plot (x1, x2, y1, y2), then click the data points.");
+        egui::Grid::new("digitize_ticks").num_columns(4).show(ui, |ui| {
+            for (i, name) in ["x1", "x2", "y1", "y2"].iter().enumerate() {
+                ui.label(*name);
+                ui.add(egui::TextEdit::singleline(&mut app.digitize_vals[i]).desired_width(60.0));
+                if i % 2 == 1 {
+                    ui.checkbox(&mut app.digitize_log[i / 2], "log");
+                    ui.end_row();
+                }
+            }
+        });
+        click_tool_button(ui, app, ClickTool::Digitize, "📈 Click ticks and points");
+        let n = app.digitize_pts.len();
+        ui.label(if n < 4 { format!("{n} of 4 ticks clicked") } else { format!("4 ticks, {} data point(s)", n - 4) });
+        let vals: Vec<Option<f64>> = app.digitize_vals.iter().map(|v| v.trim().parse().ok()).collect();
+        let ready = n > 4 && vals.iter().all(Option::is_some);
+        ui.horizontal(|ui| {
+            if ui.add_enabled(ready, egui::Button::new("📋 Copy CSV")).on_hover_text("x,y for every data point").clicked() {
+                let p = &app.digitize_pts;
+                let v: Vec<f64> = vals.iter().map(|v| v.unwrap_or(0.0)).collect();
+                let x = Axis { a: (p[0].0, v[0]), b: (p[1].0, v[1]), log: app.digitize_log[0] };
+                let y = Axis { a: (p[2].1, v[2]), b: (p[3].1, v[3]), log: app.digitize_log[1] };
+                ui.ctx().copy_text(digitize_csv(&x, &y, &p[4..], ("x", "y")));
+                app.status_message = format!("Copied {} point(s) as CSV", p.len() - 4);
+            }
+            if ui.add_enabled(n > 0, egui::Button::new("↶ Undo point")).clicked() {
+                app.digitize_pts.pop();
+            }
+            if ui.add_enabled(n > 0, egui::Button::new("Clear")).clicked() {
+                app.digitize_pts.clear();
+            }
+        });
+    });
+}
+
 fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     use glyphbind_core::measure::{fmt, parse_length, stats};
     section(ui, "Measure");
@@ -2573,6 +2680,8 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         click_tool_button(&mut c[0], app, ClickTool::Measure, "📏 Length");
         click_tool_button(&mut c[1], app, ClickTool::MeasureArea, "⬟ Area");
     });
+    grains_section(ui, app);
+    digitizer_section(ui, app);
     if app.measurements.is_empty() {
         return;
     }

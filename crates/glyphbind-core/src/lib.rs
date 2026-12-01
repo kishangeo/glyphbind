@@ -38,6 +38,7 @@ pub mod office;
 pub mod outline;
 pub mod pages;
 pub mod pagetools;
+pub mod peerreview;
 pub mod perspective;
 pub mod patterns;
 pub mod pixels;

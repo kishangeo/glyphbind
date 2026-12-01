@@ -112,9 +112,111 @@ pub fn fmt(v: f64) -> String {
     }
 }
 
+/// One axis of a plot for digitizing: two known ticks (page coordinate, value), linear or
+/// logarithmic.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Axis {
+    pub a: (f64, f64),
+    pub b: (f64, f64),
+    pub log: bool,
+}
+
+impl Axis {
+    /// The value at page coordinate `p` along this axis.
+    pub fn value(&self, p: f64) -> f64 {
+        let f = |v: f64| if self.log { v.log10() } else { v };
+        let t = (p - self.a.0) / (self.b.0 - self.a.0);
+        let v = f(self.a.1) + t * (f(self.b.1) - f(self.a.1));
+        if self.log { 10f64.powf(v) } else { v }
+    }
+}
+
+/// Data points read off a plot: page points → (x, y) values, as CSV with a header.
+pub fn digitize_csv(x: &Axis, y: &Axis, points: &[(f64, f64)], names: (&str, &str)) -> String {
+    let mut out = format!("{},{}\n", names.0, names.1);
+    for p in points {
+        out.push_str(&format!("{},{}\n", x.value(p.0), y.value(p.1)));
+    }
+    out
+}
+
+/// One grain or particle found on an image.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Particle {
+    /// Area in image pixels and its centre (pixels).
+    pub pixels: usize,
+    pub centre: (f64, f64),
+}
+
+/// Counts grains in an RGBA image: pixels darker (or, with `bright`, lighter) than
+/// `threshold` (0–255 grey) joined 8-connected; specks under `min_pixels` and grains touching
+/// the edge (cut off, so their size is unknown) are left out.
+pub fn particles(rgba: &[u8], width: usize, height: usize, threshold: u8, bright: bool, min_pixels: usize) -> Vec<Particle> {
+    let on: Vec<bool> = rgba
+        .chunks_exact(4)
+        .map(|p| {
+            let g = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) as u8;
+            if bright { g > threshold } else { g < threshold }
+        })
+        .collect();
+    let mut seen = vec![false; on.len()];
+    let mut out = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..on.len() {
+        if !on[start] || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        stack.push(start);
+        let (mut n, mut sx, mut sy, mut edge) = (0usize, 0f64, 0f64, false);
+        while let Some(i) = stack.pop() {
+            let (x, y) = (i % width, i / width);
+            n += 1;
+            sx += x as f64;
+            sy += y as f64;
+            edge |= x == 0 || y == 0 || x + 1 == width || y + 1 == height;
+            for dy in -1i64..=1 {
+                for dx in -1i64..=1 {
+                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+                    if nx < 0 || ny < 0 || nx >= width as i64 || ny >= height as i64 {
+                        continue;
+                    }
+                    let j = ny as usize * width + nx as usize;
+                    if on[j] && !seen[j] {
+                        seen[j] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        if n >= min_pixels && !edge {
+            out.push(Particle { pixels: n, centre: (sx / n as f64, sy / n as f64) });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn digitizer_and_particles() {
+        let x = Axis { a: (100.0, 0.0), b: (300.0, 10.0), log: false };
+        let y = Axis { a: (100.0, 1.0), b: (300.0, 1000.0), log: true };
+        assert!((x.value(200.0) - 5.0).abs() < 1e-9);
+        assert!((y.value(166.666_666_666_7) - 10.0).abs() < 1e-6);
+        assert_eq!(digitize_csv(&x, &y, &[(100.0, 100.0)], ("x", "y")), "x,y\n0,1\n");
+
+        // 10 × 10 white image: one dark 2 × 2 grain inside, one touching the edge.
+        let (w, h) = (10, 10);
+        let mut img = vec![255u8; w * h * 4];
+        for (x, y) in [(4, 4), (5, 4), (4, 5), (5, 5), (0, 8)] {
+            img[(y * w + x) * 4..(y * w + x) * 4 + 3].fill(0);
+        }
+        let p = particles(&img, w, h, 128, false, 1);
+        assert_eq!(p, vec![Particle { pixels: 4, centre: (4.5, 4.5) }]);
+    }
 
     #[test]
     fn scale_lengths_areas_and_stats() {

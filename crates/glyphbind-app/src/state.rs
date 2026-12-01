@@ -235,12 +235,16 @@ pub enum ClickTool {
     ZoomBox,
     /// Drag over the area to print (Acrobat's Print → Selected area).
     PrintArea,
+    /// Plot digitizer: two x ticks, two y ticks, then the data points.
+    Digitize,
+    /// Drag over a micrograph to count its grains.
+    Grains,
 }
 
 impl ClickTool {
     /// Tools placed with a click; the rest are dragged.
     pub fn is_click(self) -> bool {
-        matches!(self, ClickTool::AddText | ClickTool::Note | ClickTool::AttachFile | ClickTool::Loupe | ClickTool::FreeText | ClickTool::Stamp | ClickTool::Mark | ClickTool::Corners | ClickTool::Caret | ClickTool::Polygon | ClickTool::PolyLine | ClickTool::Cloud | ClickTool::MeasureArea)
+        matches!(self, ClickTool::AddText | ClickTool::Note | ClickTool::AttachFile | ClickTool::Loupe | ClickTool::FreeText | ClickTool::Stamp | ClickTool::Mark | ClickTool::Corners | ClickTool::Caret | ClickTool::Polygon | ClickTool::PolyLine | ClickTool::Cloud | ClickTool::MeasureArea | ClickTool::Digitize)
     }
 
     pub fn prompt(self) -> &'static str {
@@ -272,6 +276,8 @@ impl ClickTool {
             ClickTool::SignatureField => "Drag out the signature field",
             ClickTool::ZoomBox => "Drag a box around what to zoom into",
             ClickTool::PrintArea => "Drag over the area to print",
+            ClickTool::Digitize => "Click two x-axis ticks, two y-axis ticks, then the data points",
+            ClickTool::Grains => "Drag over the micrograph to count its grains",
             ClickTool::Loupe => "Click a spot to magnify it; the loupe window shows it rendered sharp",
             ClickTool::Article => "Drag a box around each part of the article, in reading order, then Finish",
             ClickTool::EraseInk => "Drag across a drawing to erase that part of it",
@@ -433,6 +439,8 @@ pub enum JobResult {
     AltDrafts(Result<Vec<(lopdf::ObjectId, String)>, String>),
     /// The loupe's sharp picture (RGB), or why it failed.
     Loupe(Result<(u32, u32, Vec<u8>), String>),
+    /// Reference-list check (peer review).
+    RefCheck(Result<Vec<glyphbind_core::peerreview::RefIssue>, String>),
     /// Scale bars found on a page.
     ScaleBars(u32, Result<Vec<glyphbind_core::scalebar::ScaleBar>, String>),
     /// A copy saved with long-term validation data, and what went into it.
@@ -508,6 +516,17 @@ pub struct GlyphbindApp {
     pub grid_scale: f32,
     /// Pages cut or copied from the thumbnails (right-click), for Paste.
     pub page_clipboard: Option<lopdf::Document>,
+    /// Peer review: the last reference check's findings.
+    pub ref_issues: Option<Vec<glyphbind_core::peerreview::RefIssue>>,
+    /// Plot digitizer: clicked points (user space; the first four are the axis ticks), the
+    /// tick values typed (x1, x2, y1, y2) and logarithmic x / y.
+    pub digitize_pts: Vec<(f64, f64)>,
+    pub digitize_vals: [String; 4],
+    pub digitize_log: [bool; 2],
+    /// Grain counting: grey threshold, grains lighter than the background, smallest grain (px).
+    pub grain_threshold: u8,
+    pub grain_bright: bool,
+    pub grain_min: usize,
     pub active_tab: usize,
     pub overview: Option<DocumentOverview>,
     pub selected_page: u32,
@@ -938,6 +957,13 @@ impl GlyphbindApp {
             md_links: true,
             grid_scale: 1.0,
             page_clipboard: None,
+            ref_issues: None,
+            digitize_pts: Vec::new(),
+            digitize_vals: Default::default(),
+            digitize_log: [false; 2],
+            grain_threshold: 100,
+            grain_bright: false,
+            grain_min: 20,
             active_tab: 0,
             overview: None,
             selected_page: 1,
@@ -1880,6 +1906,13 @@ impl GlyphbindApp {
                     self.batch_result = items;
                 }
                 JobResult::Scanned(Err(e), _) => self.status_message = format!("⚠ Scan: {e}"),
+                JobResult::RefCheck(r) => match r {
+                    Ok(v) => {
+                        self.status_message = if v.is_empty() { "References: no problems found".into() } else { format!("References: {} problem(s)", v.len()) };
+                        self.ref_issues = Some(v);
+                    }
+                    Err(e) => self.status_message = format!("⚠ {e}"),
+                },
                 JobResult::Deskew(angles) => {
                     let fix: Vec<(u32, f64)> = angles.into_iter().filter(|(_, a)| a.abs() >= 0.15).collect();
                     if fix.is_empty() {

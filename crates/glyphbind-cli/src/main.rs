@@ -571,6 +571,22 @@ enum Commands {
     Discard { input: PathBuf, output: PathBuf },
     /// Transparency on each page (what the flattener would flatten), as JSON
     Transparency { input: PathBuf },
+    /// Peer review: a reviewer report from the comments in a manuscript, each tied to its
+    /// margin line numbers ("L42–45"); comments starting "Major" (or red) are major points
+    ReviewReport { input: PathBuf },
+    /// Peer review: references never cited; with --online also DOIs Crossref does not know
+    /// and retracted papers (only the DOIs are sent)
+    CheckRefs {
+        input: PathBuf,
+        #[arg(long)]
+        online: bool,
+    },
+    /// Margin line numbers found on a page, as JSON
+    LineNumbers {
+        input: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+    },
     /// Watch a folder: every PDF that lands in it is run through the steps (a recipe file or
     /// a ready-made action) into --out-dir, once it has finished copying. Ctrl+C stops;
     /// --once processes what is there and exits.
@@ -2206,6 +2222,21 @@ fn run(cli: Cli) -> Res {
             let n = glyphbind_core::acrotools::remove_covered_images(&mut s.document)?;
             s.save_as(&output)?;
             println!("Discarded {} thumbnail(s), {} alternate image(s), {} object data, {} hidden picture(s).", r.thumbnails, r.alternate_images, r.object_data, n);
+        }
+        Commands::ReviewReport { input } => {
+            let s = open(&input)?;
+            let title = input.file_stem().map(|t| t.to_string_lossy().into_owned()).unwrap_or_default();
+            print!("{}", glyphbind_core::peerreview::reviewer_report(&s.document, &title));
+        }
+        Commands::CheckRefs { input, online } => {
+            let s = open(&input)?;
+            for i in glyphbind_core::peerreview::check_references(&s.document, online)? {
+                println!("{} (p. {}): {}", i.what, i.page, i.problem);
+            }
+        }
+        Commands::LineNumbers { input, page } => {
+            let s = open(&input)?;
+            println!("{}", serde_json::to_string(&glyphbind_core::peerreview::line_numbers(&s.document, page))?);
         }
         Commands::Transparency { input } => {
             let s = open(&input)?;
