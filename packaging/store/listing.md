@@ -72,7 +72,7 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
-First release of Glyphbind.
+A layout for phones and narrow windows: one-column start screen, full-width tool panels, and on Android the app stays clear of the status and navigation bars. Clearer file browser on Android.
 
 ## Product features
 
