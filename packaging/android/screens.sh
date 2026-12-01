@@ -21,15 +21,22 @@ adb shell wm density >> "$OUT/screen-size.txt"
 shot() {
   adb exec-out screencap -p > "$OUT/$1.png"
 }
+# The emulator draws in software (no graphics card): no "isn't responding" dialogs over the
+# screenshots, and time for the app to start.
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell settings put global anr_show_background 0 || true
 adb shell am start -n "$PKG/android.app.NativeActivity"
-sleep 25
+sleep 45
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
+sleep 2
 shot 01-start
 n=3
 if [ -n "$TAPS" ]; then
   echo "$TAPS" | tr ';' '\n' | while IFS=, read -r x y; do
     [ -n "$x" ] || continue
     adb shell input tap "$x" "$y"
-    sleep 6
+    sleep 12
+    adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
     shot "$(printf '%02d' "$n")-after-tap-$x-$y"
     n=$((n + 1))
   done
