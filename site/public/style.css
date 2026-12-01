@@ -234,3 +234,15 @@ img.zoomable:focus-visible { outline: 2px solid var(--accent); outline-offset: 3
 .doc ul { padding-left: 1.2rem; }
 .doc li { margin: 0.35rem 0; color: var(--muted); }
 .doc li strong { color: var(--text); }
+
+/* Version line under the download button, and the release notes. */
+.version-line { color: var(--muted); font-size: 0.92rem; margin-top: 0.4rem; }
+.release { border-top: 1px solid var(--line); padding: 22px 0 6px; display: grid; grid-template-columns: 220px 1fr; gap: 8px 32px; }
+.release header { display: flex; flex-direction: column; gap: 4px; }
+.release h3 { font-size: 1.25rem; margin: 0; display: flex; align-items: center; gap: 10px; }
+.release time { color: var(--muted); font-size: 0.92rem; }
+.release ul { margin: 0; padding-left: 1.1rem; }
+.release li { color: var(--muted); margin: 0.3rem 0; }
+.release.latest li { color: var(--text); }
+.tag { font-size: 0.72rem; font-weight: 600; color: var(--accent-ink); background: var(--accent); border-radius: 5px; padding: 2px 7px; }
+@media (max-width: 720px) { .release { grid-template-columns: 1fr; } }

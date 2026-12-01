@@ -233,8 +233,14 @@ jobs:
           version=$(tr -d '\r' < Cargo.toml | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -n 1)
           tag="${GITHUB_REF_NAME}"
           case "$tag" in v*) ;; *) tag="v$version" ;; esac
+          # What changed: this version's section of CHANGELOG.md.
+          tr -d '\r' < CHANGELOG.md | awk -v v="$version" '/^## /{p = (index($0, "## " v " ") == 1); next} p' > changes.md
           cat > notes.md <<EOF
-          Glyphbind $version
+          ## What's new in $version
+
+          $(cat changes.md)
+
+          ## Downloads
 
           | System | Download |
           |---|---|

@@ -1,0 +1,22 @@
+# Release notes
+
+Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
+"Release notes" section and the GitHub release page are made from this file.
+
+## 0.1.1 - 2026-12-01
+
+- Phones and narrow windows get their own layout: a one-column start screen, tool panels across the whole width with Show page to look at the document, and a toolbar that scrolls sideways.
+- Android: the app stays clear of the status bar and the navigation bar or tablet taskbar.
+- Android: the file browser is a clear, full-width list; long folder paths no longer push it off the screen.
+- Windows: the window can be made as small as 360 x 480.
+
+## 0.1.0 - 2026-12-01
+
+- First release, for Windows (x64 and ARM64), macOS (Apple Silicon and Intel), Linux (x86_64 and ARM64) and Android.
+- Read, comment, edit and organise PDFs; forms and certificate signatures with time stamps; redaction with an audit report and Bates numbers.
+- OCR with Tesseract, accessibility tagging and checks, PDF/A, PDF/X and PDF/E, preflight and print checks.
+- Compare versions, search a whole folder of PDFs, references from DOIs, measurement on micrographs, LaTeX SyncTeX.
+- Command palette (Ctrl+K), a built-in searchable user manual, and a command-line tool with the same engine.
+- Works offline: no account, no telemetry.

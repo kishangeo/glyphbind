@@ -59,6 +59,7 @@
         <a href="#gallery">Screenshots</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
+        <a href="#releases">Release notes</a>
         <a data-link="repo" href="#">GitHub</a>
         <a class="nav-cta" href="#download">Download</a>
       </nav>
@@ -76,6 +77,9 @@
           <a class="btn btn-ghost" href="#features">See every feature</a>
         </div>
         <p id="primary-note" class="note"></p>
+        <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
+        <p class="version-line">Version 0.1.1, 1 December 2026. <a href="#releases">What's new</a></p>
+        <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
         <img src="/assets/shots/reading.webp" width="1376" height="899" alt="Glyphbind showing the user manual in dark mode, with page thumbnails on the left and the section path in the status bar" fetchpriority="high">
@@ -319,6 +323,33 @@
 <span class="prompt">$</span> glyphbind bates exhibits.pdf stamped.pdf --prefix EXH-
 <span class="prompt">$</span> glyphbind watch inbox/ --recipe intake.txt --out-dir done/</pre>
       </div>
+    </section>
+
+    <!-- Release notes, written by site/build.mjs from CHANGELOG.md. -->
+    <section id="releases" class="wrap section">
+      <h2 class="reveal">Release notes</h2>
+      <!-- RELEASES:start -->
+      <article class="release latest reveal">
+        <header><h3>0.1.1 <span class="tag">Latest</span></h3><time datetime="2026-12-01">1 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.1.1">Downloads for 0.1.1</a></header>
+        <ul>
+          <li>Phones and narrow windows get their own layout: a one-column start screen, tool panels across the whole width with Show page to look at the document, and a toolbar that scrolls sideways.</li>
+          <li>Android: the app stays clear of the status bar and the navigation bar or tablet taskbar.</li>
+          <li>Android: the file browser is a clear, full-width list; long folder paths no longer push it off the screen.</li>
+          <li>Windows: the window can be made as small as 360 x 480.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.1.0</h3><time datetime="2026-12-01">1 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.1.0">Downloads for 0.1.0</a></header>
+        <ul>
+          <li>First release, for Windows (x64 and ARM64), macOS (Apple Silicon and Intel), Linux (x86_64 and ARM64) and Android.</li>
+          <li>Read, comment, edit and organise PDFs; forms and certificate signatures with time stamps; redaction with an audit report and Bates numbers.</li>
+          <li>OCR with Tesseract, accessibility tagging and checks, PDF/A, PDF/X and PDF/E, preflight and print checks.</li>
+          <li>Compare versions, search a whole folder of PDFs, references from DOIs, measurement on micrographs, LaTeX SyncTeX.</li>
+          <li>Command palette (Ctrl+K), a built-in searchable user manual, and a command-line tool with the same engine.</li>
+          <li>Works offline: no account, no telemetry.</li>
+        </ul>
+      </article>
+      <!-- RELEASES:end -->
     </section>
 
     <!-- Download. -->
