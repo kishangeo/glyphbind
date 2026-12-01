@@ -59,7 +59,9 @@ jobs:
           export ANDROID_HOME="$ANDROID_SDK_ROOT"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
           # No build-machine paths in the library (panic locations): they are remapped.
-          export CARGO_ENCODED_RUSTFLAGS=$(printf '%s\x1f' "--remap-path-prefix=$GITHUB_WORKSPACE=/src" "--remap-path-prefix=$HOME/.cargo=/cargo" "--remap-path-prefix=$HOME/.rustup=/rustup" | sed 's/\x1f$//')
+          # Packed relocations (Android's APS2 format, API 23+; RELR would need API 28 and
+          # min_sdk is 26) shrink .rela.dyn.
+          export CARGO_ENCODED_RUSTFLAGS=$(printf '%s\x1f' "-Clink-arg=-Wl,--pack-dyn-relocs=android" "--remap-path-prefix=$GITHUB_WORKSPACE=/src" "--remap-path-prefix=$HOME/.cargo=/cargo" "--remap-path-prefix=$HOME/.rustup=/rustup" | sed 's/\x1f$//')
           ABIS="${{ inputs.abis || 'aarch64-linux-android' }}"
           # cargo-apk takes one --target; without it, it builds every build_targets entry of the
           # crate's metadata (ARM64 and x86_64).
