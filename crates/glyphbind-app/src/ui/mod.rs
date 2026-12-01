@@ -328,6 +328,10 @@ pub fn statusbar(ctx: &Context, app: &mut GlyphbindApp) {
                 let Some(ov) = &app.overview else { return };
                 let muted = theme::muted(app.dark);
                 ui.label(RichText::new(format!("{:.0}%", app.zoom * 100.0)).small().color(muted));
+                // A phone has room for the message and the zoom only: the rest drew over the message.
+                if compact(ui.ctx()) {
+                    return;
+                }
                 ui.separator();
                 if let Some(p) = ov.pages.get(app.selected_page as usize - 1) {
                     let (w, h) = if p.rotation % 180 == 90 { (p.height_pt, p.width_pt) } else { (p.width_pt, p.height_pt) };
