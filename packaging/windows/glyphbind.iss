@@ -31,6 +31,9 @@ AppVersion={#AppVersion}
 AppVerName=Glyphbind {#AppVersion}
 AppPublisher=Kishan Tiwari
 AppContact=kishantiwari@iitkgp.ac.in
+AppPublisherURL=https://glyphbind.vercel.app/
+AppSupportURL=https://github.com/kishangeo/glyphbind/issues
+AppUpdatesURL=https://github.com/kishangeo/glyphbind/releases
 DefaultDirName={autopf}\Glyphbind
 DefaultGroupName=Glyphbind
 DisableProgramGroupPage=yes
@@ -111,4 +114,30 @@ begin
   end;
   if RegQueryStringValue(Root, Key, 'Path', Old) then
     Result := Pos(';' + Uppercase(ExpandConstant('{app}')) + ';', ';' + Uppercase(Old) + ';') = 0;
+end;
+
+{ Uninstall: take this folder out of PATH again (user or machine, as installed). }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Old, Dir: string;
+  Root: Integer;
+  Key: string;
+  P: Integer;
+begin
+  if CurUninstallStep <> usPostUninstall then exit;
+  if IsAdminInstallMode then begin
+    Root := HKEY_LOCAL_MACHINE;
+    Key := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+  end else begin
+    Root := HKEY_CURRENT_USER;
+    Key := 'Environment';
+  end;
+  if not RegQueryStringValue(Root, Key, 'Path', Old) then exit;
+  Dir := ';' + Uppercase(ExpandConstant('{app}')) + ';';
+  Old := ';' + Old + ';';
+  P := Pos(Dir, Uppercase(Old));
+  if P = 0 then exit;
+  Delete(Old, P, Length(Dir) - 1);
+  Old := Copy(Old, 2, Length(Old) - 2);
+  RegWriteExpandStringValue(Root, Key, 'Path', Old);
 end;
