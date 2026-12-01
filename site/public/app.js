@@ -9,6 +9,24 @@
   const gh = "https://github.com/" + repo;
   const latest = (name) => gh + "/releases/latest/download/" + encodeURIComponent(name);
 
+  // Narrow screens: the menu button opens and closes the links; following one closes it.
+  const menuBtn = document.querySelector(".menu-btn");
+  const nav = document.getElementById("main-nav");
+  if (menuBtn && nav) {
+    menuBtn.addEventListener("click", () => {
+      const open = nav.classList.toggle("open");
+      menuBtn.setAttribute("aria-expanded", String(open));
+      menuBtn.textContent = open ? "Close" : "Menu";
+    });
+    nav.addEventListener("click", (e) => {
+      if (e.target.tagName === "A" && nav.classList.contains("open")) {
+        nav.classList.remove("open");
+        menuBtn.setAttribute("aria-expanded", "false");
+        menuBtn.textContent = "Menu";
+      }
+    });
+  }
+
   // Downloads.
   if (!repo) document.getElementById("no-repo").hidden = false;
   document.querySelectorAll("[data-asset]").forEach((a) => {
