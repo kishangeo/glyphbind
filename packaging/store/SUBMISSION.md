@@ -92,6 +92,11 @@ Partner Center → the app → **Start your submission**, then each page:
 > The internetClient capability is used only when the user asks for: a DOI look-up (Crossref),
 > a signature time stamp, a certificate revocation check, an OCR language download, or saving a
 > web page as PDF. Offline mode (start screen) disables all network access.
+> Process launches (reported by the optional "Blocked executables" test): PowerShell runs the
+> built-in Windows voices for Read aloud (System.Speech); cmd starts the user's own text editor
+> for LaTeX inverse search (Ctrl+click), with the command line the user sets; reg is only used
+> by "Add to Open with", which is hidden in the Store package (the manifest declares PDF files
+> instead). Nothing is launched without a user action.
 
 **Restricted capability: runFullTrust** — when Partner Center asks why (paste):
 
