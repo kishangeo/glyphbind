@@ -88,6 +88,18 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
             (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
         ]
         .into();
+        // Touch screens (Android): controls about a fingertip high, a little more space between
+        // them, and slightly larger text.
+        if cfg!(target_os = "android") {
+            s.spacing.interact_size.y = 40.0;
+            s.spacing.button_padding = egui::vec2(12.0, 9.0);
+            s.spacing.item_spacing = egui::vec2(10.0, 9.0);
+            s.spacing.icon_width = 20.0;
+            s.spacing.icon_width_inner = 12.0;
+            for (style, size) in [(TextStyle::Body, 15.5), (TextStyle::Button, 15.5), (TextStyle::Small, 13.0), (TextStyle::Heading, 21.0)] {
+                s.text_styles.insert(style, FontId::new(size, FontFamily::Proportional));
+            }
+        }
     });
 }
 

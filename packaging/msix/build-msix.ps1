@@ -46,7 +46,7 @@ Copy-Item $Exe (Join-Path $layout "glyphbind-app.exe")
 Copy-Item $Cli (Join-Path $layout "glyphbind.exe")
 Copy-Item -Recurse packaging\msix\Assets (Join-Path $layout "Assets")
 Copy-Item assets\fonts\LICENSE-Inter.txt $layout
-Get-ChildItem docs -Filter *.pdf | Copy-Item -Destination $layout
+# (No separate copy of the manual: it is built into the app; Help → Save the user manual as PDF.)
 
 $manifest = Get-Content packaging\msix\AppxManifest.xml -Raw
 $esc = { param($s) [System.Security.SecurityElement]::Escape($s) }

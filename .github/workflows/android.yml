@@ -1,4 +1,5 @@
-# Builds the Android APK (arm64, plus x86_64 for emulators) with cargo-apk and keeps it as a
+# Builds the Android APK with cargo-apk (arm64 for phones and tablets; the emulator test adds
+# x86_64) and keeps it as a
 # downloadable artifact. Runs on pushes that change the code, from the Actions tab, and from the
 # release workflow (which attaches the APK to the release).
 # Signing: secrets ANDROID_KEYSTORE_BASE64 (a .jks / .keystore, base64) and
@@ -14,7 +15,18 @@ on:
       - "Cargo.lock"
       - ".github/workflows/android.yml"
   workflow_dispatch:
+    inputs:
+      abis:
+        description: "Comma-separated Rust targets"
+        required: false
+        default: "aarch64-linux-android"
   workflow_call:
+    inputs:
+      abis:
+        description: "Comma-separated Rust targets"
+        required: false
+        type: string
+        default: "aarch64-linux-android"
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -46,7 +58,12 @@ jobs:
         run: |
           export ANDROID_HOME="$ANDROID_SDK_ROOT"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
-          cargo apk build --release -p glyphbind-android
+          # No build-machine paths in the library (panic locations): they are remapped.
+          export CARGO_ENCODED_RUSTFLAGS=$(printf '%s\x1f' "--remap-path-prefix=$GITHUB_WORKSPACE=/src" "--remap-path-prefix=$HOME/.cargo=/cargo" "--remap-path-prefix=$HOME/.rustup=/rustup" | sed 's/\x1f$//')
+          ABIS="${{ inputs.abis || 'aarch64-linux-android' }}"
+          args=""
+          for t in $(echo "$ABIS" | tr ',' ' '); do args="$args --target $t"; done
+          cargo apk build --release -p glyphbind-android $args
           mkdir -p dist
           cp target/release/apk/Glyphbind.apk dist/Glyphbind-android.apk
       - uses: actions/upload-artifact@v4

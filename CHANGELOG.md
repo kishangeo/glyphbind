@@ -9,6 +9,8 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 
 - Android: Glyphbind is offered in "Open with" and "Share" for PDF files, and opens the PDF it is given.
 - Windows: the installer now really adds Glyphbind to "Open with" for PDF files (for everyone when installed as administrator), and lists it in Settings, Default apps.
+- Android: the download is about half the size (ARM64 phones and tablets only), with an adaptive launcher icon and larger, finger-sized controls.
+- Microsoft Store package: no separate copy of the manual (it is built into the app).
 
 ## 0.1.1 - 2026-12-01
 

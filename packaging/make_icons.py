@@ -55,7 +55,45 @@ icon(1024 if SRC.width >= 1024 else 512).save(mac, sizes=[(16, 16), (32, 32), (6
 # Linux: hicolor theme sizes.
 for size in (16, 24, 32, 48, 64, 128, 256, 512):
     save(icon(size), ROOT / f"packaging/linux/icons/hicolor/{size}x{size}/apps/glyphbind.png")
-# Android: launcher icons per screen density.
+# Android: launcher icons per screen density (older Android).
 for density, size in (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)):
     save(icon(size), ROOT / f"crates/glyphbind-android/res/mipmap-{density}/ic_launcher.png")
+# Android 8+: an adaptive icon (indigo background + the document as the foreground layer, inside
+# the 66 dp safe zone of the 108 dp layer).
+def document_only():
+    """The logo's document (white page, orange rings, G) with the indigo plate made transparent."""
+    im = SRC.copy()
+    px = im.load()
+    for y in range(im.height):
+        for x in range(im.width):
+            r, g, b, a = px[x, y]
+            if a and b > 180 and r < 140 and g < 130:  # the indigo plate and its lighter half
+                px[x, y] = (0, 0, 0, 0)
+    return im.crop(im.getbbox())
+
+
+doc = document_only()
+for density, scale in (("mdpi", 1), ("hdpi", 1.5), ("xhdpi", 2), ("xxhdpi", 3), ("xxxhdpi", 4)):
+    side = round(108 * scale)
+    layer = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    h = round(58 * scale)
+    w = round(doc.width * h / doc.height)
+    d = doc.resize((w, h), Image.LANCZOS)
+    layer.paste(d, ((side - w) // 2, (side - h) // 2), d)
+    save(layer, ROOT / f"crates/glyphbind-android/res/mipmap-{density}/ic_launcher_foreground.png")
+res = ROOT / "crates/glyphbind-android/res"
+(res / "mipmap-anydpi-v26").mkdir(parents=True, exist_ok=True)
+(res / "mipmap-anydpi-v26/ic_launcher.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+    <monochrome android:drawable="@mipmap/ic_launcher_foreground"/>
+</adaptive-icon>
+""", encoding="utf-8")
+(res / "values").mkdir(parents=True, exist_ok=True)
+(res / "values/ic_launcher_background.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#4F46E5</color>
+</resources>
+""", encoding="utf-8")
 print("icons written")
