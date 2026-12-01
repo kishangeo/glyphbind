@@ -5,6 +5,11 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.1.2 - 2026-12-01
+
+- Android: Glyphbind is offered in "Open with" and "Share" for PDF files, and opens the PDF it is given.
+- Windows: the installer now really adds Glyphbind to "Open with" for PDF files (for everyone when installed as administrator), and lists it in Settings, Default apps.
+
 ## 0.1.1 - 2026-12-01
 
 - Phones and narrow windows get their own layout: a one-column start screen, tool panels across the whole width with Show page to look at the document, and a toolbar that scrolls sideways.
