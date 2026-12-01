@@ -5,7 +5,7 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.2.0 - 2026-12-01
 
 - Peer review: a reviewer report from your comments, each tied to the manuscript's own line numbers (L42–45), with major and minor points.
 - Reference check: references never cited in the text and, online, DOIs Crossref does not know and retracted papers.
@@ -14,6 +14,8 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 - Reference lists in line-numbered manuscripts are read correctly.
 - An offline-only build (`--features offline-only`) that can never use the internet.
 - Install with winget (manifests ready to submit) and Homebrew (a cask).
+- Windows installer: uninstalling takes Glyphbind out of PATH again; Installed apps shows support and update links.
+- Phones: the status bar no longer draws text over its message; the Android library is smaller (packed relocations).
 
 ## 0.1.3 - 2026-12-01
 

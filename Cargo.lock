@@ -2433,7 +2433,7 @@ dependencies = [
 
 [[package]]
 name = "glyphbind-android"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "glyphbind-app",
@@ -2443,7 +2443,7 @@ dependencies = [
 
 [[package]]
 name = "glyphbind-app"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "clipboard-win",
  "eframe",
@@ -2459,7 +2459,7 @@ dependencies = [
 
 [[package]]
 name = "glyphbind-cli"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "clap",
  "glyphbind-core",
@@ -2468,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "glyphbind-core"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "aes 0.8.4",
  "boa_engine",

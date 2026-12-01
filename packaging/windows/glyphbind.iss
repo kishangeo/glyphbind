@@ -8,7 +8,7 @@
 ; Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 #ifndef AppVersion
-  #define AppVersion "0.1.3"
+  #define AppVersion "0.2.0"
 #endif
 #ifndef Arch
   #define Arch "x64"
