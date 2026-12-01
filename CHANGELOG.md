@@ -5,6 +5,13 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.1.3 - 2026-12-01
+
+- Right-click a page thumbnail to insert (from a file, the clipboard or a blank page), extract, replace, delete, rotate, cut, copy, paste or print pages, and to see a page's size.
+- Right-click selected text to copy it with formatting, edit it, save it to a file, make it a bookmark or a link, or look up a word.
+- Right-click a page to add a bookmark, text or an image, print, find, or open the document properties.
+- The page panel on the left can be folded away with « and brought back with ».
+
 ## 0.1.2 - 2026-12-01
 
 - Android: Glyphbind is offered in "Open with" and "Share" for PDF files, and opens the PDF it is given.

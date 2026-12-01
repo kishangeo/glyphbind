@@ -2,7 +2,7 @@
 # SHA-256 that package.ps1 prints, then validate with `winget validate` before submitting.
 # Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 PackageIdentifier: KishanTiwari.Glyphbind
-PackageVersion: 0.1.2
+PackageVersion: 0.1.3
 PackageLocale: en-US
 Publisher: Kishan Tiwari
 PackageName: Glyphbind
@@ -18,7 +18,7 @@ Installers:
         PortableCommandAlias: glyphbind-app
       - RelativeFilePath: glyphbind.exe
         PortableCommandAlias: glyphbind
-    InstallerUrl: https://example.invalid/Glyphbind-0.1.2-windows-x64.zip
+    InstallerUrl: https://example.invalid/Glyphbind-0.1.3-windows-x64.zip
     InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
 ManifestType: singleton
 ManifestVersion: 1.6.0
