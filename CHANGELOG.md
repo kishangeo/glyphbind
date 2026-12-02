@@ -5,7 +5,7 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.2.1 - 2026-12-02
 
 - Android: Open a PDF uses Android's own file picker, and Save writes back to where the file came from; new files go through Android's "save to" screen. No file permission is needed any more.
 - Android: every command that needs a file (combine, insert pages, compare, images, certificates…) works, through the same picker.
