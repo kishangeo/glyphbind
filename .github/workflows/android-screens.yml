@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       taps:
-        description: "Extra taps after start, as x,y;x,y in screen pixels (optional)"
+        description: "Extra taps on the opened document, as x,y;x,y in screen pixels (optional)"
         required: false
         default: ""
 jobs:
@@ -22,7 +22,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        device: [pixel_6, pixel_tablet]
+        include:
+          # Where the start screen's "Open a PDF" card is, in screen pixels.
+          - device: pixel_6
+            open_at: "540,960"
+          - device: pixel_tablet
+            open_at: "914,834"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +48,7 @@ jobs:
           arch: x86_64
           profile: ${{ matrix.device }}
           disable-animations: true
-          script: sh packaging/android/screens.sh apk/Glyphbind-android.apk shots "${{ github.event.inputs.taps }}"
+          script: sh packaging/android/screens.sh apk/Glyphbind-android.apk shots "${{ matrix.open_at }}" "${{ github.event.inputs.taps }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

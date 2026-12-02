@@ -5,7 +5,8 @@ mod actions;
 #[cfg(feature = "demo")]
 mod demo;
 mod dialog;
-mod filebrowser;
+#[cfg(target_os = "android")]
+mod android;
 mod manual;
 mod openwith;
 mod print;
@@ -117,7 +118,8 @@ impl GlyphbindApp {
         ui::workspace::show(ctx, self);
         ui::dialogs::show(ctx, self);
         ui::commands::customize_window(ctx, self);
-        filebrowser::show(ctx, self);
+        #[cfg(target_os = "android")]
+        android::tick(ctx, self);
     }
 }
 

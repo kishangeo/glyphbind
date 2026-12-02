@@ -100,9 +100,12 @@ pub fn delete_selected(app: &mut GlyphbindApp) {
     app.selection.clear();
 }
 
-pub(crate) fn pick_pdf(title: &str) -> Option<lopdf::Document> {
-    let path = crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]).set_title(title).pick_file()?;
-    lopdf::Document::load(path).ok()
+/// Asks for a PDF, then runs `then` with it.
+pub(crate) fn pick_pdf(app: &mut GlyphbindApp, title: &str, then: impl FnOnce(&mut GlyphbindApp, lopdf::Document) + 'static) {
+    crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]).set_title(title), |app, path| match lopdf::Document::load(&path) {
+        Ok(d) => then(app, d),
+        Err(e) => app.status_message = format!("⚠ {e}"),
+    });
 }
 
 fn organize(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
@@ -182,17 +185,17 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
         *insert_scan = true;
     }
     if wide(ui, "📂 Insert pages from a file…").clicked() {
-        if let Some(other) = pick_pdf("Insert pages after the current page") {
+        pick_pdf(app, "Insert pages after the current page", |app, other| {
             let cur = app.selected_page;
             app.edit(|d| pages::insert_document(d, other, cur).map(|k| format!("Inserted {k} page(s) after page {cur}")));
-        }
+        });
     }
     if wide(ui, "⇄ Replace pages with a file…").on_hover_text("Replaces the selected range (first to last selected page)").clicked() {
-        if let Some(other) = pick_pdf("Replace the selected pages with") {
-            let (a, b) = (*targets.first().unwrap_or(&1), *targets.last().unwrap_or(&1));
+        let (a, b) = (*targets.first().unwrap_or(&1), *targets.last().unwrap_or(&1));
+        pick_pdf(app, "Replace the selected pages with", move |app, other| {
             app.edit(|d| pages::replace_pages(d, a, b, other).map(|k| format!("Replaced pages {a}-{b} with {k} page(s)")));
             app.selection.clear();
-        }
+        });
     }
 
     section(ui, "Extract & split");
@@ -801,12 +804,12 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
     if let Some((page, op, _)) = app.image_sel {
         ui.columns(3, |c| {
             if wide(&mut c[0], "Replace…").clicked() {
-                if let Some(path) = crate::dialog::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]).pick_file() {
+                crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]), move |app, path| {
                     match std::fs::read(&path) {
                         Ok(data) => app.edit(|d| glyphbind_core::media::replace_image(d, page, op, &data).map(|_| "Replaced the image".to_string())),
                         Err(e) => app.status_message = format!("⚠ {e}"),
                     }
-                }
+                });
                 app.image_sel = None;
             }
             if wide(&mut c[1], "Save as…").clicked() {
@@ -834,7 +837,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
     section(ui, "Add an image");
     ui.horizontal(|ui| {
         if ui.button("🖼 Choose image…").on_hover_text("Choose image").clicked() {
-            if let Some(path) = crate::dialog::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]).pick_file() {
+            crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]), move |app, path| {
                 match std::fs::read(&path) {
                     Ok(data) => {
                         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -843,7 +846,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
                     }
                     Err(e) => app.status_message = format!("⚠ {e}"),
                 }
-            }
+            });
         }
         if let Some((name, _)) = &app.image_data {
             ui.label(RichText::new(name).small());
@@ -856,7 +859,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
     section(ui, "Video & sound");
     ui.horizontal(|ui| {
         if ui.button("🎬 Choose video or sound…").on_hover_text("Choose video or sound").clicked() {
-            if let Some(path) = crate::dialog::FileDialog::new().add_filter("Video and sound", &["mp4", "m4v", "mov", "avi", "wmv", "webm", "mp3", "m4a", "wav"]).pick_file() {
+            crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Video and sound", &["mp4", "m4v", "mov", "avi", "wmv", "webm", "mp3", "m4a", "wav"]), move |app, path| {
                 match std::fs::read(&path) {
                     Ok(data) => {
                         app.media_file = Some((path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), data));
@@ -864,7 +867,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
                     }
                     Err(e) => app.status_message = format!("⚠ {e}"),
                 }
-            }
+            });
         }
         if let Some((name, data)) = &app.media_file {
             ui.label(RichText::new(format!("{name} ({})", human_size(data.len()))).small());
@@ -1088,7 +1091,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
         click_tool_button(&mut c[1], app, ClickTool::FreeText, "T Text box");
     });
     if wide(ui, "📎 Attach a file as a comment").on_hover_text("Pick a file, then click where its paper clip goes").clicked() {
-        if let Some(path) = crate::dialog::FileDialog::new().set_title("File to attach").pick_file() {
+        crate::dialog::pick_file(app, crate::dialog::FileDialog::new().set_title("File to attach"), move |app, path| {
             match std::fs::read(&path) {
                 Ok(data) => {
                     app.pending_file = Some((path.file_name().unwrap_or_default().to_string_lossy().into_owned(), data));
@@ -1096,7 +1099,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
                 }
                 Err(e) => app.status_message = format!("⚠ {e}"),
             }
-        }
+        });
     }
     ui.horizontal(|ui| {
         ui.label("Text box size");
@@ -1132,7 +1135,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
     click_tool_button(ui, app, ClickTool::Stamp, "✚ Click to stamp");
     ui.horizontal(|ui| {
         if ui.button("Custom stamp image…").on_hover_text("Custom stamp image").clicked() {
-            if let Some(path) = crate::dialog::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]).pick_file() {
+            crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]), move |app, path| {
                 match std::fs::read(&path) {
                     Ok(data) => {
                         app.stamp_image = Some((path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), data));
@@ -1140,7 +1143,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
                     }
                     Err(e) => app.status_message = format!("⚠ {e}"),
                 }
-            }
+            });
         }
         if let Some((n, _)) = &app.stamp_image {
             ui.label(RichText::new(n).small());
@@ -1166,7 +1169,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
     section(ui, &format!("All comments ({})", app.annotations.len()));
     ui.columns(2, |c| {
         if wide(&mut c[0], "Import comments…").on_hover_text("Merge the comments from a reviewer's copy of this document (PDF) or a comments file (FDF)").clicked() {
-            if let Some(path) = crate::dialog::FileDialog::new().add_filter("PDF or FDF", &["pdf", "fdf"]).pick_file() {
+            crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("PDF or FDF", &["pdf", "fdf"]), move |app, path| {
                 if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("fdf")) {
                     match std::fs::read(&path) {
                         Ok(b) => app.edit(|d| glyphbind_core::annotations::import_comments_fdf(d, &b).map(|n| format!("Imported {n} comment(s) from {}", path.display()))),
@@ -1178,7 +1181,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
                         Err(e) => app.status_message = format!("⚠ {e}"),
                     }
                 }
-            }
+            });
         }
         if wide(&mut c[1], "Export comments (FDF)…").on_hover_text("A small file with just the comments, to send back to the author").clicked() {
             let name = app.file_name();
@@ -1329,10 +1332,11 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
     javascript_section(ui, app);
     section(ui, "Form data");
     if wide(ui, "📊 Merge filled forms into a spreadsheet…").on_hover_text("Choose the returned copies of a form: one row per file, one column per field (.xlsx or .csv)").clicked() {
-        if let Some(files) = crate::dialog::FileDialog::new().add_filter("PDF forms", &["pdf"]).set_title("Filled-in forms to merge").pick_files() {
+        let ctx = ui.ctx().clone();
+        crate::dialog::pick_files(app, crate::dialog::FileDialog::new().add_filter("PDF forms", &["pdf"]).set_title("Filled-in forms to merge"), move |app, files| {
             if let Some(out) = crate::dialog::FileDialog::new().add_filter("Excel", &["xlsx"]).add_filter("CSV", &["csv"]).set_file_name("form_data.xlsx").save_file() {
                 let csv = out.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
-                app.spawn_job(&ui.ctx().clone(), "Merging form data", move || {
+                app.spawn_job(&ctx, "Merging form data", move || {
                     let table = glyphbind_core::forms::merge_form_data(&files);
                     let bytes = if csv { Ok(glyphbind_core::forms::table_csv(&table).into_bytes()) } else { glyphbind_core::office::xlsx_from_sheets(&[("Form data".to_string(), table.clone())]) };
                     JobResult::Status(match bytes.map_err(|e| e.to_string()).and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string())) {
@@ -1341,7 +1345,7 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
                     })
                 });
             }
-        }
+        });
     }
     ui.columns(2, |c| {
         if wide(&mut c[0], "Export XFDF…").clicked() {
@@ -1357,12 +1361,12 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         }
         if wide(&mut c[1], "Import XFDF…").clicked() {
-            if let Some(path) = crate::dialog::FileDialog::new().add_filter("XFDF", &["xfdf", "xml"]).pick_file() {
+            crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("XFDF", &["xfdf", "xml"]), move |app, path| {
                 match std::fs::read_to_string(&path) {
                     Ok(x) => app.edit(|d| glyphbind_core::forms::import_xfdf(d, &x).map(|n| format!("Filled {n} field(s) from {}", path.display()))),
                     Err(e) => app.status_message = format!("⚠ {e}"),
                 }
-            }
+            });
         }
     });
     if !app.fields.is_empty() && wide(ui, "Flatten form").on_hover_text("Turns fields into fixed page content").clicked() {
@@ -1433,12 +1437,12 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
         });
     }
     if let Some(name) = image_for {
-        if let Some(path) = crate::dialog::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]).pick_file() {
+        crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]), move |app, path| {
             match std::fs::read(&path) {
                 Ok(data) => app.edit(|d| glyphbind_core::formcalc::set_button_image(d, &name, &data).map(|_| format!("Put {} in \"{name}\"", path.display()))),
                 Err(e) => app.status_message = format!("⚠ {e}"),
             }
-        }
+        });
     }
     if let Some((i, value)) = change {
         let field = app.fields[i].clone();
@@ -1535,13 +1539,15 @@ fn protect(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         }
         if ui.button("Add certificate files…").on_hover_text("Colleagues' public certificates (.cer, .crt, .pem), e.g. exported from Glyphbind or Acrobat").clicked() {
-            for path in crate::dialog::FileDialog::new().add_filter("Certificate", &["cer", "crt", "der", "pem"]).pick_files().unwrap_or_default() {
-                match std::fs::read(&path).ok().and_then(|b| glyphbind_core::sign::certificate_der(&b)) {
-                    Some(d) if !app.cert_recipients.contains(&d) => app.cert_recipients.push(d),
-                    Some(_) => {}
-                    None => app.status_message = format!("⚠ {} is not a certificate", path.display()),
+            crate::dialog::pick_files(app, crate::dialog::FileDialog::new().add_filter("Certificate", &["cer", "crt", "der", "pem"]), |app, paths| {
+                for path in paths {
+                    match std::fs::read(&path).ok().and_then(|b| glyphbind_core::sign::certificate_der(&b)) {
+                        Some(d) if !app.cert_recipients.contains(&d) => app.cert_recipients.push(d),
+                        Some(_) => {}
+                        None => app.status_message = format!("⚠ {} is not a certificate", path.display()),
+                    }
                 }
-            }
+            });
         }
     });
     ui.add_enabled_ui(!app.cert_recipients.is_empty(), |ui| {
@@ -2071,21 +2077,25 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
 fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     hint(ui, app, "Compares the text of the open document (old) with another version (new), page by page.");
     if primary(ui, app, "⚖ Compare with another PDF…").clicked() {
-        if let (Some(s), Some(path)) = (&app.session, crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]).pick_file()) {
+        let ctx = ctx.clone();
+        crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]), move |app, path| {
+            let Some(s) = &app.session else { return };
             let old = s.document.clone();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             app.compare_with = name.clone();
-            app.spawn_job(ctx, "Comparing", move || match glyphbind_core::DocumentSession::open(&path) {
+            app.spawn_job(&ctx, "Comparing", move || match glyphbind_core::DocumentSession::open(&path) {
                 Ok(new) => JobResult::Compare(name, glyphbind_core::convert::compare_documents(&old, &new.document)),
                 Err(e) => JobResult::Status(format!("⚠ Could not open {name}: {e}")),
             });
-        }
+        });
     }
     if wide(ui, "🖼 Visual comparison…").on_hover_text("Compares the rendered pages pixel by pixel").clicked() {
-        if let (Some(snap), Some(path)) = (app.render.clone(), crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]).pick_file()) {
+        let ctx = ctx.clone();
+        crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]), move |app, path| {
+            let Some(snap) = app.render.clone() else { return };
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let n = app.page_count();
-            app.spawn_job(ctx, "Comparing pages", move || {
+            app.spawn_job(&ctx, "Comparing pages", move || {
                 let other = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| glyphbind_core::render::RenderSnapshot::from_bytes(b).map_err(|e| e.to_string()));
                 let other = match other {
                     Ok(o) => o,
@@ -2102,7 +2112,7 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 }
                 JobResult::Visual(name, out)
             });
-        }
+        });
     }
     if !app.visual.is_empty() {
         section(ui, &format!("Visual differences vs {}", app.compare_with));
@@ -3015,13 +3025,13 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         actions::untrust(app, &der);
     }
     if wide(ui, "Import a certificate (.cer / .crt)…").clicked() {
-        if let Some(path) = crate::dialog::FileDialog::new().add_filter("Certificate", &["cer", "crt", "der", "pem"]).pick_file() {
+        crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Certificate", &["cer", "crt", "der", "pem"]), move |app, path| {
             let bytes = std::fs::read(&path).unwrap_or_default();
             match glyphbind_core::sign::certificate_der(&bytes) {
                 Some(d) => actions::trust(app, d),
                 None => app.status_message = "⚠ That file is not a certificate".into(),
             }
-        }
+        });
     }
 
     section(ui, "Your digital ID");
@@ -3117,9 +3127,11 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     }
                 }
                 if wide(&mut c[1], "Load ID…").clicked() {
-                    if let Err(e) = load_digital_id(app) {
-                        app.status_message = format!("⚠ {e}");
-                    }
+                    load_digital_id(app, |app, r| {
+                        if let Err(e) = r {
+                            app.status_message = format!("⚠ {e}");
+                        }
+                    });
                 }
             });
         }
@@ -3192,15 +3204,16 @@ fn profile_picker(ui: &mut Ui, app: &mut GlyphbindApp, id: &str) -> Vec<(String,
     profiles
 }
 
-/// The chosen profile's bytes, asking for an .icc file when none is installed.
-fn chosen_profile(app: &mut GlyphbindApp, profiles: &[(String, std::path::PathBuf)]) -> Option<(std::path::PathBuf, Vec<u8>)> {
-    let path = profiles.get(app.profile_index).map(|p| p.1.clone()).or_else(|| crate::dialog::FileDialog::new().add_filter("ICC profile", &["icc", "icm"]).pick_file())?;
-    match std::fs::read(&path) {
-        Ok(icc) => Some((path, icc)),
-        Err(e) => {
-            app.status_message = format!("⚠ {e}");
-            None
-        }
+/// Runs `then` with the chosen profile and its bytes, asking for an .icc file when none is
+/// installed.
+fn chosen_profile(app: &mut GlyphbindApp, profiles: &[(String, std::path::PathBuf)], then: impl FnOnce(&mut GlyphbindApp, std::path::PathBuf, Vec<u8>) + 'static) {
+    let read = move |app: &mut GlyphbindApp, path: std::path::PathBuf| match std::fs::read(&path) {
+        Ok(icc) => then(app, path, icc),
+        Err(e) => app.status_message = format!("⚠ {e}"),
+    };
+    match profiles.get(app.profile_index) {
+        Some(p) => read(app, p.1.clone()),
+        None => crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("ICC profile", &["icc", "icm"]), read),
     }
 }
 
@@ -3238,10 +3251,10 @@ fn production(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         hint(ui, app, "RGB text, drawings and images are converted for the chosen press condition (relative colorimetric). Gray and CMYK colours stay as they are; spot colours and gradients are not converted.");
         let profiles = profile_picker(ui, app, "cmyk_profile");
         if wide(ui, "🎨 Convert to CMYK").clicked() {
-            if let Some((path, icc)) = chosen_profile(app, &profiles) {
+            chosen_profile(app, &profiles, |app, path, icc| {
                 let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 app.edit(|d| glyphbind_core::colour::convert_to_cmyk(d, &icc).map(|r| format!("Converted to CMYK ({name}): {} content stream(s), {} image(s), {} gradient(s)", r.streams, r.images, r.gradients)));
-            }
+            });
         }
     });
     egui::CollapsingHeader::new(RichText::new("Embed fonts").strong()).show(ui, |ui| {
@@ -3364,9 +3377,9 @@ fn batch(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     section(ui, &format!("Files ({})", app.batch_files.len()));
     ui.horizontal(|ui| {
         if ui.button("➕ Add PDFs…").on_hover_text("Add PDFs").clicked() {
-            if let Some(paths) = crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]).pick_files() {
+            crate::dialog::pick_files(app, crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]), move |app, paths| {
                 app.batch_files.extend(paths);
-            }
+            });
         }
         if ui.button("Clear").on_hover_text("Clear").clicked() {
             app.batch_files.clear();
@@ -3457,7 +3470,7 @@ fn batch(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             }
         }
         if ui.button("📂 Load recipe…").on_hover_text("Replace the steps with a saved recipe").clicked() {
-            if let Some(p) = crate::dialog::FileDialog::new().add_filter("Glyphbind recipe", &["txt"]).pick_file() {
+            crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Glyphbind recipe", &["txt"]), move |app, p| {
                 match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| glyphbind_core::batch::parse_recipe(&t)) {
                     Ok(steps) => {
                         app.status_message = format!("{} step(s) loaded", steps.len());
@@ -3465,7 +3478,7 @@ fn batch(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     }
                     Err(e) => app.status_message = format!("⚠ {}: {e}", p.display()),
                 }
-            }
+            });
         }
     });
     if !app.batch_result.is_empty() {
@@ -3695,7 +3708,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
         let profiles = profile_picker(ui, app, "profile");
         ui.columns(2, |c| {
             if wide(&mut c[0], "Convert to PDF/X-4").clicked() {
-                if let Some((path, icc)) = chosen_profile(app, &profiles) {
+                chosen_profile(app, &profiles, |app, path, icc| {
                     let condition = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     let mut report = None;
                     app.edit(|d| {
@@ -3707,7 +3720,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
                     if report.is_some() {
                         app.pdfa_report = report;
                     }
-                }
+                });
             }
             if wide(&mut c[1], "Convert to PDF/E-1").clicked() {
                 let mut report = None;
@@ -3834,10 +3847,16 @@ fn initial_view_section(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
 }
 
-/// Asks for a digital ID file (.pfx / .p12 / .pem) and loads it with `app.id_password`.
-/// Ok(false) when the dialog was cancelled.
-pub fn load_digital_id(app: &mut GlyphbindApp) -> Result<bool, String> {
-    let Some(path) = crate::dialog::FileDialog::new().add_filter("Digital ID", &["pfx", "p12", "pem"]).pick_file() else { return Ok(false) };
+/// Asks for a digital ID file (.pfx / .p12 / .pem), loads it with `app.id_password`, then runs
+/// `then` with the outcome (not at all when the dialog is cancelled).
+pub fn load_digital_id(app: &mut GlyphbindApp, then: impl FnOnce(&mut GlyphbindApp, Result<(), String>) + 'static) {
+    crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Digital ID", &["pfx", "p12", "pem"]), |app, path| {
+        let r = read_digital_id(app, &path);
+        then(app, r);
+    });
+}
+
+fn read_digital_id(app: &mut GlyphbindApp, path: &std::path::Path) -> Result<(), String> {
     let is_pem = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pem"));
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let id = if is_pem {
@@ -3848,7 +3867,7 @@ pub fn load_digital_id(app: &mut GlyphbindApp) -> Result<bool, String> {
     .map_err(|e| e.to_string())?;
     app.status_message = format!("Loaded digital ID for {}", id.name());
     app.digital_id = Some(Arc::new(id));
-    Ok(true)
+    Ok(())
 }
 
 /// Spelling check: comments, form fields and (optionally) the page text, with the

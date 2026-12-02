@@ -1,6 +1,8 @@
 # Glyphbind for Android: the shared app (glyphbind-app) started from Android's NativeActivity.
-# Built into an APK with cargo-apk (see .github/workflows/release.yml and packaging/README.md):
+# Built into an APK with cargo-apk, then java/build.sh adds the Java activity (see
+# .github/workflows/android.yml and packaging/README.md):
 #   cargo apk build --release -p glyphbind-android
+#   sh crates/glyphbind-android/java/build.sh target/release/apk/Glyphbind.apk KEYSTORE PASSWORD
 # Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 [package]
 name = "glyphbind-android"
@@ -18,8 +20,6 @@ path = "src/lib.rs"
 glyphbind-app = { path = "../glyphbind-app" }
 eframe = { workspace = true, features = ["android-native-activity"] }
 winit = { version = "0.30", features = ["android-native-activity"] }
-# Reading a PDF that another app opens or shares with Glyphbind (a content:// address).
-jni = "0.21"
 
 [package.metadata.android]
 package = "in.kishantiwari.glyphbind"
@@ -35,8 +35,11 @@ target_sdk_version = 34
 label = "Glyphbind"
 icon = "@mipmap/ic_launcher"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+# MainActivity (java/): NativeActivity plus the system's document picker and "save to" screen.
+has_code = true
 
 [package.metadata.android.application.activity]
+name = "in.kishantiwari.glyphbind.MainActivity"
 config_changes = "orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density"
 launch_mode = "singleTask"
 
@@ -57,16 +60,4 @@ mime_type = "application/pdf"
 # Time stamps, certificate checks, DOI look-ups (all optional; offline mode turns them off).
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
-
-# Opening and saving PDFs in shared storage (Download, Documents…). Android 11 and newer ask the
-# user to allow "management of all files" in Settings; older versions use the two below.
-[[package.metadata.android.uses_permission]]
-name = "android.permission.MANAGE_EXTERNAL_STORAGE"
-
-[[package.metadata.android.uses_permission]]
-name = "android.permission.READ_EXTERNAL_STORAGE"
-max_sdk_version = 32
-
-[[package.metadata.android.uses_permission]]
-name = "android.permission.WRITE_EXTERNAL_STORAGE"
-max_sdk_version = 29
+# No storage permission: documents are opened and saved through the system's document screens.

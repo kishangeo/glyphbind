@@ -298,7 +298,7 @@ fn bookmarks_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
 
 fn attachments_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
     if wide(ui, "📎  Attach a file…").clicked() {
-        if let Some(path) = crate::dialog::FileDialog::new().pick_file() {
+        crate::dialog::pick_file(app, crate::dialog::FileDialog::new(), move |app, path| {
             match std::fs::read(&path) {
                 Ok(data) => {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
@@ -306,7 +306,7 @@ fn attachments_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
                 }
                 Err(e) => app.status_message = format!("⚠ Could not read {}: {e}", path.display()),
             }
-        }
+        });
     }
     ui.separator();
     if app.attachments.is_empty() {
@@ -693,9 +693,9 @@ fn thumb_menu(ui: &mut Ui, app: &mut GlyphbindApp, info: &PageSummary) {
     let mut close = false;
     ui.menu_button("Insert pages", |ui| {
         if ui.button("From file…").clicked() {
-            if let Some(other) = super::tools::pick_pdf("Insert pages after this page") {
+            super::tools::pick_pdf(app, "Insert pages after this page", move |app, other| {
                 app.edit(|d| pages::insert_document(d, other, last).map(|n| format!("Inserted {n} page(s) after page {last}")));
-            }
+            });
             close = true;
         }
         let paste = ui.add_enabled(app.page_clipboard.is_some(), egui::Button::new("From clipboard"));
@@ -722,10 +722,10 @@ fn thumb_menu(ui: &mut Ui, app: &mut GlyphbindApp, info: &PageSummary) {
         close = true;
     }
     if ui.button("Replace pages…").clicked() {
-        if let Some(other) = super::tools::pick_pdf("Replace the selected pages with") {
+        super::tools::pick_pdf(app, "Replace the selected pages with", move |app, other| {
             app.edit(|d| pages::replace_pages(d, first, last, other).map(|n| format!("Replaced pages {first}-{last} with {n} page(s)")));
             app.selection.clear();
-        }
+        });
         close = true;
     }
     if ui.add_enabled(!all, egui::Button::new("Delete pages").shortcut_text("Del")).clicked() {

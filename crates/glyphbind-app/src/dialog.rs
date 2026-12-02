@@ -1,12 +1,15 @@
-//! File dialogs. On Windows, macOS and Linux these are the system's own dialogs (rfd). Android
-//! has no blocking file dialog, so there the same calls behave like this:
-//! - choosing files to *open* (pick_file / pick_files) returns nothing and opens Glyphbind's own
-//!   file browser instead (see `filebrowser.rs`), which then opens the file it is given;
-//! - choosing where to *save* (save_file) returns a path in `Documents/Glyphbind`, under the
-//!   name the dialog suggested, without asking (a number is added if the name is taken);
-//! - choosing a folder returns `Documents/Glyphbind`.
+//! File dialogs. On Windows, macOS and Linux these are the system's own dialogs (rfd). On Android
+//! they are the system's document screens (see `android.rs`), which answer later, not at once:
+//! - choosing files goes through `pick_file` / `pick_files` below, which run what comes next once
+//!   the user has chosen (at once on the desktop);
+//! - choosing where to *save* (save_file) returns a path in the app's storage at once; when the
+//!   command has written the file there, the system asks where it goes;
+//! - choosing a folder to save in works the same way, with the system's folder chooser.
 //!
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+use crate::state::GlyphbindApp;
+use std::path::PathBuf;
 
 #[cfg(not(target_os = "android"))]
 pub use rfd::FileDialog;
@@ -14,43 +17,74 @@ pub use rfd::FileDialog;
 #[cfg(target_os = "android")]
 pub use android::FileDialog;
 
-/// Where Glyphbind saves on Android (and what its file browser shows first).
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub fn android_documents() -> std::path::PathBuf {
-    std::path::PathBuf::from("/storage/emulated/0/Documents/Glyphbind")
+/// Lets the user choose a file, then runs `then` with it (not at all when they cancel).
+pub fn pick_file(app: &mut GlyphbindApp, dialog: FileDialog, then: impl FnOnce(&mut GlyphbindApp, PathBuf) + 'static) {
+    pick(app, dialog, false, Box::new(move |app, mut paths| then(app, paths.remove(0))));
 }
 
-/// A free file name in `dir` for `name`: "name.pdf", else "name (2).pdf", "name (3).pdf"…
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub fn free_name(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
+/// Lets the user choose one or more files, then runs `then` with them.
+pub fn pick_files(app: &mut GlyphbindApp, dialog: FileDialog, then: impl FnOnce(&mut GlyphbindApp, Vec<PathBuf>) + 'static) {
+    pick(app, dialog, true, Box::new(then));
+}
+
+type Then = Box<dyn FnOnce(&mut GlyphbindApp, Vec<PathBuf>)>;
+
+#[cfg(not(target_os = "android"))]
+fn pick(app: &mut GlyphbindApp, dialog: FileDialog, multiple: bool, then: Then) {
+    let paths = if multiple { dialog.pick_files() } else { dialog.pick_file().map(|p| vec![p]) };
+    if let Some(paths) = paths.filter(|p| !p.is_empty()) {
+        then(app, paths);
     }
-    let p = std::path::Path::new(name);
-    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
-    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (2..10_000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|c| !c.exists()).unwrap_or(first)
+}
+
+#[cfg(target_os = "android")]
+fn pick(app: &mut GlyphbindApp, dialog: FileDialog, multiple: bool, then: Then) {
+    let mimes = mimes_for(&dialog.extensions);
+    crate::android::pick(app, &mimes, multiple, then);
+}
+
+/// The picker's document types for a dialog's file extensions; any type when one is unusual
+/// (Android often labels certificates, recipes and the like as plain binary files).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn mimes_for(exts: &[String]) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for e in exts {
+        let m = match e.to_lowercase().as_str() {
+            "pdf" => "application/pdf",
+            "xps" => "application/vnd.ms-xpsdocument",
+            "oxps" => "application/oxps",
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "mp4" | "m4v" | "mov" | "avi" | "wmv" | "webm" => "video/*",
+            "mp3" | "m4a" | "wav" => "audio/*",
+            _ => return vec!["*/*"],
+        };
+        if !out.contains(&m) {
+            out.push(m);
+        }
+    }
+    if out.is_empty() {
+        out.push("*/*");
+    }
+    out
 }
 
 #[cfg(target_os = "android")]
 mod android {
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    /// Set when some command asked to pick a file: the app then shows its file browser.
-    pub static BROWSE_REQUESTED: AtomicBool = AtomicBool::new(false);
 
     #[derive(Default, Clone)]
     pub struct FileDialog {
         file_name: Option<String>,
+        pub(super) extensions: Vec<String>,
     }
 
     impl FileDialog {
         pub fn new() -> Self {
             Self::default()
         }
-        pub fn add_filter(self, _name: impl Into<String>, _ext: &[impl ToString]) -> Self {
+        pub fn add_filter(mut self, _name: impl Into<String>, ext: &[impl ToString]) -> Self {
+            self.extensions.extend(ext.iter().map(|e| e.to_string()));
             self
         }
         pub fn set_title(self, _title: impl Into<String>) -> Self {
@@ -63,50 +97,24 @@ mod android {
             self.file_name = Some(name.into());
             self
         }
-        pub fn pick_file(self) -> Option<PathBuf> {
-            BROWSE_REQUESTED.store(true, Ordering::Relaxed);
-            None
-        }
-        pub fn pick_files(self) -> Option<Vec<PathBuf>> {
-            BROWSE_REQUESTED.store(true, Ordering::Relaxed);
-            None
-        }
         pub fn pick_folder(self) -> Option<PathBuf> {
-            let dir = super::android_documents();
-            std::fs::create_dir_all(&dir).ok()?;
-            Some(dir)
+            crate::android::save_target("", true)
         }
         pub fn save_file(self) -> Option<PathBuf> {
-            let dir = super::android_documents();
-            std::fs::create_dir_all(&dir).ok()?;
-            Some(super::free_name(&dir, self.file_name.as_deref().unwrap_or("Glyphbind.pdf")))
+            crate::android::save_target(self.file_name.as_deref().unwrap_or("Glyphbind.pdf"), false)
         }
-    }
-}
-
-/// True once after a command asked to pick a file on Android (the file browser should open).
-pub fn take_browse_request() -> bool {
-    #[cfg(target_os = "android")]
-    {
-        android::BROWSE_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed)
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        false
     }
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn free_names_do_not_overwrite() {
-        let dir = std::env::temp_dir().join(format!("gb-freename-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(super::free_name(&dir, "a.pdf"), dir.join("a.pdf"));
-        std::fs::write(dir.join("a.pdf"), b"x").unwrap();
-        assert_eq!(super::free_name(&dir, "a.pdf"), dir.join("a (2).pdf"));
-        std::fs::write(dir.join("a (2).pdf"), b"x").unwrap();
-        assert_eq!(super::free_name(&dir, "a.pdf"), dir.join("a (3).pdf"));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn picker_types() {
+        let s = |v: &[&str]| v.iter().map(|e| e.to_string()).collect::<Vec<_>>();
+        assert_eq!(super::mimes_for(&s(&["pdf"])), vec!["application/pdf"]);
+        assert_eq!(super::mimes_for(&s(&["png", "jpg", "jpeg"])), vec!["image/png", "image/jpeg"]);
+        assert_eq!(super::mimes_for(&s(&["pdf", "xps"])), vec!["application/pdf", "application/vnd.ms-xpsdocument"]);
+        assert_eq!(super::mimes_for(&s(&["pdf", "fdf"])), vec!["*/*"]);
+        assert_eq!(super::mimes_for(&[]), vec!["*/*"]);
     }
 }

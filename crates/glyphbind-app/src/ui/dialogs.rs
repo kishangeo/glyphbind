@@ -187,15 +187,14 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                     app.open_with_id(path, &id);
                 }
             }
-            Some(2) => match super::tools::load_digital_id(app) {
-                Ok(true) => {
+            Some(2) => super::tools::load_digital_id(app, move |app, r| match r {
+                Ok(()) => {
                     if let Some(id) = app.digital_id.clone() {
                         app.open_with_id(path, &id);
                     }
                 }
-                Ok(false) => {}
                 Err(e) => app.cert_error = e,
-            },
+            }),
             _ => {}
         }
     }

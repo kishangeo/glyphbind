@@ -30,9 +30,7 @@ pub fn request(app: &mut GlyphbindApp, ctx: &egui::Context, action: Pending) {
 pub fn run(app: &mut GlyphbindApp, ctx: &egui::Context, action: Pending) {
     match action {
         Pending::Open => {
-            if let Some(path) = pdf_dialog().add_filter("XPS documents", &["xps", "oxps"]).pick_file() {
-                app.open_path(path);
-            }
+            crate::dialog::pick_file(app, pdf_dialog().add_filter("XPS documents", &["xps", "oxps"]), |app, path| app.open_path(path));
         }
         Pending::OpenPath(path) => app.open_path(path),
         Pending::Merge => combine(app),
@@ -115,18 +113,19 @@ pub fn open_manual(app: &mut GlyphbindApp) {
 }
 
 pub fn combine(app: &mut GlyphbindApp) {
-    let Some(paths) = pdf_dialog().set_title("Choose the PDFs to combine, in order").pick_files() else { return };
-    if paths.len() < 2 {
-        app.status_message = "Pick at least two PDFs to combine.".into();
-        return;
-    }
-    match merge_documents(&paths) {
-        Ok(doc) => {
-            app.open_session(DocumentSession::from_document(doc));
-            app.status_message = format!("Combined {} files into a new document.", paths.len());
+    crate::dialog::pick_files(app, pdf_dialog().set_title("Choose the PDFs to combine, in order"), |app, paths| {
+        if paths.len() < 2 {
+            app.status_message = "Pick at least two PDFs to combine.".into();
+            return;
         }
-        Err(e) => app.status_message = format!("⚠ Combine failed: {e}"),
-    }
+        match merge_documents(&paths) {
+            Ok(doc) => {
+                app.open_session(DocumentSession::from_document(doc));
+                app.status_message = format!("Combined {} files into a new document.", paths.len());
+            }
+            Err(e) => app.status_message = format!("⚠ Combine failed: {e}"),
+        }
+    });
 }
 
 /// Saves to the current path, or asks for one. Returns true when saved.
@@ -190,18 +189,18 @@ pub fn stem(app: &GlyphbindApp) -> String {
 
 /// Builds a PDF from image files (one page each) and opens it.
 pub fn images_to_pdf(app: &mut GlyphbindApp) {
-    let Some(paths) = crate::dialog::FileDialog::new().add_filter("Images", &["jpg", "jpeg", "png"]).set_title("Choose images, in order").pick_files() else {
-        return;
-    };
-    let images: Result<Vec<Vec<u8>>, _> = paths.iter().map(std::fs::read).collect();
-    let result = images.map_err(|e| e.to_string()).and_then(|imgs| glyphbind_core::media::images_to_pdf(&imgs).map_err(|e| e.to_string()));
-    match result {
-        Ok(doc) => {
-            app.open_session(DocumentSession::from_document(doc));
-            app.status_message = format!("Created a PDF from {} image(s).", paths.len());
+    let dialog = crate::dialog::FileDialog::new().add_filter("Images", &["jpg", "jpeg", "png"]).set_title("Choose images, in order");
+    crate::dialog::pick_files(app, dialog, |app, paths| {
+        let images: Result<Vec<Vec<u8>>, _> = paths.iter().map(std::fs::read).collect();
+        let result = images.map_err(|e| e.to_string()).and_then(|imgs| glyphbind_core::media::images_to_pdf(&imgs).map_err(|e| e.to_string()));
+        match result {
+            Ok(doc) => {
+                app.open_session(DocumentSession::from_document(doc));
+                app.status_message = format!("Created a PDF from {} image(s).", paths.len());
+            }
+            Err(e) => app.status_message = format!("⚠ {e}"),
         }
-        Err(e) => app.status_message = format!("⚠ {e}"),
-    }
+    });
 }
 
 /// Prints a given document (odd / even pages, grayscale, an area) through the print dialog.
@@ -234,27 +233,28 @@ pub fn print(app: &mut GlyphbindApp, ctx: &egui::Context) {
 
 /// File → Create PDF Portfolio: pick files (any type), save the portfolio, open it.
 pub fn create_portfolio(app: &mut GlyphbindApp) {
-    let Some(files) = crate::dialog::FileDialog::new().set_title("Files for the portfolio").pick_files() else { return };
-    let title = files.first().and_then(|f| f.parent()).and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Portfolio".into());
-    let Some(out) = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{title} portfolio.pdf")).save_file() else { return };
-    let mut items = Vec::new();
-    for f in &files {
-        match std::fs::read(f) {
-            Ok(b) => items.push((f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), b)),
-            Err(e) => {
-                app.status_message = format!("⚠ {}: {e}", f.display());
-                return;
+    crate::dialog::pick_files(app, crate::dialog::FileDialog::new().set_title("Files for the portfolio"), |app, files| {
+        let title = files.first().and_then(|f| f.parent()).and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Portfolio".into());
+        let Some(out) = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{title} portfolio.pdf")).save_file() else { return };
+        let mut items = Vec::new();
+        for f in &files {
+            match std::fs::read(f) {
+                Ok(b) => items.push((f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), b)),
+                Err(e) => {
+                    app.status_message = format!("⚠ {}: {e}", f.display());
+                    return;
+                }
             }
         }
-    }
-    match glyphbind_core::create::create_portfolio(&title, &items).and_then(|mut d| glyphbind_core::save_bytes(&mut d, true)).and_then(|b| std::fs::write(&out, b).map_err(Into::into)) {
-        Ok(()) => {
-            app.open_path(out);
-            app.left_tab = crate::state::LeftTab::Attachments;
-            app.show_left = true;
+        match glyphbind_core::create::create_portfolio(&title, &items).and_then(|mut d| glyphbind_core::save_bytes(&mut d, true)).and_then(|b| std::fs::write(&out, b).map_err(Into::into)) {
+            Ok(()) => {
+                app.open_path(out);
+                app.left_tab = crate::state::LeftTab::Attachments;
+                app.show_left = true;
+            }
+            Err(e) => app.status_message = format!("⚠ {e}"),
         }
-        Err(e) => app.status_message = format!("⚠ {e}"),
-    }
+    });
 }
 
 /// Opens a new message in the default mail program with the document attached (as it
@@ -607,12 +607,14 @@ pub fn recheck_signatures(app: &mut GlyphbindApp) {
 
 /// Converts an XPS / OpenXPS document to PDF, then opens it.
 pub fn create_from_xps(app: &mut GlyphbindApp, ctx: &egui::Context) {
-    let Some(input) = crate::dialog::FileDialog::new().add_filter("XPS documents", &["xps", "oxps"]).pick_file() else { return };
-    let suggested = input.with_extension("pdf").file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into());
-    let Some(output) = pdf_dialog().set_title("Save the PDF as").set_file_name(&suggested).save_file() else { return };
-    app.spawn_job(ctx, "Converting the XPS file", move || {
-        let r = std::fs::read(&input).map_err(|e| e.to_string()).and_then(|d| glyphbind_core::xps::xps_to_pdf(&d).map_err(|e| e.to_string())).and_then(|mut doc| doc.save(&output).map(|_| ()).map_err(|e| e.to_string()));
-        crate::state::JobResult::Created(r.map(|_| output))
+    let ctx = ctx.clone();
+    crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("XPS documents", &["xps", "oxps"]), move |app, input| {
+        let suggested = input.with_extension("pdf").file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into());
+        let Some(output) = pdf_dialog().set_title("Save the PDF as").set_file_name(&suggested).save_file() else { return };
+        app.spawn_job(&ctx, "Converting the XPS file", move || {
+            let r = std::fs::read(&input).map_err(|e| e.to_string()).and_then(|d| glyphbind_core::xps::xps_to_pdf(&d).map_err(|e| e.to_string())).and_then(|mut doc| doc.save(&output).map(|_| ()).map_err(|e| e.to_string()));
+            crate::state::JobResult::Created(r.map(|_| output))
+        });
     });
 }
 
@@ -705,16 +707,14 @@ pub fn create_from_clipboard(app: &mut GlyphbindApp) {
 
 /// Converts an Office document to PDF with the installed Microsoft Office, then opens it.
 pub fn create_from_office(app: &mut GlyphbindApp, ctx: &egui::Context) {
-    let Some(input) = crate::dialog::FileDialog::new()
-        .add_filter("Office documents", &["doc", "docx", "rtf", "odt", "txt", "xls", "xlsx", "csv", "ods", "ppt", "pptx", "odp"])
-        .pick_file()
-    else {
-        return;
-    };
-    let suggested = input.with_extension("pdf").file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into());
-    let Some(output) = pdf_dialog().set_title("Save the PDF as").set_file_name(&suggested).save_file() else { return };
-    app.spawn_job(ctx, "Converting with Microsoft Office", move || {
-        crate::state::JobResult::Created(glyphbind_core::create::office_to_pdf(&input, &output).map(|_| output).map_err(|e| e.to_string()))
+    let dialog = crate::dialog::FileDialog::new().add_filter("Office documents", &["doc", "docx", "rtf", "odt", "txt", "xls", "xlsx", "csv", "ods", "ppt", "pptx", "odp"]);
+    let ctx = ctx.clone();
+    crate::dialog::pick_file(app, dialog, move |app, input| {
+        let suggested = input.with_extension("pdf").file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into());
+        let Some(output) = pdf_dialog().set_title("Save the PDF as").set_file_name(&suggested).save_file() else { return };
+        app.spawn_job(&ctx, "Converting with Microsoft Office", move || {
+            crate::state::JobResult::Created(glyphbind_core::create::office_to_pdf(&input, &output).map(|_| output).map_err(|e| e.to_string()))
+        });
     });
 }
 

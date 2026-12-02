@@ -23,8 +23,8 @@ fn doc(app: &GlyphbindApp) -> Option<lopdf::Document> {
     app.session.as_ref().map(|s| s.document.clone())
 }
 
-fn pick(title: &str, ext: &[&str]) -> Option<std::path::PathBuf> {
-    crate::dialog::FileDialog::new().set_title(title).add_filter("Files", ext).pick_file()
+fn pick(app: &mut GlyphbindApp, title: &str, ext: &[&str], then: impl FnOnce(&mut GlyphbindApp, std::path::PathBuf) + 'static) {
+    crate::dialog::pick_file(app, crate::dialog::FileDialog::new().set_title(title).add_filter("Files", ext), then);
 }
 
 /// Organize: clean-up tools, templates and layer import.
@@ -113,14 +113,14 @@ pub fn organize(ui: &mut Ui, app: &mut GlyphbindApp) {
         });
     });
     if ui.button("Import a page as a layer…").on_hover_text("Another PDF's page drawn on this page as a layer you can show or hide").clicked() {
-        if let Some(path) = pick("PDF to import", &["pdf"]) {
+        pick(app, "PDF to import", &["pdf"], |app, path| {
             let page = app.selected_page;
             let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             match lopdf::Document::load(&path) {
                 Ok(other) => app.edit(|d| glyphbind_core::acrotools::import_as_layer(d, page, &other, 1, &name).map(|_| format!("Added layer {name} on page {page}"))),
                 Err(e) => app.status_message = format!("⚠ {e}"),
             }
-        }
+        });
     }
 }
 
@@ -130,12 +130,10 @@ pub fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
         ui.horizontal(|ui| {
             for (label, fg) in [("Overlay a PDF…", true), ("Underlay a PDF…", false)] {
                 if ui.button(label).on_hover_text("Letterhead, form background or a draft layer, on every page").clicked() {
-                    if let Some(path) = pick("PDF to place", &["pdf"]) {
-                        match lopdf::Document::load(&path) {
-                            Ok(o) => app.edit(|d| glyphbind_core::edittools::overlay_pdf(d, &o, fg, true).map(|n| format!("Placed it on {n} page(s)"))),
-                            Err(e) => app.status_message = format!("⚠ {e}"),
-                        }
-                    }
+                    pick(app, "PDF to place", &["pdf"], move |app, path| match lopdf::Document::load(&path) {
+                        Ok(o) => app.edit(|d| glyphbind_core::edittools::overlay_pdf(d, &o, fg, true).map(|n| format!("Placed it on {n} page(s)"))),
+                        Err(e) => app.status_message = format!("⚠ {e}"),
+                    });
                 }
             }
         });
@@ -395,23 +393,21 @@ pub fn print_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
 pub fn file_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
     if ui.button("📄  Create PDF from Markdown, SVG, e-mail, EPUB or CBZ…").clicked() {
         ui.close_menu();
-        if let Some(input) = pick("File to convert", &["md", "markdown", "svg", "eml", "epub", "cbz", "html", "htm"]) {
+        pick(app, "File to convert", &["md", "markdown", "svg", "eml", "epub", "cbz", "html", "htm"], |app, input| {
             let out = std::env::temp_dir().join(format!("glyphbind-convert-{}.pdf", std::process::id()));
             match glyphbind_core::convertin::file_to_pdf(&input, &out).and_then(|_| lopdf::Document::load(&out).map_err(Into::into)) {
                 Ok(d) => new_tab(app, Ok(d), "Converted"),
                 Err(e) => app.status_message = format!("⚠ {e}"),
             }
             let _ = std::fs::remove_file(&out);
-        }
+        });
     }
     if ui.button("🩹  Open and repair a damaged PDF…").clicked() {
         ui.close_menu();
-        if let Some(input) = pick("Damaged PDF", &["pdf"]) {
-            match std::fs::read(&input).map_err(Into::into).and_then(|b| glyphbind_core::edittools::repair(&b)) {
-                Ok((d, repaired)) => new_tab(app, Ok(d), if repaired { "Repaired" } else { "It was readable" }),
-                Err(e) => app.status_message = format!("⚠ {e}"),
-            }
-        }
+        pick(app, "Damaged PDF", &["pdf"], |app, input| match std::fs::read(&input).map_err(Into::into).and_then(|b| glyphbind_core::edittools::repair(&b)) {
+            Ok((d, repaired)) => new_tab(app, Ok(d), if repaired { "Repaired" } else { "It was readable" }),
+            Err(e) => app.status_message = format!("⚠ {e}"),
+        });
     }
     let path = app.session.as_ref().and_then(|s| s.path.clone());
     if ui.add_enabled(path.is_some() && !app.is_dirty(), egui::Button::new("🏷  Rename the file from its title")).on_disabled_hover_text("Save the file first").clicked() {
@@ -475,12 +471,10 @@ pub fn comments(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         }
         if ui.button("Import comments (XFDF)…").clicked() {
-            if let Some(path) = pick("XFDF comments", &["xfdf", "xml"]) {
-                match std::fs::read_to_string(&path) {
-                    Ok(x) => app.edit(|d| review::import_comments_xfdf(d, &x).map(|(a, s)| if s > 0 { format!("Imported {a} comment(s); {s} not imported (replies or kinds Glyphbind does not draw)") } else { format!("Imported {a} comment(s)") })),
-                    Err(e) => app.status_message = format!("⚠ {e}"),
-                }
-            }
+            pick(app, "XFDF comments", &["xfdf", "xml"], |app, path| match std::fs::read_to_string(&path) {
+                Ok(x) => app.edit(|d| review::import_comments_xfdf(d, &x).map(|(a, s)| if s > 0 { format!("Imported {a} comment(s); {s} not imported (replies or kinds Glyphbind does not draw)") } else { format!("Imported {a} comment(s)") })),
+                Err(e) => app.status_message = format!("⚠ {e}"),
+            });
         }
     });
 }
@@ -630,13 +624,14 @@ pub fn signature_vault(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.add(egui::TextEdit::singleline(&mut app.vault_name).hint_text("Name, e.g. Signature or Initials").desired_width(160.0));
         });
         if ui.button("From a photo of it on paper…").on_hover_text("The paper is removed; only the ink is kept").clicked() {
-            if let Some(p) = pick("Photo of your signature", &["jpg", "jpeg", "png"]) {
+            let dir = dir.clone();
+            pick(app, "Photo of your signature", &["jpg", "jpeg", "png"], move |app, p| {
                 let name = if app.vault_name.trim().is_empty() { "Signature".to_string() } else { app.vault_name.trim().to_string() };
                 app.status_message = match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| glyphbind_core::review::signature_from_photo(&b).map_err(|e| e.to_string())).and_then(|png| std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(format!("{name}.png")), png)).map_err(|e| e.to_string())) {
                     Ok(()) => format!("Saved \"{name}\""),
                     Err(e) => format!("⚠ {e}"),
                 };
-            }
+            });
         }
         // Draw one: a small pad.
         ui.label(RichText::new("Or draw it here:").small());
