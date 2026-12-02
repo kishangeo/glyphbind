@@ -162,12 +162,27 @@ fn save_to(app: &mut GlyphbindApp, path: PathBuf) -> bool {
             crate::recovery::clear(Some(&path));
             let lock = if session.protection.is_some() { " (password protected)" } else { "" };
             app.status_message = format!("Saved {}{lock}", path.display());
+            sync_notes(app, &path);
             true
         }
         Err(e) => {
             app.status_message = format!("⚠ Save failed: {e}");
             false
         }
+    }
+}
+
+/// Writes the saved document's highlights and notes to the notes folder, when one is set.
+fn sync_notes(app: &mut GlyphbindApp, saved: &std::path::Path) {
+    let (Some(dir), Some(s)) = (app.settings.notes_folder.clone(), &app.session) else { return };
+    let notes = glyphbind_core::annotations::review_notes(&s.document);
+    if notes.is_empty() {
+        return;
+    }
+    let title = saved.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let md = format!("{}\nSource: [{}](<{}>)\n", glyphbind_core::annotations::notes_markdown(&notes, &title), title, saved.display());
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(format!("{title}.md")), md)) {
+        app.status_message = format!("⚠ Saved, but the notes could not be written: {e}");
     }
 }
 

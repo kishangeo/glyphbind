@@ -30,6 +30,9 @@ pub struct Settings {
     pub offline: bool,
     /// Ask GitHub for a newer version at start (off unless the user turns it on).
     pub update_check: bool,
+    /// Reading notes: each saved PDF's highlights and notes are also written to
+    /// <folder>/<file name>.md (e.g. an Obsidian vault); None = off.
+    pub notes_folder: Option<PathBuf>,
     /// Interface size (1.0 = 100 %); None = 100 %. Larger text is also sharper on
     /// displays at 100 % Windows scaling.
     pub ui_scale: Option<f32>,

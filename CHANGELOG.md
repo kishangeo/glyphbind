@@ -8,6 +8,14 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 ## Unreleased
 - Help → Check for updates: finds a newer version on GitHub and installs it (Windows installer, Android APK) or opens the download page; optional check at start, off by default and never in offline mode.
 - Android: release APKs are signed with one permanent key, so later versions install over this one without uninstalling.
+- Library → Literature map: which of your papers cite which, and the papers they cite that are missing from the folder (most cited first); copy their DOIs or save every citation as CSV.
+- Library search: value ranges with units ("ringwoodite 20-25 GPa", "5 to 10 µm") and year filters ("year:2010-2020"); the index updates itself once a session; one click indexes Zotero's PDFs.
+- Digitize → Read all curves: the lines and markers of a vector plot, one series per colour, straight from the PDF (exact values), as CSV through the calibrated axes.
+- Ask your library (local AI): pages ranked by how many of the question's words they contain, longer passages, and clickable [n] sources.
+- Peer review → Check the manuscript: figures and tables without captions, never mentioned or out of order; undefined abbreviations; units written two ways; word count.
+- Reference → Zotero: adds the reference to the open Zotero library. Reading notes can be kept in a folder (e.g. Obsidian), written each time you save.
+- Images can be placed see-through (opacity), to overlay a map on the micrograph of the same area.
+- A new robustness test opens, reads and draws 240 damaged copies of a paper.
 
 ## 0.2.1 - 2026-12-02
 

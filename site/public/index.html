@@ -4,13 +4,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Glyphbind: a desktop PDF editor that stays on your computer</title>
-  <meta name="description" content="Read, comment, edit, redact, sign, OCR and check PDFs on Windows, macOS, Linux and Android. No account, no telemetry, works offline.">
+  <title>Glyphbind: the PDF editor built for research</title>
+  <meta name="description" content="A PDF editor built for researchers: clickable citations, DOI to BibTeX, retraction checks, a searchable library of thousands of papers, and calibrated measurement on micrographs. Plus everything Acrobat is used for. Free, open source, offline.">
   <meta name="author" content="Kishan Tiwari">
   <meta name="color-scheme" content="light dark">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Glyphbind">
-  <meta property="og:description" content="A desktop PDF editor for papers, reports and legal files. No account, no telemetry, works offline.">
+  <meta property="og:description" content="The PDF editor built for research. Free, open source, no account, works offline.">
   <meta property="og:url" content="https://glyphbind.vercel.app/">
   <meta property="og:image" content="https://glyphbind.vercel.app/assets/shots/reading.webp">
   <meta name="twitter:card" content="summary_large_image">
@@ -29,7 +29,7 @@
     "@type": "SoftwareApplication",
     "name": "Glyphbind",
     "url": "https://glyphbind.vercel.app/",
-    "description": "Desktop PDF editor for research papers, reports and legal files: comments, editing, redaction, certificate signatures, OCR, accessibility and print checks. Works offline, no account.",
+    "description": "The PDF editor built for research: clickable citations, DOI to BibTeX, retraction checks, a searchable library with a literature map, data from plots and calibrated measurement on micrographs, plus editing, redaction, signatures and OCR. Free, open source, works offline.",
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
@@ -70,8 +70,8 @@
     <!-- Hero: message left, the real app right. -->
     <section class="hero wrap">
       <div class="hero-copy reveal">
-        <h1>The PDF editor that stays on your computer.</h1>
-        <p class="lead">A desktop PDF studio for papers, reports and legal files. Comments, redaction, signatures, OCR and print checks, offline.</p>
+        <h1>The PDF editor built for research.</h1>
+        <p class="lead">Read papers with clickable citations, turn DOIs into BibTeX, catch retracted references, search thousands of PDFs at once and measure micrographs in µm. Plus everything you use Acrobat for. Free, open source, and your unpublished work never leaves your computer.</p>
         <div class="cta-row">
           <a id="primary" class="btn btn-primary" href="#download">Download</a>
           <a class="btn btn-ghost" href="#features">See every feature</a>
@@ -88,8 +88,8 @@
 
     <!-- Plain facts, measured or counted. -->
     <section class="facts wrap" aria-label="At a glance">
-      <div><strong>About 30 MB</strong><span>One program, no installer services, no updater running in the background.</span></div>
-      <div><strong>No account</strong><span>No sign-in, no telemetry. It only goes online when you ask it to, and offline mode turns even that off.</span></div>
+      <div><strong>Free and open source</strong><span>No subscription, no account, no telemetry. Citable, with a Zenodo DOI.</span></div>
+      <div><strong>Private by design</strong><span>Online only when you ask. Offline mode, or the offline-only build, blocks every connection: safe for manuscripts under review.</span></div>
       <div><strong id="cli-count">80+ commands</strong><span>The same engine on the command line, for scripts, CI and watched folders.</span></div>
       <div><strong>Desktop and Android</strong><span>Windows (x64 and ARM), macOS (Apple Silicon and Intel), Linux, and a first Android version.</span></div>
     </section>
@@ -97,35 +97,36 @@
     <!-- Highlights: asymmetric grid with real screenshots. -->
     <section id="standouts" class="wrap section">
       <h2 class="reveal">What makes it different</h2>
+      <p class="section-lead reveal">Most PDF editors are made for contracts and forms. Glyphbind is made for the way researchers read, review and write.</p>
       <div class="bento">
-        <article class="cell cell-wide reveal">
+        <article class="cell cell-wide cell-flip reveal">
+          <img src="/assets/shots/organize.webp" width="1376" height="899" alt="Organize view with a grid of page thumbnails and page tools" loading="lazy">
           <div class="cell-text">
-            <h3>Every command, two keys away</h3>
-            <p>Press <kbd>Ctrl</kbd> <kbd>K</kbd> and type: "redact", "bates", "two pages", "night". The palette also searches the built-in manual, so the answer is never more than a few letters away.</p>
+            <h3>Reads papers the way you do</h3>
+            <p>Hover a citation such as [12] to see the reference, click to jump to it. Text is copied in reading order across columns. The DOI on page 1 becomes a formatted citation, BibTeX or RIS, and files can be renamed to <code>Author_Year_Journal_Title.pdf</code>.</p>
           </div>
-          <img src="/assets/shots/palette.webp" width="1376" height="899" alt="The command palette listing redaction commands and matching sections of the user manual" loading="lazy">
+        </article>
+        <article class="cell cell-tint reveal">
+          <h3>Your whole library, searched at once</h3>
+          <p>Index thousands of PDFs (or Zotero's) and search them in under a second, even by value: "ringwoodite 20-25 GPa". Map who cites whom and which cited papers you are missing, and ask questions answered from your own pages.</p>
+        </article>
+        <article class="cell reveal">
+          <h3>Measure micrographs in µm</h3>
+          <p>Glyphbind finds the scale bar on SEM and BSE images, then measures lengths and areas, counts grains and saves the statistics as CSV. No other PDF editor does this.</p>
         </article>
         <article class="cell cell-tall reveal">
           <img src="/assets/shots/compare.webp" width="1376" height="899" alt="Compare panel listing added and removed lines between two versions of a paper" loading="lazy">
           <div class="cell-text">
-            <h3>Compare versions like code</h3>
-            <p>Changed lines, page by page, in green and red. On the command line it works as a <code>git difftool</code>, with exit code 1 when files differ.</p>
+            <h3>Review and revise with confidence</h3>
+            <p>Check a reference list for unknown DOIs and retracted papers, and a manuscript for missing captions, undefined abbreviations and inconsistent units. Compare versions line by line, read exact data out of vector plots, and jump between LaTeX and the PDF with SyncTeX.</p>
           </div>
         </article>
-        <article class="cell cell-tint reveal">
-          <h3>Redaction that removes, not covers</h3>
-          <p>Text and pictures under a redaction are deleted from the file. Built-in patterns for e-mail, phone, card and ID numbers, your own pattern packs, Bates numbering and an audit report of what was removed.</p>
-        </article>
-        <article class="cell reveal">
-          <h3>Accessibility you can check</h3>
-          <p>Automatic tagging of headings, lists, tables and figures, alt text, a 32-rule full check with one-click fixes, and PDF/A, PDF/X and PDF/E conversion.</p>
-        </article>
-        <article class="cell cell-wide cell-flip reveal">
-          <img src="/assets/shots/organize.webp" width="1376" height="899" alt="Organize view with a grid of page thumbnails and page tools" loading="lazy">
+        <article class="cell cell-wide reveal">
           <div class="cell-text">
-            <h3>Built for research papers</h3>
-            <p>Search thousands of PDFs in a folder at once, find duplicates, pull references from DOIs, measure grains on SEM images from the scale bar, and jump between LaTeX and the PDF with SyncTeX.</p>
+            <h3>And everything you use Acrobat for</h3>
+            <p>Edit text and images, comments, forms, redaction that really removes content, certificate signatures with time stamps, OCR, PDF/A and PDF/X, accessibility tagging. Press <kbd>Ctrl</kbd> <kbd>K</kbd> to reach any command. The same engine runs on Windows, macOS, Linux and Android, and from the command line.</p>
           </div>
+          <img src="/assets/shots/palette.webp" width="1376" height="899" alt="The command palette listing redaction commands and matching sections of the user manual" loading="lazy">
         </article>
       </div>
     </section>
@@ -143,6 +144,7 @@
           <li><strong>Checking a certificate</strong><span>OCSP and CRL revocation checks</span></li>
           <li><strong>Adding an OCR language</strong><span>Tesseract language files</span></li>
           <li><strong>Saving a web page as PDF</strong><span>the page you asked for</span></li>
+          <li><strong>Checking for updates</strong><span>GitHub, only from Help or if you turn it on</span></li>
         </ul>
       </div>
     </section>
@@ -195,11 +197,13 @@
           <section class="group reveal">
             <h3>Library and references</h3>
             <ul>
-              <li>Full-text index of a whole folder tree</li>
+              <li>Full-text index of a whole folder tree, or of Zotero's PDFs</li>
+              <li>Search by value and year: "ringwoodite 20-25 GPa year:2010-2024"</li>
+              <li>Literature map: who cites whom, and the papers you are missing</li>
+              <li>Ask your library (local AI), with clickable page sources</li>
               <li>Duplicate finder: same file, same DOI, papers inside binders</li>
-              <li>DOI from the paper or a Crossref title search</li>
-              <li>Citation, BibTeX and RIS; rename to Author_Year_Title</li>
-              <li>Comment summaries to Markdown with links back to each page</li>
+              <li>DOI to citation, BibTeX and RIS; send to Zotero; rename to Author_Year_Title</li>
+              <li>Reading notes kept in a folder (Obsidian) each time you save</li>
             </ul>
           </section>
           <section class="group reveal">
@@ -208,6 +212,8 @@
               <li>Notes, highlights, underline, strike-out, drawing, shapes</li>
               <li>Clouds, callouts, stamps, replies and review states</li>
               <li>Merge reviewers' comments; FDF and XFDF</li>
+              <li>Manuscript check: captions, figure order, abbreviations, units</li>
+              <li>Reference check: uncited, unknown and retracted papers</li>
               <li>Spelling check of comments and fields</li>
               <li>Flatten comments into the page</li>
             </ul>

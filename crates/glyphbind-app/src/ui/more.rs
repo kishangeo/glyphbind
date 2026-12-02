@@ -855,14 +855,8 @@ pub fn ai_panel(ui: &mut Ui, ctx: &egui::Context, app: &mut GlyphbindApp) {
             ui.add(egui::TextEdit::singleline(&mut app.ai_question).hint_text("Ask your library").desired_width(200.0));
             if ui.button("Ask").on_hover_text("Searches your Library, then answers from the passages found, citing them").clicked() {
                 let q = app.ai_question.trim().to_string();
-                let passages: Vec<(String, u32, String)> = app
-                    .library
-                    .as_ref()
-                    .map(|lib| {
-                        let words: Vec<&str> = q.split_whitespace().filter(|w| w.chars().count() > 3).take(4).collect();
-                        lib.search(&words.join(" "), 8).into_iter().map(|h| (h.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), h.page, h.snippet)).collect()
-                    })
-                    .unwrap_or_default();
+                app.ai_sources = app.library.as_ref().map(|lib| lib.passages(&q, 8)).unwrap_or_default();
+                let passages: Vec<(String, u32, String)> = app.ai_sources.iter().map(|p| (p.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), p.page, p.text.clone())).collect();
                 let ai = ai.clone();
                 app.spawn_job(ctx, "Asking (local AI)", move || crate::state::JobResult::AiText(ai.ask(&q, &passages).map_err(|e| e.to_string())));
             }
@@ -870,6 +864,19 @@ pub fn ai_panel(ui: &mut Ui, ctx: &egui::Context, app: &mut GlyphbindApp) {
         if let Some(t) = app.ai_answer.clone() {
             ui.separator();
             ui.add(egui::Label::new(t.clone()).wrap());
+            // The passages the answer cites as [n]: click to open the page.
+            let mut open = None;
+            for (i, p) in app.ai_sources.iter().enumerate() {
+                if ui.link(RichText::new(format!("[{}] {}, p. {}", i + 1, crate::actions::display_name(&p.path), p.page)).small()).on_hover_text(&p.text).clicked() {
+                    open = Some((p.path.clone(), p.page));
+                }
+            }
+            if let Some((path, page)) = open {
+                crate::actions::open_recent(app, ctx, path.clone());
+                if app.session.as_ref().and_then(|s| s.path.as_ref()) == Some(&path) {
+                    app.select_page(page);
+                }
+            }
             ui.horizontal(|ui| {
                 if ui.small_button("📋 Copy").clicked() {
                     ctx.copy_text(t);

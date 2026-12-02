@@ -6,13 +6,35 @@
 
 Author: Kishan Tiwari (kishantiwari@iitkgp.ac.in)
 
-A desktop PDF editor written in Rust, built for reading and working with research
-papers: everything Adobe Acrobat is commonly used for, plus tools for a literature
-library (full-text search over thousands of PDFs, references from DOIs, tables and
-figures out of papers, calibrated measurement on micrographs). It runs offline;
-only the DOI lookup and optional signature timestamps go online.
+**The PDF editor built for research.** Free and open source, written in Rust, for Windows,
+macOS, Linux and Android, with the same engine on the command line.
 
-The same engine is available as a command-line tool for scripts and batch work.
+## Why Glyphbind
+
+Most PDF editors are made for contracts and forms. Glyphbind is made for the way researchers
+read, review and write:
+
+- **Reads papers the way you do.** Hover a citation such as [12] to see the reference, click
+  to jump to it. Text is copied in reading order across columns. The DOI on page 1 becomes a
+  formatted citation, BibTeX or RIS, and files can be renamed to
+  `Author_Year_Journal_Title.pdf`.
+- **Searches your whole library at once.** Index a folder of thousands of PDFs (or Zotero's)
+  and search all of them in under a second, even by value and year
+  (`ringwoodite 20-25 GPa year:2010-2024`). A literature map shows which of your papers cite
+  which, and the cited papers missing from your folder. Ask questions answered from your own
+  pages (local AI, with sources). Find duplicates, including papers inside combined binders.
+- **Measures micrographs.** It finds the scale bar on SEM and BSE images, then measures
+  lengths and areas in µm, counts grains and saves the statistics as CSV.
+- **Helps you review and revise.** Check a reference list for unknown DOIs and retracted
+  papers, and a manuscript for missing captions, figures out of order, undefined
+  abbreviations and units written two ways. Compare versions line by line, read exact data
+  out of vector plots, and jump between LaTeX and the PDF with SyncTeX.
+- **Fits your tools.** Send references to Zotero, keep reading notes in an Obsidian folder,
+  export highlights, tables and figures.
+- **Private enough for peer review.** No account, no telemetry, no cloud; the optional AI runs
+  on your own computer. Offline mode (or the `offline-only` build) blocks every connection.
+- **And everything you use Acrobat for**: editing, comments, forms, real redaction,
+  certificate signatures with time stamps, OCR, PDF/A and PDF/X, accessibility tagging.
 
 ## Download
 
@@ -27,9 +49,9 @@ made: [packaging/README.md](packaging/README.md).
 | Area | Features |
 |---|---|
 | **Read** | Single, continuous and two-page views; tabs; select and copy text in reading order (multi-column aware); search; night reading; read aloud; clickable citations (hover shows the reference, click jumps to it) |
-| **Library** | Full-text index of a whole folder tree (3,000+ PDFs searched in well under a second); duplicate finder (identical files, same DOI or text, papers contained in binders) |
-| **References** | DOI read from the paper (or title search on Crossref); citation, BibTeX and RIS; rename files to `Author_Year_Journal_Title.pdf`; fill document properties |
-| **Measure** | Find scale bars automatically (label in the text or read from the image) or calibrate by hand, then measure lengths and areas on SEM/BSE images; statistics and CSV for grain sizes |
+| **Library** | Full-text index of a whole folder tree or Zotero's PDFs (3,000+ PDFs searched in well under a second); search by value range and year; literature map (who cites whom, cited papers missing); ask your library (local AI); duplicate finder (identical files, same DOI or text, papers contained in binders) |
+| **References** | DOI read from the paper (or title search on Crossref); citation, BibTeX and RIS; send to Zotero; rename files to `Author_Year_Journal_Title.pdf`; fill document properties; reference-list check (uncited, unknown DOIs, retractions) and manuscript check (captions, figure order, abbreviations, units) |
+| **Measure** | Find scale bars automatically (label in the text or read from the image) or calibrate by hand, then measure lengths and areas on SEM/BSE images; statistics and CSV for grain sizes; overlay maps on micrographs; data out of plots (vector curves read exactly, or clicked points) |
 | **Organize** | Reorder by dragging thumbnails, rotate, delete, insert, extract, split (by pages, size or bookmarks), merge, crop, page labels, Bates numbers, print layouts (pages per sheet, booklet, poster) |
 | **Edit** | Replace text and whole paragraphs (in the document's own font where possible), move/replace images, add text, images, links, video and sound, watermarks, headers and footers |
 | **Comment** | Notes, highlights, underline, strike-out, drawing, shapes, clouds, callouts, stamps, replies; merge reviewers' comments; flatten |

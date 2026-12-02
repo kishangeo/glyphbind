@@ -213,6 +213,14 @@ axis), press **📈 Click ticks and points**, click those four ticks on the plot
 x2, y1, y2, then click the data points. **📋 Copy CSV** gives x,y for every point; **↶ Undo
 point** and **Clear** correct mistakes. Zoom in first for accuracy.
 
+**Read all curves (vector plots)**: most plots in recent papers are drawn as lines, not
+pictures. After clicking the four ticks, press **〰 Read all curves** and drag a box around the
+plot's data area. Glyphbind reads every line and marker drawn there from the PDF itself, one
+series per colour (lines as their points, markers as their centres), leaving out axes, ticks,
+gridlines and frames. **📋 Copy curves CSV** or **💾 Save…** gives series, x, y for every
+point, through the axes you calibrated. If nothing is found, the plot is a picture: click the
+points instead.
+
 ## 5. Organizing, editing and commenting
 
 ### 5.1 Organize
@@ -272,6 +280,10 @@ Dissolve and Glitter as a fade.
   clickable: web addresses, DOIs (to https://doi.org/…) and e-mail addresses. Addresses broken over two
   lines, as in reference lists, are joined. Text that already has a link is left alone.
 
+**Overlays** (Edit → Add image): set **Opacity** below 1 before dragging out the image, and it
+is placed see-through. Lay an EBSD or EDS map over the BSE image of the same area, then move
+and resize it with **Select image** until the features line up.
+
 **Images** (Edit → Images on the page): besides replace, save and delete, a selected image can
 be flipped (⇔ ⇕) or turned a quarter (⟲ ⟳) about its centre.
 
@@ -299,6 +311,11 @@ page number instead.
 author–year citations broken across lines. **🌐 …and DOIs online** also looks up each DOI in
 the list on Crossref: DOIs Crossref does not know, and papers that were retracted, withdrawn
 or carry an expression of concern. Only the DOIs are sent. Click a finding to go to it.
+**📝 Check the manuscript** reads the text (no internet) and lists, each with its page:
+figures and tables mentioned but without a caption, captioned but never mentioned, or first
+mentioned out of order (Figure 3 before Figure 2); abbreviations used more than once but
+never defined in brackets, such as "(EBSD)"; units written in more than one way (GPa and Gpa,
+µm and um, wt% and wt.%, °C and oC); and the number of words before the reference list.
 **📚 Save the reference list as BibTeX…** writes the list for Zotero (File → Import), JabRef or
 LaTeX; entries with a DOI are filled in from Crossref (unless offline mode is on), the others
 keep their printed text. Command line: `glyphbind review-report ms.pdf`,
@@ -348,6 +365,9 @@ your own image) and replies. The side panel's comment tab lists all comments.
 - **Merge reviewers' comments**: import the comments from reviewers' copies.
 - **Comment list (.csv)** and **Flatten** (burn comments into the page).
 - **Export → Reading notes** writes all highlights with the text they mark (section 10).
+  Tick **Keep notes in a folder** and choose a folder (an Obsidian vault, for example): each
+  time you save a PDF, its highlights and notes are written to `<folder>/<file name>.md`,
+  with a link back to the PDF, so your notes stay up to date by themselves.
 
 ## 6. Scans and OCR
 
@@ -536,10 +556,27 @@ The **Library** tool keeps a full-text index of a folder and all its subfolders.
    3,000 papers); later **Update index** only reads new or changed files.
 2. **Search**: every word must appear; put a phrase in "quotes". Results show the file, the
    page of the first match and a snippet. Click a result to open it at that page with the
-   words highlighted.
+   words highlighted. Two additions narrow a search:
+   - **a range with a unit** finds papers that give a value in it: `ringwoodite 20-25 GPa`,
+     `grain 5 to 10 µm`, `1200..1500 K`. A value written as a range ("18–22 GPa") counts when
+     it overlaps.
+   - **year:2015** or **year:2010-2020** keeps papers from those years (the year in the file
+     name, as in `Author_Year_Journal_Title.pdf`, else the first year on page 1).
 3. **Find duplicates**: identical files, files with the same DOI or the same text, and PDFs
    that contain another paper in full (binders). Nothing is deleted; **📂** shows a file in
    Explorer.
+
+4. **Literature map** (**🕸 Map citations**): from the DOIs in each paper's reference list,
+   the papers in your folder that others in it cite (most cited first; hover to see who cites
+   them), and the papers your papers cite that are **missing from the folder**, most cited
+   first. Click a missing DOI to open it, or **📋 Copy all DOIs** and paste them into Zotero's
+   "Add item by identifier". **💾 Save as CSV…** writes every citation (citing file, cited DOI,
+   cited file) for a spreadsheet or a network program such as Gephi. Only references printed
+   with a DOI count, so older papers contribute less.
+
+The index is brought up to date by itself the first time you open the Library in a session
+(only new and changed files are read). If Zotero is installed, **Zotero's PDFs** indexes the
+PDFs attached in your Zotero library (`Zotero/storage`).
 
 Files over 250 MB are indexed by name and checksum only (reading them needs more memory
 than most PCs have free). Scanned PDFs need OCR before their text can be found.
@@ -604,6 +641,8 @@ than most PCs have free). Scanned PDFs need OCR before their text can be found.
   Crossref (only the DOI is sent). Without a DOI, **Search by title** shows candidates; press
   **Use** on the right one. Then copy a citation, BibTeX or RIS, save a .bib file,
   **Rename file** to `Author_Year_Journal_Title.pdf`, or **Fill document properties**.
+  **➕ Zotero** adds the reference to the collection open in Zotero (Zotero must be running;
+  it goes through Zotero's own connection on this computer, so nothing leaves it).
 - **Video, sound & 3D**: lists media in the PDF; ▶ plays it, 💾 saves it.
 - **Initial view**: how the file opens in Acrobat and other viewers. You can set the
   navigation panel (bookmarks, pages, attachments, full screen), the page layout (single,
@@ -918,10 +957,16 @@ sessions, with the workspace picker, offline mode and the manual.
 
 **Library → Local AI**: with a model server running on this computer (for example Ollama,
 `http://localhost:11434`), Glyphbind can summarise the open document, answer a question from
-passages it finds in your Library (citing them), and, in Inspect → Tags, draft alt text for the
+passages it finds in your Library, and, in Inspect → Tags, draft alt text for the
 figures on a page from the picture and its caption (a model that reads pictures, such as llava,
 is needed for that). Only addresses on this computer are accepted, so nothing leaves it; check
 the drafts before relying on them.
+
+**Ask your library**: type a question such as "What shock pressure does ringwoodite in Tenham
+record?" and press **Ask**. Glyphbind picks the eight pages of your Library that contain the
+most of its words (not all words need to appear) and gives the model a passage of each. The
+answer cites them as [1], [2] …, and the list under it links each number to its file and page:
+click one to check the source.
 
 **Compare → click a change**: an added or changed line in the comparison list is outlined on the
 page when you click it.

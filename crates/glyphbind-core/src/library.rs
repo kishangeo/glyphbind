@@ -257,20 +257,27 @@ pub struct Hit {
 
 impl Library {
     /// Files containing every word of `query` (case-insensitive), most matches first.
-    /// Words in quotes are matched as a phrase.
+    /// Words in quotes are matched as a phrase. A range with a unit ("20-25 GPa", "5 to 10 µm")
+    /// keeps files that write a value in that range; "year:2010-2020" (or "year:2015") keeps
+    /// papers from those years.
     pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
-        let terms = terms(query);
-        if terms.is_empty() {
+        let (rest, range) = value_range(query);
+        let (rest, years) = year_filter(&rest);
+        let terms = terms(&rest);
+        if terms.is_empty() && range.is_none() && years.is_none() {
             return vec![];
         }
+        let values = range.as_ref().map(|(lo, hi, unit)| (*lo, *hi, value_regex(unit)));
         let mut hits: Vec<Hit> = self
             .entries
             .iter()
             .filter(|e| !e.failed)
+            .filter(|e| years.is_none_or(|(a, b)| e.year().is_some_and(|y| (a..=b).contains(&y))))
             .filter_map(|e| {
                 let name = e.path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
                 let mut count = 0;
                 let mut first = None;
+                let mut len = 0;
                 for t in &terms {
                     let in_text = e.lower.match_indices(t.as_str()).count();
                     if in_text == 0 && !name.contains(t.as_str()) {
@@ -279,16 +286,209 @@ impl Library {
                     count += in_text;
                     if first.is_none() {
                         first = e.lower.find(t.as_str());
+                        len = t.len();
                     }
+                }
+                if let Some((lo, hi, re)) = &values {
+                    let found: Vec<std::ops::Range<usize>> = re
+                        .captures_iter(&e.text)
+                        .filter(|c| {
+                            let a: f64 = c[1].parse().unwrap_or(f64::NAN);
+                            let b: f64 = c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(a);
+                            a.min(b) <= *hi && a.max(b) >= *lo
+                        })
+                        .map(|c| c.get(1).unwrap().start()..c.get(0).unwrap().end())
+                        .collect();
+                    let m = found.first()?;
+                    count += found.len();
+                    first = Some(m.start);
+                    len = m.len();
                 }
                 let at = first.unwrap_or(0);
                 let page = e.page_starts.partition_point(|s| *s as usize <= at).max(1) as u32;
-                Some(Hit { path: e.path.clone(), page, count, snippet: snippet(&e.text, at, terms[0].len()) })
+                Some(Hit { path: e.path.clone(), page, count, snippet: snippet(&e.text, at, len) })
             })
             .collect();
         hits.sort_by(|a, b| b.count.cmp(&a.count).then(a.path.cmp(&b.path)));
         hits.truncate(limit);
         hits
+    }
+}
+
+/// "20-25 GPa", "20 – 25 GPa", "5 to 10 µm", "1200..1500 K" in a query: (from, to, unit) and
+/// the query without it.
+fn value_range(query: &str) -> (String, Option<(f64, f64, String)>) {
+    let re = regex::Regex::new(r"(-?\d+(?:\.\d+)?)\s*(?:-|–|—|to|\.\.)\s*(-?\d+(?:\.\d+)?)\s*([^\s\d\-–—.,;:]+)").unwrap();
+    let Some(c) = re.captures(query) else { return (query.to_string(), None) };
+    let (a, b): (f64, f64) = (c[1].parse().unwrap_or(0.0), c[2].parse().unwrap_or(0.0));
+    let m = c.get(0).unwrap();
+    let rest = format!("{} {}", &query[..m.start()], &query[m.end()..]);
+    (rest, Some((a.min(b), a.max(b), c[3].to_string())))
+}
+
+/// "year:2010-2020" or "year:2015" in a query.
+fn year_filter(query: &str) -> (String, Option<(u32, u32)>) {
+    let re = regex::Regex::new(r"(?i)\byear:(\d{4})(?:\s*-\s*(\d{4}))?").unwrap();
+    let Some(c) = re.captures(query) else { return (query.to_string(), None) };
+    let a: u32 = c[1].parse().unwrap_or(0);
+    let b: u32 = c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(a);
+    let m = c.get(0).unwrap();
+    let rest = format!("{} {}", &query[..m.start()], &query[m.end()..]);
+    (rest, Some((a.min(b), a.max(b))))
+}
+
+/// A value written with `unit`: "22 GPa", "22.5GPa", or a range "20–25 GPa".
+fn value_regex(unit: &str) -> regex::Regex {
+    regex::Regex::new(&format!(r"(?i)(?:^|[^\d.])(-?\d+(?:\.\d+)?)(?:\s*(?:-|–|—|to)\s*(-?\d+(?:\.\d+)?))?\s*{}(?:$|[^\p{{L}}])", regex::escape(unit))).unwrap()
+}
+
+impl Entry {
+    /// The publication year: from the file name (Author_Year_…), else the first year on page 1.
+    pub fn year(&self) -> Option<u32> {
+        let re = regex::Regex::new(r"(?:^|\D)(19[5-9]\d|20[0-4]\d)(?:\D|$)").unwrap();
+        let name = self.path.file_stem()?.to_string_lossy().into_owned();
+        re.captures(&name).or_else(|| re.captures(self.first_page())).and_then(|c| c[1].parse().ok())
+    }
+
+    fn first_page(&self) -> &str {
+        let end = self.page_starts.get(1).map_or(self.text.len(), |s| *s as usize).min(self.text.len());
+        self.text.get(..end).unwrap_or("")
+    }
+}
+
+/// A page of a library PDF that answers part of a question.
+#[derive(Debug, Clone)]
+pub struct Passage {
+    pub path: PathBuf,
+    pub page: u32,
+    /// About 900 characters of the page around the question's words.
+    pub text: String,
+}
+
+const STOP: &[&str] = &["what", "which", "when", "where", "does", "that", "this", "with", "from", "have", "were", "they", "their", "there", "about", "into", "than", "then", "them", "these", "those", "been", "being", "also", "such", "only", "more", "most", "some", "many", "much", "very", "show", "shows", "paper", "papers", "report", "reported", "give", "given"];
+
+impl Library {
+    /// The pages that best answer `question`: those with the most of its words (and the most
+    /// matches), at most two per file, best first. Words need not all appear.
+    pub fn passages(&self, question: &str, n: usize) -> Vec<Passage> {
+        let mut words: Vec<String> = question.split(|c: char| !c.is_alphanumeric()).map(str::to_ascii_lowercase).filter(|w| w.chars().count() > 3 && !STOP.contains(&w.as_str())).collect();
+        words.dedup();
+        if words.is_empty() {
+            return vec![];
+        }
+        let mut scored: Vec<(usize, usize, usize, usize)> = Vec::new(); // (score, entry, page index, at)
+        for (ei, e) in self.entries.iter().enumerate().filter(|(_, e)| !e.failed) {
+            let mut pages: Vec<(usize, usize, usize)> = Vec::new();
+            for (pi, start) in e.page_starts.iter().enumerate() {
+                let (a, b) = (*start as usize, e.page_starts.get(pi + 1).map_or(e.lower.len(), |s| *s as usize).min(e.lower.len()));
+                let Some(page) = e.lower.get(a..b) else { continue };
+                let (mut distinct, mut hits, mut at) = (0, 0, usize::MAX);
+                for w in &words {
+                    let c = page.matches(w.as_str()).count();
+                    if c > 0 {
+                        distinct += 1;
+                        hits += c.min(5);
+                        at = at.min(a + page.find(w.as_str()).unwrap_or(0));
+                    }
+                }
+                if distinct > 0 {
+                    pages.push((distinct * 10 + hits, pi, at));
+                }
+            }
+            pages.sort_by(|x, y| y.0.cmp(&x.0));
+            scored.extend(pages.into_iter().take(2).map(|(s, pi, at)| (s, ei, pi, at)));
+        }
+        scored.sort_by(|x, y| y.0.cmp(&x.0));
+        scored
+            .into_iter()
+            .take(n)
+            .map(|(_, ei, pi, at)| {
+                let e = &self.entries[ei];
+                let s = snippet(&e.text, at, 1);
+                // A longer window than a search snippet: the model needs whole sentences.
+                let mut a = at.saturating_sub(300);
+                while !e.text.is_char_boundary(a) {
+                    a -= 1;
+                }
+                let mut b = (at + 600).min(e.text.len());
+                while !e.text.is_char_boundary(b) {
+                    b += 1;
+                }
+                let text = e.text[a..b].split_whitespace().collect::<Vec<_>>().join(" ");
+                Passage { path: e.path.clone(), page: pi as u32 + 1, text: if text.is_empty() { s } else { text } }
+            })
+            .collect()
+    }
+}
+
+/// DOIs written in a text (reference lists, footers), lower case, without trailing punctuation.
+pub fn dois_in(text: &str) -> Vec<String> {
+    let re = regex::Regex::new(r#"(?i)\b10\.\d{4,9}/[^\s"<>]+"#).unwrap();
+    let mut out: Vec<String> = Vec::new();
+    for m in re.find_iter(text) {
+        let d = m.as_str().trim_end_matches(['.', ',', ';', ':', ')', ']', '}', '\'']).to_lowercase();
+        if !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// Who cites whom inside a library, from the DOIs in each paper's reference list.
+#[derive(Debug, Clone, Default)]
+pub struct LitMap {
+    /// Papers in the library that others in it cite, with the citing papers; most cited first.
+    pub cited: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// DOIs that papers in the library cite but that are not in it, with the citing papers;
+    /// most cited first (the papers you may be missing).
+    pub missing: Vec<(String, Vec<PathBuf>)>,
+    /// Every citation found: citing paper, cited DOI.
+    pub links: Vec<(PathBuf, String)>,
+}
+
+impl LitMap {
+    /// The citations as CSV (citing file, cited DOI, cited file if it is in the library), for
+    /// a spreadsheet or a network program such as Gephi.
+    pub fn csv(&self, lib: &Library) -> String {
+        let by_doi: HashMap<&str, &Path> = lib.entries.iter().filter(|e| !e.doi.is_empty()).map(|e| (e.doi.as_str(), e.path.as_path())).collect();
+        let q = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+        let mut out = String::from("citing,cited_doi,cited_file\n");
+        for (from, doi) in &self.links {
+            let to = by_doi.get(doi.as_str()).map(|p| p.display().to_string()).unwrap_or_default();
+            out.push_str(&format!("{},{},{}\n", q(&from.display().to_string()), q(doi), q(&to)));
+        }
+        out
+    }
+}
+
+impl Library {
+    /// The literature map: which papers here cite which others, and what they cite that is
+    /// missing. Only references with a DOI written in the PDF count; a paper's own DOI (on
+    /// its first page) is not a citation.
+    pub fn literature_map(&self) -> LitMap {
+        let by_doi: HashMap<&str, &Path> = self.entries.iter().filter(|e| !e.doi.is_empty()).map(|e| (e.doi.as_str(), e.path.as_path())).collect();
+        let mut cited: HashMap<&Path, Vec<PathBuf>> = HashMap::new();
+        let mut missing: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        let mut links = Vec::new();
+        for e in self.entries.iter().filter(|e| !e.failed) {
+            let own = dois_in(e.first_page());
+            for d in dois_in(&e.text) {
+                if d == e.doi || own.contains(&d) {
+                    continue;
+                }
+                links.push((e.path.clone(), d.clone()));
+                match by_doi.get(d.as_str()) {
+                    Some(p) if *p != e.path.as_path() => cited.entry(p).or_default().push(e.path.clone()),
+                    Some(_) => {}
+                    None => missing.entry(d).or_default().push(e.path.clone()),
+                }
+            }
+        }
+        let mut cited: Vec<(PathBuf, Vec<PathBuf>)> = cited.into_iter().map(|(p, v)| (p.to_path_buf(), v)).collect();
+        cited.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+        let mut missing: Vec<(String, Vec<PathBuf>)> = missing.into_iter().collect();
+        missing.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+        LitMap { cited, missing, links }
     }
 }
 
@@ -456,6 +656,45 @@ mod tests {
         std::fs::remove_file(dir.join("A copy.pdf")).unwrap();
         let again = Library::build(&dir, Some(back), &Progress::default());
         assert_eq!(again.entries.len(), 3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn values_years_and_citation_map() {
+        let dir = std::env::temp_dir().join(format!("glyphbind-map-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        paper(&dir, "Smith_2015_EPSL_Ringwoodite.pdf", &["doi 10.1016/j.epsl.2015.01.001 ringwoodite formed at 22 GPa in the vein", "References Jones 10.1016/j.gca.2010.02.002 and Lee 10.1038/ngeo999."]);
+        paper(&dir, "Jones_2010_GCA_Wadsleyite.pdf", &["doi 10.1016/j.gca.2010.02.002 wadsleyite needs 14-16 GPa in our runs", "References 10.1038/ngeo999 again."]);
+        let lib = Library::build(&dir, None, &Progress::default());
+        assert_eq!(lib.entries.iter().map(|e| e.year()).collect::<Vec<_>>(), vec![Some(2010), Some(2015)]);
+        let hits = |q: &str| lib.search(q, 10).iter().map(|h| h.path.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(hits("20-25 GPa"), vec!["Smith_2015_EPSL_Ringwoodite.pdf"]);
+        assert_eq!(hits("wadsleyite 15 to 18 GPa"), vec!["Jones_2010_GCA_Wadsleyite.pdf"]);
+        assert!(hits("ringwoodite 30-40 GPa").is_empty());
+        assert_eq!(hits("GPa year:2011-2020"), vec!["Smith_2015_EPSL_Ringwoodite.pdf"]);
+        let map = lib.literature_map();
+        let lib_dois: Vec<&str> = lib.entries.iter().map(|e| e.doi.as_str()).collect();
+        if lib_dois.contains(&"10.1016/j.gca.2010.02.002") {
+            assert_eq!(map.cited.len(), 1, "{map:?}");
+            assert!(map.cited[0].0.ends_with("Jones_2010_GCA_Wadsleyite.pdf"));
+        }
+        assert_eq!(map.missing[0].0, "10.1038/ngeo999");
+        assert_eq!(map.missing[0].1.len(), 2);
+        assert!(map.csv(&lib).lines().count() >= 3);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn passages_rank_pages_by_question_words() {
+        let dir = std::env::temp_dir().join(format!("glyphbind-ask-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        paper(&dir, "A.pdf", &["Introduction about meteorites in general", "Ringwoodite in the Tenham chondrite records a shock pressure of 20 GPa"]);
+        paper(&dir, "B.pdf", &["Tenham is an L6 chondrite fall from Australia"]);
+        let lib = Library::build(&dir, None, &Progress::default());
+        let p = lib.passages("What shock pressure does ringwoodite in Tenham record?", 5);
+        assert!(p[0].path.ends_with("A.pdf") && p[0].page == 2, "{p:?}");
+        assert!(p.iter().any(|x| x.path.ends_with("B.pdf")));
+        assert!(p[0].text.contains("20 GPa"));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

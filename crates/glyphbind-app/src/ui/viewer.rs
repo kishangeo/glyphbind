@@ -1019,6 +1019,16 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
             app.snapshot_req = Some((page, from, to));
         }
         ClickTool::Grains => count_grains(app, page, from, to, rect),
+        ClickTool::PlotCurves => {
+            app.plot_series = glyphbind_core::plotdata::series_in(doc, page, [from.0, from.1, to.0, to.1]).unwrap_or_default();
+            let points: usize = app.plot_series.iter().map(|s| s.points.len()).sum();
+            app.status_message = if app.plot_series.is_empty() {
+                "No curves or markers drawn as vectors in that area: the plot may be a picture. Click the points instead.".into()
+            } else {
+                format!("Read {} series ({points} points) from the plot: copy or save them as CSV in the Digitize panel.", app.plot_series.len())
+            };
+            app.click_tool = ClickTool::None;
+        }
         ClickTool::ZoomBox => {
             let (w, h) = shown_size(app, page);
             let (bw, bh) = (((to.0 - from.0).abs() as f32 * w).max(5.0), ((to.1 - from.1).abs() as f32 * h).max(5.0));
@@ -1085,7 +1095,10 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
             app.edit(|d| ann::add_link(d, page, from, to, &target).map(|_| format!("Added a link on page {page}")));
         }
         ClickTool::Image => match app.image_data.clone() {
-            Some((name, data)) => app.edit(|d| glyphbind_core::media::add_image(d, page, from, to, &data).map(|_| format!("Placed {name} on page {page}"))),
+            Some((name, data)) => {
+                let opacity = app.image_opacity as f64;
+                app.edit(|d| glyphbind_core::media::add_image_with_opacity(d, page, from, to, &data, opacity).map(|_| format!("Placed {name} on page {page}")))
+            }
             None => app.status_message = "Choose an image in the Edit panel first.".into(),
         },
         ClickTool::Barcode => {

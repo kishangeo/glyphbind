@@ -245,6 +245,8 @@ pub enum ClickTool {
     Digitize,
     /// Drag over a micrograph to count its grains.
     Grains,
+    /// Drag around a vector plot to read its curves and markers (after the digitizer's ticks).
+    PlotCurves,
 }
 
 impl ClickTool {
@@ -284,6 +286,7 @@ impl ClickTool {
             ClickTool::PrintArea => "Drag over the area to print",
             ClickTool::Digitize => "Click two x-axis ticks, two y-axis ticks, then the data points",
             ClickTool::Grains => "Drag over the micrograph to count its grains",
+            ClickTool::PlotCurves => "Drag a box around the plot's data area",
             ClickTool::Loupe => "Click a spot to magnify it; the loupe window shows it rendered sharp",
             ClickTool::Article => "Drag a box around each part of the article, in reading order, then Finish",
             ClickTool::EraseInk => "Drag across a drawing to erase that part of it",
@@ -469,6 +472,8 @@ pub enum JobResult {
     Update(Result<glyphbind_core::update::Release, String>, bool),
     /// The downloaded installer.
     UpdateReady(Result<PathBuf, String>),
+    /// Manuscript check results.
+    Manuscript(Vec<glyphbind_core::peerreview::RefIssue>),
 }
 
 pub struct Job {
@@ -531,6 +536,10 @@ pub struct GlyphbindApp {
     /// Plot digitizer: clicked points (user space; the first four are the axis ticks), the
     /// tick values typed (x1, x2, y1, y2) and logarithmic x / y.
     pub digitize_pts: Vec<(f64, f64)>,
+    /// Curves and markers read from a vector plot (page fractions).
+    pub plot_series: Vec<glyphbind_core::plotdata::Series>,
+    /// Opacity of images placed with the Image tool (below 1 = an overlay).
+    pub image_opacity: f32,
     pub digitize_vals: [String; 4],
     pub digitize_log: [bool; 2],
     /// Grain counting: grey threshold, grains lighter than the background, smallest grain (px).
@@ -655,6 +664,12 @@ pub struct GlyphbindApp {
     pub recovery_offer: Vec<crate::recovery::Recovery>,
     pub lib_hits: Vec<glyphbind_core::library::Hit>,
     pub lib_dups: Option<Vec<glyphbind_core::library::DuplicateGroup>>,
+    /// Library → Literature map, once made.
+    pub lib_map: Option<glyphbind_core::library::LitMap>,
+    /// The index was brought up to date once this session (done by itself after loading).
+    pub lib_refreshed: bool,
+    /// Peer review → Check the manuscript, once run.
+    pub ms_issues: Option<Vec<glyphbind_core::peerreview::RefIssue>>,
     pub ref_doi: String,
     pub ref_query: String,
     pub ref_work: Option<glyphbind_core::reference::Work>,
@@ -757,6 +772,8 @@ pub struct GlyphbindApp {
     pub session_name: String,
     /// Local AI: the last answer, and the question being asked.
     pub ai_answer: Option<String>,
+    /// The library passages the last answer was given from.
+    pub ai_sources: Vec<glyphbind_core::library::Passage>,
     pub ai_question: String,
     pub vim_g: Option<std::time::Instant>,
     pub split_strip: ThumbWorker,
@@ -975,6 +992,8 @@ impl GlyphbindApp {
             page_clipboard: None,
             ref_issues: None,
             digitize_pts: Vec::new(),
+            plot_series: Vec::new(),
+            image_opacity: 1.0,
             digitize_vals: Default::default(),
             digitize_log: [false; 2],
             grain_threshold: 100,
@@ -1077,6 +1096,9 @@ impl GlyphbindApp {
             recovery_offer: crate::recovery::pending(),
             lib_hits: Vec::new(),
             lib_dups: None,
+            lib_map: None,
+            lib_refreshed: false,
+            ms_issues: None,
             ref_doi: String::new(),
             ref_query: String::new(),
             ref_work: None,
@@ -1140,6 +1162,7 @@ impl GlyphbindApp {
             scroll_by: 0.0,
             session_name: String::new(),
             ai_answer: None,
+            ai_sources: Vec::new(),
             ai_question: String::new(),
             vim_g: None,
             split_strip: ThumbWorker::with_night(egui_ctx.clone(), true),
@@ -2022,6 +2045,10 @@ impl GlyphbindApp {
                 JobResult::Suspects(Err(e)) => self.status_message = format!("⚠ {e}"),
                 JobResult::Update(r, manual) => crate::update::checked(self, r, manual),
                 JobResult::UpdateReady(r) => crate::update::ready(self, r),
+                JobResult::Manuscript(v) => {
+                    self.status_message = format!("Manuscript check: {} finding(s)", v.len().saturating_sub(1));
+                    self.ms_issues = Some(v);
+                }
                 JobResult::Library(lib, msg) => {
                     self.lib_progress = None;
                     self.library_loaded = true;

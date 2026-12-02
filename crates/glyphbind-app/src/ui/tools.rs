@@ -862,6 +862,10 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
     });
     if app.image_data.is_some() {
+        ui.horizontal(|ui| {
+            ui.label("Opacity");
+            ui.add(egui::Slider::new(&mut app.image_opacity, 0.1..=1.0).show_value(true)).on_hover_text("Below 1 the image is see-through: lay a map (EBSD, EDS) over the micrograph of the same area, then move and resize it with Select image until they line up");
+        });
         click_tool_button(ui, app, ClickTool::Image, "✚ Drag out where it goes");
     }
 
@@ -1057,6 +1061,19 @@ fn peer_review(ui: &mut Ui, app: &mut GlyphbindApp) {
             check(&c[1], app, true);
         }
     });
+    if wide(ui, "📝 Check the manuscript").on_hover_text("Figures and tables without captions, never mentioned or out of order; abbreviations never defined; units written in two ways; word count (no internet)").clicked() {
+        if let Some(doc) = app.session.as_ref().map(|s| s.document.clone()) {
+            app.ms_issues = None;
+            app.spawn_job(ui.ctx(), "Checking the manuscript", move || JobResult::Manuscript(peerreview::check_manuscript(&doc)));
+        }
+    }
+    if let Some(issues) = app.ms_issues.clone() {
+        for i in issues {
+            if ui.link(format!("p. {} · {}: {}", i.page, i.what, i.problem)).clicked() {
+                app.select_page(i.page);
+            }
+        }
+    }
     if wide(ui, "📚 Save the reference list as BibTeX…").on_hover_text("For Zotero (File → Import), JabRef or LaTeX. Entries with a DOI are filled in from Crossref unless offline mode is on.").clicked() {
         if let Some(doc) = app.session.as_ref().map(|s| s.document.clone()) {
             let name = format!("{}_references.bib", actions::stem(app));
@@ -1761,6 +1778,26 @@ fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 
     section(ui, "Reading notes");
     hint(ui, app, "Your highlights with the text they mark, plus notes, text boxes and replies, page by page.");
+    // (Not on Android: apps there cannot keep writing into a folder of their choice.)
+    if !cfg!(target_os = "android") {
+        ui.horizontal_wrapped(|ui| {
+            let mut on = app.settings.notes_folder.is_some();
+            if ui.checkbox(&mut on, "Keep notes in a folder").on_hover_text("Each time you save a PDF, its highlights and notes are written to <folder>/<file name>.md (for Obsidian, Logseq or any notes folder)").changed() {
+                if on {
+                    if let Some(dir) = crate::dialog::FileDialog::new().set_title("Folder for reading notes").pick_folder() {
+                        app.settings.notes_folder = Some(dir);
+                        app.settings.save();
+                    }
+                } else {
+                    app.settings.notes_folder = None;
+                    app.settings.save();
+                }
+            }
+            if let Some(d) = &app.settings.notes_folder {
+                ui.label(RichText::new(d.display().to_string()).small());
+            }
+        });
+    }
     ui.columns(2, |c| {
         if wide(&mut c[0], "📝 Notes → Markdown…").clicked() {
             export_notes(app, "md");
@@ -2428,6 +2465,15 @@ fn reference_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     app.status_message = format!("{} copied to the clipboard.", label.trim_start_matches("📋 "));
                 }
             }
+            if ui.button("➕ Zotero").on_hover_text("Adds the reference to the collection open in Zotero (Zotero must be running; nothing leaves this computer)").clicked() {
+                let w = w.clone();
+                app.spawn_job(ui.ctx(), "Sending to Zotero", move || {
+                    JobResult::Status(match glyphbind_core::zotero::save(&w) {
+                        Ok(()) => "Added to Zotero.".into(),
+                        Err(e) => format!("⚠ {e}"),
+                    })
+                });
+            }
             if ui.button("💾 Save .bib…").on_hover_text("Save the BibTeX entry as a file").clicked() {
                 if let Some(path) = crate::dialog::FileDialog::new().add_filter("BibTeX", &["bib"]).set_file_name(format!("{}.bib", w.key())).save_file() {
                     app.status_message = match std::fs::write(&path, w.bibtex()) {
@@ -2492,16 +2538,30 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 app.settings.save();
             }
         }
+        if let Some(z) = glyphbind_core::zotero::storage_dir().filter(|z| root.as_ref() != Some(z)) {
+            if ui.add_enabled(!busy, egui::Button::new("Zotero's PDFs")).on_hover_text(format!("Index the PDFs attached in Zotero ({})", z.display())).clicked() {
+                app.settings.library_root = Some(z);
+                app.settings.save();
+                app.lib_refreshed = false;
+            }
+        }
         let label = if app.library.is_some() { "🔄 Update index" } else { "🔄 Build index" };
-        if ui.add_enabled(!busy && root.is_some(), egui::Button::new(label)).on_hover_text("Reads new and changed PDFs; unchanged ones are kept").clicked() {
+        // Once a session the saved index is brought up to date by itself (only new and
+        // changed files are read, so this is quick).
+        let auto = !busy && !app.lib_refreshed && app.library.is_some() && root.is_some();
+        if auto || ui.add_enabled(!busy && root.is_some(), egui::Button::new(label)).on_hover_text("Reads new and changed PDFs; unchanged ones are kept").clicked() {
+            app.lib_refreshed = true;
             let root = root.clone().unwrap();
             let prev = app.library.take();
             let progress = std::sync::Arc::new(Progress::default());
             app.lib_progress = Some(progress.clone());
+            app.lib_map = None;
             app.spawn_job(ctx, "Indexing the library", move || {
                 let t = std::time::Instant::now();
+                let before = prev.as_ref().map(|l| l.entries.len());
                 let lib = Library::build(&root, prev, &progress);
                 let msg = match lib.save(&library_file()) {
+                    Ok(()) if before.is_some() => format!("Library up to date: {} PDFs, {} pages", lib.entries.len(), lib.pages()),
                     Ok(()) => format!("Indexed {} PDFs ({} pages) in {:.0} s", lib.entries.len(), lib.pages(), t.elapsed().as_secs_f32()),
                     Err(e) => format!("⚠ Index built but not saved: {e}"),
                 };
@@ -2529,8 +2589,8 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     hint(ui, app, &format!("{} PDFs, {} pages indexed{}{}.", lib.entries.len(), lib.pages(), if unreadable > 0 { format!("; {unreadable} could not be read (damaged or password-protected)") } else { String::new() }, if large > 0 { format!("; {large} very large file(s) over 250 MB indexed by name only") } else { String::new() }));
 
     section(ui, "Search");
-    let resp = ui.add(egui::TextEdit::singleline(&mut app.lib_query).hint_text("e.g. seifertite raman, or \"post-stishovite\"").desired_width(f32::INFINITY));
-    let go = ui.button("🔍 Search").on_hover_text("Every word must appear in the PDF; quotes match a phrase").clicked() || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+    let resp = ui.add(egui::TextEdit::singleline(&mut app.lib_query).hint_text("e.g. ringwoodite 20-25 GPa year:2010-2024").desired_width(f32::INFINITY));
+    let go = ui.button("🔍 Search").on_hover_text("Every word must appear in the PDF; quotes match a phrase.\nA range with a unit (20-25 GPa, 5 to 10 µm) finds papers that give a value in it.\nyear:2015 or year:2010-2020 keeps papers from those years.").clicked() || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
     if go {
         let t = std::time::Instant::now();
         app.lib_hits = lib.search(&app.lib_query, 300);
@@ -2545,6 +2605,56 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         }
         ui.label(RichText::new(format!("p. {} · {} match(es)", h.page, h.count)).small().color(theme::muted(app.dark)));
         ui.label(RichText::new(&h.snippet).small());
+    }
+
+    section(ui, "Literature map");
+    if ui.button("🕸 Map citations").on_hover_text("From the DOIs in each paper's reference list: which of your papers cite which, and what they cite that is not in the folder").clicked() {
+        let t = std::time::Instant::now();
+        let map = lib.literature_map();
+        app.status_message = format!("{} citation(s) with a DOI; {} paper(s) here are cited by others here; {} cited paper(s) are not in the folder ({} ms)", map.links.len(), map.cited.len(), map.missing.len(), t.elapsed().as_millis());
+        app.lib_map = Some(map);
+    }
+    if let Some(map) = &app.lib_map {
+        if map.links.is_empty() {
+            hint(ui, app, "No DOIs were found in the reference lists (older papers often print none).");
+        }
+        if !map.cited.is_empty() {
+            egui::CollapsingHeader::new(format!("Most cited in your library ({})", map.cited.len())).id_salt("map_cited").default_open(true).show(ui, |ui| {
+                for (p, by) in map.cited.iter().take(30) {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.link(actions::display_name(p)).on_hover_text(by.iter().map(|b| format!("cited by {}", actions::display_name(b))).collect::<Vec<_>>().join("\n")).clicked() {
+                            open = Some((p.clone(), 1));
+                        }
+                        ui.label(RichText::new(format!("× {}", by.len())).small().color(theme::muted(app.dark)));
+                    });
+                }
+            });
+        }
+        if !map.missing.is_empty() {
+            egui::CollapsingHeader::new(format!("Cited here, missing from the folder ({})", map.missing.len())).id_salt("map_missing").default_open(true).show(ui, |ui| {
+                ui.label(RichText::new("Papers your papers cite that are not in the folder, most cited first.").small());
+                for (doi, by) in map.missing.iter().take(40) {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.link(doi).on_hover_text(by.iter().map(|b| format!("cited by {}", actions::display_name(b))).collect::<Vec<_>>().join("\n")).clicked() {
+                            let _ = actions::open_external(format!("https://doi.org/{doi}"));
+                        }
+                        ui.label(RichText::new(format!("× {}", by.len())).small().color(theme::muted(app.dark)));
+                    });
+                }
+                if ui.button("📋 Copy all DOIs").on_hover_text("One per line, for Zotero's \"Add item by identifier\"").clicked() {
+                    ui.ctx().copy_text(map.missing.iter().map(|(d, _)| d.as_str()).collect::<Vec<_>>().join("\n"));
+                    app.status_message = format!("{} DOI(s) copied.", map.missing.len());
+                }
+            });
+        }
+        if !map.links.is_empty() && ui.button("💾 Save as CSV…").on_hover_text("Every citation (citing file, cited DOI, cited file): open in a spreadsheet or a network program such as Gephi").clicked() {
+            if let Some(path) = crate::dialog::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name("literature-map.csv").save_file() {
+                app.status_message = match std::fs::write(&path, map.csv(lib)) {
+                    Ok(()) => format!("Saved {}", path.display()),
+                    Err(e) => format!("⚠ {e}"),
+                };
+            }
+        }
     }
 
     section(ui, "Duplicates");
@@ -2617,6 +2727,42 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
         });
         click_tool_button(ui, app, ClickTool::Digitize, "📈 Click ticks and points");
         let n = app.digitize_pts.len();
+        let calibrated = n >= 4 && app.digitize_vals.iter().all(|v| v.trim().parse::<f64>().is_ok());
+        ui.add_enabled_ui(calibrated, |ui| {
+            click_tool_button(ui, app, ClickTool::PlotCurves, "〰 Read all curves (vector plots)");
+        });
+        if !app.plot_series.is_empty() {
+            let v: Vec<f64> = app.digitize_vals.iter().map(|v| v.trim().parse().unwrap_or(0.0)).collect();
+            let p = &app.digitize_pts;
+            let axes = (p.len() >= 4).then(|| (Axis { a: (p[0].0, v[0]), b: (p[1].0, v[1]), log: app.digitize_log[0] }, Axis { a: (p[2].1, v[2]), b: (p[3].1, v[3]), log: app.digitize_log[1] }));
+            for s in &app.plot_series {
+                let [r, g, b] = s.colour.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("■").color(egui::Color32::from_rgb(r, g, b)));
+                    ui.label(RichText::new(format!("{} · {} points", s.name(), s.points.len())).small());
+                });
+            }
+            if let Some((x, y)) = axes {
+                let csv = glyphbind_core::plotdata::series_csv(&app.plot_series, &x, &y);
+                ui.horizontal(|ui| {
+                    if ui.button("📋 Copy curves CSV").on_hover_text("series, x, y for every point of every curve").clicked() {
+                        ui.ctx().copy_text(csv.clone());
+                        app.status_message = "Copied the curves as CSV".into();
+                    }
+                    if ui.button("💾 Save…").clicked() {
+                        if let Some(path) = crate::dialog::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name("plot-data.csv").save_file() {
+                            app.status_message = match std::fs::write(&path, &csv) {
+                                Ok(()) => format!("Saved {}", path.display()),
+                                Err(e) => format!("⚠ {e}"),
+                            };
+                        }
+                    }
+                    if ui.button("Clear").clicked() {
+                        app.plot_series.clear();
+                    }
+                });
+            }
+        }
         ui.label(if n < 4 { format!("{n} of 4 ticks clicked") } else { format!("4 ticks, {} data point(s)", n - 4) });
         let vals: Vec<Option<f64>> = app.digitize_vals.iter().map(|v| v.trim().parse().ok()).collect();
         let ready = n > 4 && vals.iter().all(Option::is_some);

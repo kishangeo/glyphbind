@@ -63,3 +63,40 @@ fn readers_survive_random_and_damaged_input() {
         let _ = media::images_to_pdf(&[rnd.clone()]);
     }
 }
+
+/// A damaged paper is opened, read (text, plot data, manuscript checks) and drawn: errors are
+/// fine, panics are not. The valid file is cut short at 40 places and has bytes overwritten
+/// in 200 copies.
+#[test]
+fn damaged_papers_open_read_and_draw_without_crashing() {
+    let mut doc = pages::blank_document(300.0, 400.0);
+    stamp::add_text_block(&mut doc, 1, 0.1, 0.1, &vec!["Ringwoodite at 20 GPa (see Fig. 1).".to_string(); 4], &stamp::TextStyle { size: 10.0, ..Default::default() }, 14.0).unwrap();
+    let mut good = Vec::new();
+    doc.save_to(&mut good).unwrap();
+    let mut cases: Vec<Vec<u8>> = (1..=40).map(|i| good[..good.len() * i / 41].to_vec()).collect();
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    for round in 0..200 {
+        cases.push(damaged(&good, &mut seed, 1 + round % 6));
+    }
+    let mut crashed = Vec::new();
+    for (i, c) in cases.into_iter().enumerate() {
+        let ok = std::panic::catch_unwind(move || {
+            let Ok(doc) = lopdf::Document::load_mem(&c) else { return };
+            let n = doc.get_pages().len() as u32;
+            for p in 1..=n.min(3) {
+                let _ = text::page_text(&doc, p);
+                let _ = plotdata::series_in(&doc, p, [0.0, 0.0, 1.0, 1.0]);
+            }
+            let _ = peerreview::check_manuscript(&doc);
+            if let Ok(snap) = render::RenderSnapshot::from_document(&doc) {
+                for p in 1..=n.min(2) {
+                    let _ = snap.render_page(p, 0.25);
+                }
+            }
+        });
+        if ok.is_err() {
+            crashed.push(i);
+        }
+    }
+    assert!(crashed.is_empty(), "damaged copies that crashed: {crashed:?}");
+}

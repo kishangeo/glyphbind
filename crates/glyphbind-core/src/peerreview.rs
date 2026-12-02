@@ -209,6 +209,121 @@ pub fn check_references(doc: &Document, online: bool) -> crate::error::Result<Ve
     Ok(out)
 }
 
+/// Checks a manuscript before submission, from its text (no internet):
+/// - figures and tables mentioned but without a caption, captioned but never mentioned, or
+///   first mentioned out of order (Figure 3 before Figure 2);
+/// - abbreviations used several times but never defined in brackets, e.g. "(EBSD)";
+/// - a unit written in more than one way (GPa and Gpa, µm and um, wt% and wt.%, °C and oC).
+///
+/// The last item is the word count of the text before the reference list.
+pub fn check_manuscript(doc: &Document) -> Vec<RefIssue> {
+    let n = doc.get_pages().len() as u32;
+    let pages: Vec<String> = (1..=n).map(|p| crate::text::page_text(doc, p)).collect();
+    let refs_at = reference_list(doc).start.map_or(u32::MAX, |(p, _)| p);
+    let mut out = Vec::new();
+    let issue = |what: String, problem: &str, page: u32| RefIssue { what, problem: problem.into(), page };
+
+    // Figures and tables.
+    let caption = regex::Regex::new(r"(?im)^\s*(fig(?:ure)?|table)\.?\s+(\d+)\s*[.:|]").unwrap();
+    let mention = regex::Regex::new(r"(?i)\b(fig(?:ure)?s?|tables?)\.?\s+(\d+)").unwrap();
+    for kind in ["Figure", "Table"] {
+        let is = |w: &str| w.to_lowercase().starts_with(if kind == "Figure" { "fig" } else { "tab" });
+        let mut captions: Vec<(u32, u32)> = Vec::new(); // (number, page)
+        let mut mentions: Vec<(u32, u32)> = Vec::new(); // in reading order
+        for (i, t) in pages.iter().enumerate() {
+            let page = i as u32 + 1;
+            let cap_spans: Vec<std::ops::Range<usize>> = caption.captures_iter(t).filter(|c| is(&c[1])).map(|c| {
+                if let Ok(num) = c[2].parse() {
+                    captions.push((num, page));
+                }
+                c.get(0).unwrap().range()
+            }).collect();
+            if page >= refs_at {
+                continue;
+            }
+            for c in mention.captures_iter(t).filter(|c| is(&c[1])) {
+                if cap_spans.iter().any(|s| s.contains(&c.get(0).unwrap().start())) {
+                    continue; // the caption's own label
+                }
+                if let Ok(num) = c[2].parse() {
+                    mentions.push((num, page));
+                }
+            }
+        }
+        let mut seen: Vec<u32> = Vec::new();
+        for (num, page) in &mentions {
+            if !seen.contains(num) {
+                if let Some(max) = seen.iter().max() {
+                    if *num < *max {
+                        out.push(issue(format!("{kind} {num}"), &format!("first mentioned after {kind} {max}"), *page));
+                    }
+                }
+                seen.push(*num);
+            }
+        }
+        for (num, page) in &mentions {
+            if !captions.iter().any(|(c, _)| c == num) && !out.iter().any(|i: &RefIssue| i.what == format!("{kind} {num}") && i.problem.contains("caption")) {
+                out.push(issue(format!("{kind} {num}"), "mentioned but has no caption", *page));
+            }
+        }
+        for (num, page) in &captions {
+            if !mentions.iter().any(|(m, _)| m == num) {
+                out.push(issue(format!("{kind} {num}"), "never mentioned in the text", *page));
+            }
+        }
+    }
+
+    // Abbreviations: two or more capitals (digits allowed), used at least twice, never in brackets.
+    let body: String = pages.iter().take((refs_at.min(n + 1) as usize).saturating_sub(1).max(1)).cloned().collect::<Vec<_>>().join("\n");
+    let abbr = regex::Regex::new(r"\b([A-Z][A-Z0-9]{1,6}s?)\b").unwrap();
+    let mut counts: std::collections::BTreeMap<String, (usize, u32)> = Default::default();
+    for (i, t) in pages.iter().enumerate().take((refs_at.min(n + 1) as usize).saturating_sub(1).max(1)) {
+        for c in abbr.captures_iter(t) {
+            let a = c[1].trim_end_matches('s').to_string();
+            if a.chars().filter(|c| c.is_ascii_uppercase()).count() >= 2 {
+                let e = counts.entry(a).or_insert((0, i as u32 + 1));
+                e.0 += 1;
+            }
+        }
+    }
+    const KNOWN: &[&str] = &["DOI", "USA", "UK", "EU", "PDF", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "DNA", "RNA", "NASA", "CO2", "H2O", "AM", "PM", "SI", "ISBN", "ISSN", "URL", "PhD", "UTC", "GMT", "MS"];
+    for (a, (count, page)) in counts {
+        let roman = a.chars().all(|c| "IVXLC".contains(c));
+        if count < 2 || roman || KNOWN.contains(&a.as_str()) || a.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let defined = body.contains(&format!("({a})")) || body.contains(&format!("({a}s)")) || body.contains(&format!("({a};")) || body.contains(&format!("({a},"));
+        if !defined {
+            out.push(issue(a, "abbreviation used but never defined in brackets", page));
+        }
+    }
+
+    // Units written in more than one way.
+    let units: &[(&str, &[&str])] = &[
+        ("GPa", &[r"\d\s?GPa\b", r"\d\s?(?:Gpa|GPA|gpa)\b"]),
+        ("µm", &[r"\d\s?[µμ]m\b", r"\d\s?um\b"]),
+        ("°C", &[r"\d\s?°C\b", r"\d\s?(?:oC|deg\.? ?C)\b"]),
+        ("wt%", &[r"\bwt%", r"\bwt\.\s?%", r"\bwt %"]),
+        ("cm−1", &[r"\d\s?cm[−-]1\b", r"\d\s?cm\^?-?1\b|\d\s?/cm\b"]),
+    ];
+    for (name, forms) in units {
+        let found: Vec<(usize, u32)> = forms
+            .iter()
+            .enumerate()
+            .filter_map(|(fi, f)| {
+                let re = regex::Regex::new(f).ok()?;
+                pages.iter().position(|t| re.is_match(t)).map(|p| (fi, p as u32 + 1))
+            })
+            .collect();
+        if found.len() > 1 {
+            out.push(issue((*name).into(), &format!("written in {} different ways", found.len()), found[1].1));
+        }
+    }
+    let words = body.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count();
+    out.push(issue("Length".into(), &format!("about {words} words before the reference list"), 1));
+    out
+}
+
 /// The paper's reference list as BibTeX (for Zotero, JabRef, LaTeX). With `online`, entries
 /// with a DOI are filled from Crossref; the rest become `@misc` entries holding the text as
 /// printed, so nothing is lost.
@@ -286,5 +401,29 @@ mod tests {
         let r = reviewer_report(&doc, "Test");
         assert!(r.contains("Major comments\n\n1. L43: “Sentence number 43”: needs a citation"), "{r}");
         assert!(!r.contains("Minor comments"), "{r}");
+    }
+
+    #[test]
+    fn manuscript_checks() {
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        let lines = [
+            "Shock veins were mapped by EBSD and Raman (see Fig. 2). EBSD shows ringwoodite at 20 GPa and 5 um grains.",
+            "Fig. 1 shows the sample; Table 3 lists data. XRD and XRD again; pressure 18 Gpa; 3 µm.",
+            "Figure 1. The sample.",
+            "Figure 2. The vein.",
+            "Figure 4. Never mentioned.",
+        ];
+        crate::stamp::add_text_block(&mut doc, 1, 0.05, 0.05, &lines.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &crate::stamp::TextStyle { size: 9.0, ..Default::default() }, 12.0).unwrap();
+        let found: Vec<String> = check_manuscript(&doc).into_iter().map(|i| format!("{}: {}", i.what, i.problem)).collect();
+        let has = |s: &str| found.iter().any(|f| f.starts_with(s));
+        assert!(has("Figure 1: first mentioned after Figure 2"), "{found:?}");
+        assert!(has("Table 3: mentioned but has no caption"), "{found:?}");
+        assert!(has("Figure 4: never mentioned"), "{found:?}");
+        assert!(has("EBSD: abbreviation"), "{found:?}");
+        assert!(has("XRD: abbreviation"), "{found:?}");
+        assert!(has("GPa: written in 2"), "{found:?}");
+        assert!(has("µm: written in 2"), "{found:?}");
+        assert!(has("Length:"), "{found:?}");
+        assert!(!has("Figure 2: never"), "{found:?}");
     }
 }

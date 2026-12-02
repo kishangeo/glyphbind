@@ -136,6 +136,12 @@ pub(crate) fn append_raw(doc: &mut Document, page_id: ObjectId, xobjects: &[(Str
 /// Places an image inside the box between two page-fraction corners, keeping its
 /// aspect ratio. The image stays upright as the page is displayed.
 pub fn add_image(doc: &mut Document, page: u32, from: (f64, f64), to: (f64, f64), data: &[u8]) -> Result<()> {
+    add_image_with_opacity(doc, page, from, to, data, 1.0)
+}
+
+/// `add_image` see-through: `opacity` 0–1 (below 1 the image is an overlay, e.g. an EBSD map
+/// over the BSE image of the same area, lined up by moving and resizing it).
+pub fn add_image_with_opacity(doc: &mut Document, page: u32, from: (f64, f64), to: (f64, f64), data: &[u8], opacity: f64) -> Result<()> {
     let pages = doc.get_pages();
     let total = pages.len() as u32;
     let page_id = *pages.get(&page).ok_or(GlyphbindError::InvalidPage { page, total })?;
@@ -152,11 +158,29 @@ pub fn add_image(doc: &mut Document, page: u32, from: (f64, f64), to: (f64, f64)
     let (iw, ih) = (w as f64 * scale, h as f64 * scale);
     let (x, y) = (u0 + (bw - iw) / 2.0, v0 + (bh - ih) / 2.0);
     let name = format!("GBim{}", img.0);
+    // A see-through image gets its own transparency setting in the page's resources (drawn
+    // straight on the page, so Select image can still move and resize it).
+    let gs = (opacity < 1.0).then(|| format!("GBgs{}", img.0));
     let ops = format!(
-        "q {} {} {} {} {} {} cm {iw:.3} 0 0 {ih:.3} {x:.3} {y:.3} cm /{name} Do Q\n",
-        m[0], m[1], m[2], m[3], m[4], m[5]
+        "q {} {} {} {} {} {} cm {}{iw:.3} 0 0 {ih:.3} {x:.3} {y:.3} cm /{name} Do Q
+",
+        m[0], m[1], m[2], m[3], m[4], m[5],
+        gs.as_ref().map(|g| format!("/{g} gs ")).unwrap_or_default()
     );
-    append_raw(doc, page_id, &[(name, img)], ops)
+    append_raw(doc, page_id, &[(name, img)], ops)?;
+    if let Some(g) = gs {
+        let a = Object::Real(opacity.clamp(0.0, 1.0) as f32);
+        let state = Dictionary::from_iter(vec![("Type", Object::Name(b"ExtGState".to_vec())), ("ca", a.clone()), ("CA", a)]);
+        let mut ext = match doc.get_dictionary(page_id)?.get(b"Resources").and_then(Object::as_dict).and_then(|r| r.get(b"ExtGState")).map(|o| deref(doc, o).clone()) {
+            Ok(Object::Dictionary(d)) => d,
+            _ => Dictionary::new(),
+        };
+        ext.set(g.into_bytes(), Object::Dictionary(state));
+        if let Ok(Object::Dictionary(res)) = doc.get_dictionary_mut(page_id)?.get_mut(b"Resources") {
+            res.set("ExtGState", Object::Dictionary(ext));
+        }
+    }
+    Ok(())
 }
 
 /// A new PDF with one page per image (96 dpi, so photos are not huge).
@@ -930,6 +954,22 @@ mod ccitt_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn see_through_image_stays_movable() {
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        let mut png = Vec::new();
+        image::RgbImage::from_pixel(4, 4, image::Rgb([200, 30, 30])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        add_image_with_opacity(&mut doc, 1, (0.1, 0.1), (0.5, 0.5), &png, 0.5).unwrap();
+        let id = *doc.get_pages().get(&1).unwrap();
+        let res = doc.get_dictionary(id).unwrap().get(b"Resources").unwrap().as_dict().unwrap();
+        let gs = res.get(b"ExtGState").unwrap().as_dict().unwrap();
+        assert_eq!(gs.iter().next().unwrap().1.as_dict().unwrap().get(b"ca").unwrap().as_float().unwrap(), 0.5);
+        // Still an ordinary placed image: Select image can move it.
+        assert_eq!(crate::text::page_images(&doc, 1).unwrap().len(), 1);
+        let snap = crate::render::RenderSnapshot::from_document(&doc).unwrap();
+        assert!(snap.render_page(1, 0.5).is_ok());
+    }
     use super::*;
 
     #[test]
