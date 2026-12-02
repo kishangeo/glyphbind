@@ -214,8 +214,10 @@ x2, y1, y2, then click the data points. **📋 Copy CSV** gives x,y for every po
 point** and **Clear** correct mistakes. Zoom in first for accuracy.
 
 **Read all curves (vector plots)**: most plots in recent papers are drawn as lines, not
-pictures. After clicking the four ticks, press **〰 Read all curves** and drag a box around the
-plot's data area. Glyphbind reads every line and marker drawn there from the PDF itself, one
+pictures. Press **〰 Read all curves** and drag a box around the plot's data area (inside the
+axes). The axes are read from the tick numbers printed under and to the left of that box,
+linear or logarithmic; if they cannot be read (for example labels such as 10⁴), click the four
+ticks first and those are used instead. Glyphbind reads every line and marker drawn there from the PDF itself, one
 series per colour (lines as their points, markers as their centres), leaving out axes, ticks,
 gridlines and frames. **📋 Copy curves CSV** or **💾 Save…** gives series, x, y for every
 point, through the axes you calibrated. If nothing is found, the plot is a picture: click the
@@ -281,8 +283,11 @@ Dissolve and Glitter as a fade.
   lines, as in reference lists, are joined. Text that already has a link is left alone.
 
 **Overlays** (Edit → Add image): set **Opacity** below 1 before dragging out the image, and it
-is placed see-through. Lay an EBSD or EDS map over the BSE image of the same area, then move
-and resize it with **Select image** until the features line up.
+is placed see-through. Lay an EBSD or EDS map over the BSE image of the same area, then line
+them up: **📐 Line up an overlay** asks for four clicks: a feature on the overlay, the same
+feature on the image underneath, a second feature on the overlay, and that one underneath.
+The overlay is moved and scaled so both features meet (Ctrl+Z undoes it). **Select image**
+still moves and resizes it by hand.
 
 **Images** (Edit → Images on the page): besides replace, save and delete, a selected image can
 be flipped (⇔ ⇕) or turned a quarter (⟲ ⟳) about its centre.
@@ -562,6 +567,8 @@ The **Library** tool keeps a full-text index of a folder and all its subfolders.
      it overlaps.
    - **year:2015** or **year:2010-2020** keeps papers from those years (the year in the file
      name, as in `Author_Year_Journal_Title.pdf`, else the first year on page 1).
+   - **author:gillet** and **journal:epsl** (or `journal:"earth and planetary"`) keep papers
+     with that name in the file name or on page 1 (for authors, near its top).
 3. **Find duplicates**: identical files, files with the same DOI or the same text, and PDFs
    that contain another paper in full (binders). Nothing is deleted; **📂** shows a file in
    Explorer.
@@ -641,6 +648,8 @@ than most PCs have free). Scanned PDFs need OCR before their text can be found.
   Crossref (only the DOI is sent). Without a DOI, **Search by title** shows candidates; press
   **Use** on the right one. Then copy a citation, BibTeX or RIS, save a .bib file,
   **Rename file** to `Author_Year_Journal_Title.pdf`, or **Fill document properties**.
+  **Style** picks how the citation is written: Glyphbind's own, APA 7, Nature, Elsevier
+  name–year journals (EPSL, GCA, Icarus) or Vancouver; **📋 Citation** copies it in that style.
   **➕ Zotero** adds the reference to the collection open in Zotero (Zotero must be running;
   it goes through Zotero's own connection on this computer, so nothing leaves it).
 - **Video, sound & 3D**: lists media in the PDF; ▶ plays it, 💾 saves it.

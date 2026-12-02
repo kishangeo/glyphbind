@@ -16,6 +16,10 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 - Reference → Zotero: adds the reference to the open Zotero library. Reading notes can be kept in a folder (e.g. Obsidian), written each time you save.
 - Images can be placed see-through (opacity), to overlay a map on the micrograph of the same area.
 - A new robustness test opens, reads and draws 240 damaged copies of a paper.
+- Read all curves needs no clicks: the axes (linear or log) are read from the plot's tick numbers.
+- Library search: author:name and journal:name filters.
+- Reference: citation styles APA 7, Nature, Elsevier (EPSL, GCA) and Vancouver.
+- Line up an overlay from two features clicked on it and on the image underneath.
 
 ## 0.2.1 - 2026-12-02
 

@@ -867,6 +867,10 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.add(egui::Slider::new(&mut app.image_opacity, 0.1..=1.0).show_value(true)).on_hover_text("Below 1 the image is see-through: lay a map (EBSD, EDS) over the micrograph of the same area, then move and resize it with Select image until they line up");
         });
         click_tool_button(ui, app, ClickTool::Image, "✚ Drag out where it goes");
+        click_tool_button(ui, app, ClickTool::AlignOverlay, "📐 Line up an overlay (2 features)");
+        if app.click_tool != ClickTool::AlignOverlay {
+            app.align_pts.clear(); // a fresh start each time the tool is chosen
+        }
     }
 
     section(ui, "Video & sound");
@@ -2455,11 +2459,24 @@ fn reference_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         }
         let Some(w) = app.ref_work.clone() else { return };
         ui.add_space(4.0);
+        let style = reference::STYLES[app.cite_style.min(reference::STYLES.len() - 1)];
+        egui::ComboBox::from_id_salt("cite_style").selected_text(format!("Style: {style}")).show_ui(ui, |ui| {
+            for (i, s) in reference::STYLES.iter().enumerate() {
+                ui.selectable_value(&mut app.cite_style, i, *s).on_hover_text(match *s {
+                    "APA" => "APA 7th edition",
+                    "Nature" => "Nature and its journals",
+                    "Elsevier" => "Elsevier name–year journals (EPSL, GCA, Icarus …)",
+                    "Vancouver" => "Numbered medical style (ICMJE)",
+                    _ => "Glyphbind's own short style",
+                });
+            }
+        });
+        let cited = w.cite(style);
         egui::Frame::none().fill(ui.visuals().faint_bg_color).rounding(6.0).inner_margin(8.0).show(ui, |ui| {
-            ui.add(egui::Label::new(w.citation()).wrap().selectable(true));
+            ui.add(egui::Label::new(cited.clone()).wrap().selectable(true));
         });
         ui.horizontal_wrapped(|ui| {
-            for (label, text, tip) in [("📋 Citation", w.citation(), "Copy the formatted reference"), ("📋 BibTeX", w.bibtex(), "Copy a BibTeX entry (LaTeX, Zotero, JabRef)"), ("📋 RIS", w.ris(), "Copy an RIS record (EndNote, Mendeley, Zotero)")] {
+            for (label, text, tip) in [("📋 Citation", cited, "Copy the formatted reference in the chosen style"), ("📋 BibTeX", w.bibtex(), "Copy a BibTeX entry (LaTeX, Zotero, JabRef)"), ("📋 RIS", w.ris(), "Copy an RIS record (EndNote, Mendeley, Zotero)")] {
                 if ui.button(label).on_hover_text(tip).clicked() {
                     ui.ctx().copy_text(text);
                     app.status_message = format!("{} copied to the clipboard.", label.trim_start_matches("📋 "));
@@ -2590,7 +2607,7 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 
     section(ui, "Search");
     let resp = ui.add(egui::TextEdit::singleline(&mut app.lib_query).hint_text("e.g. ringwoodite 20-25 GPa year:2010-2024").desired_width(f32::INFINITY));
-    let go = ui.button("🔍 Search").on_hover_text("Every word must appear in the PDF; quotes match a phrase.\nA range with a unit (20-25 GPa, 5 to 10 µm) finds papers that give a value in it.\nyear:2015 or year:2010-2020 keeps papers from those years.").clicked() || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+    let go = ui.button("🔍 Search").on_hover_text("Every word must appear in the PDF; quotes match a phrase.\nA range with a unit (20-25 GPa, 5 to 10 µm) finds papers that give a value in it.\nyear:2015 or year:2010-2020 keeps papers from those years.\nauthor:name and journal:name keep papers with that name in the file name or on page 1.").clicked() || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
     if go {
         let t = std::time::Instant::now();
         app.lib_hits = lib.search(&app.lib_query, 300);
@@ -2714,7 +2731,7 @@ fn grains_section(ui: &mut Ui, app: &mut GlyphbindApp) {
 fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
     use glyphbind_core::measure::{digitize_csv, Axis};
     egui::CollapsingHeader::new(RichText::new("📈 Digitize a plot").strong()).id_salt("digitize").show(ui, |ui| {
-        hint(ui, app, "Type the values of two x-axis ticks and two y-axis ticks, click those four ticks on the plot (x1, x2, y1, y2), then click the data points.");
+        hint(ui, app, "Vector plot (most recent papers): press Read all curves and drag around the data area; the axes are read from the tick numbers. Otherwise type the values of two x-axis ticks and two y-axis ticks, click those four ticks (x1, x2, y1, y2), then click the data points.");
         egui::Grid::new("digitize_ticks").num_columns(4).show(ui, |ui| {
             for (i, name) in ["x1", "x2", "y1", "y2"].iter().enumerate() {
                 ui.label(*name);
@@ -2728,13 +2745,17 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
         click_tool_button(ui, app, ClickTool::Digitize, "📈 Click ticks and points");
         let n = app.digitize_pts.len();
         let calibrated = n >= 4 && app.digitize_vals.iter().all(|v| v.trim().parse::<f64>().is_ok());
-        ui.add_enabled_ui(calibrated, |ui| {
-            click_tool_button(ui, app, ClickTool::PlotCurves, "〰 Read all curves (vector plots)");
-        });
+        click_tool_button(ui, app, ClickTool::PlotCurves, "〰 Read all curves (vector plots)");
         if !app.plot_series.is_empty() {
             let v: Vec<f64> = app.digitize_vals.iter().map(|v| v.trim().parse().unwrap_or(0.0)).collect();
             let p = &app.digitize_pts;
-            let axes = (p.len() >= 4).then(|| (Axis { a: (p[0].0, v[0]), b: (p[1].0, v[1]), log: app.digitize_log[0] }, Axis { a: (p[2].1, v[2]), b: (p[3].1, v[3]), log: app.digitize_log[1] }));
+            // Clicked ticks win; otherwise the axes read from the plot's numbers.
+            let axes = if calibrated { Some((Axis { a: (p[0].0, v[0]), b: (p[1].0, v[1]), log: app.digitize_log[0] }, Axis { a: (p[2].1, v[2]), b: (p[3].1, v[3]), log: app.digitize_log[1] })) } else { app.plot_axes };
+            if !calibrated {
+                if let Some((x, y)) = axes {
+                    ui.label(RichText::new(format!("Axes read from the plot: x {}–{}{}, y {}–{}{}", x.a.1, x.b.1, if x.log { " (log)" } else { "" }, y.a.1, y.b.1, if y.log { " (log)" } else { "" })).small());
+                }
+            }
             for s in &app.plot_series {
                 let [r, g, b] = s.colour.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
                 ui.horizontal(|ui| {

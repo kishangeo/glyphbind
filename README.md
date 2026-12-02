@@ -28,7 +28,7 @@ read, review and write:
 - **Helps you review and revise.** Check a reference list for unknown DOIs and retracted
   papers, and a manuscript for missing captions, figures out of order, undefined
   abbreviations and units written two ways. Compare versions line by line, read exact data
-  out of vector plots, and jump between LaTeX and the PDF with SyncTeX.
+  out of vector plots (axes found automatically), and jump between LaTeX and the PDF with SyncTeX.
 - **Fits your tools.** Send references to Zotero, keep reading notes in an Obsidian folder,
   export highlights, tables and figures.
 - **Private enough for peer review.** No account, no telemetry, no cloud; the optional AI runs
@@ -50,8 +50,8 @@ made: [packaging/README.md](packaging/README.md).
 |---|---|
 | **Read** | Single, continuous and two-page views; tabs; select and copy text in reading order (multi-column aware); search; night reading; read aloud; clickable citations (hover shows the reference, click jumps to it) |
 | **Library** | Full-text index of a whole folder tree or Zotero's PDFs (3,000+ PDFs searched in well under a second); search by value range and year; literature map (who cites whom, cited papers missing); ask your library (local AI); duplicate finder (identical files, same DOI or text, papers contained in binders) |
-| **References** | DOI read from the paper (or title search on Crossref); citation, BibTeX and RIS; send to Zotero; rename files to `Author_Year_Journal_Title.pdf`; fill document properties; reference-list check (uncited, unknown DOIs, retractions) and manuscript check (captions, figure order, abbreviations, units) |
-| **Measure** | Find scale bars automatically (label in the text or read from the image) or calibrate by hand, then measure lengths and areas on SEM/BSE images; statistics and CSV for grain sizes; overlay maps on micrographs; data out of plots (vector curves read exactly, or clicked points) |
+| **References** | DOI read from the paper (or title search on Crossref); citation (APA, Nature, Elsevier, Vancouver), BibTeX and RIS; send to Zotero; rename files to `Author_Year_Journal_Title.pdf`; fill document properties; reference-list check (uncited, unknown DOIs, retractions) and manuscript check (captions, figure order, abbreviations, units) |
+| **Measure** | Find scale bars automatically (label in the text or read from the image) or calibrate by hand, then measure lengths and areas on SEM/BSE images; statistics and CSV for grain sizes; overlay maps on micrographs and line them up from two features; data out of plots (vector curves read exactly with axes found automatically, or clicked points) |
 | **Organize** | Reorder by dragging thumbnails, rotate, delete, insert, extract, split (by pages, size or bookmarks), merge, crop, page labels, Bates numbers, print layouts (pages per sheet, booklet, poster) |
 | **Edit** | Replace text and whole paragraphs (in the document's own font where possible), move/replace images, add text, images, links, video and sound, watermarks, headers and footers |
 | **Comment** | Notes, highlights, underline, strike-out, drawing, shapes, clouds, callouts, stamps, replies; merge reviewers' comments; flatten |

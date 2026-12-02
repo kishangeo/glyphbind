@@ -169,6 +169,95 @@ pub fn series_in(doc: &Document, page: u32, area: [f64; 4]) -> Result<Vec<Series
     Ok(series)
 }
 
+/// A number printed on the page: its value and centre (page fractions from the top-left).
+#[derive(Debug, Clone, Copy)]
+struct Label {
+    value: f64,
+    x: f64,
+    y: f64,
+}
+
+/// Numbers printed on page `page`: glyphs joined into words (same line, small gaps), kept when
+/// the word reads as a number ("0", "−2.5", "1e3", "10⁴" is not read).
+fn number_labels(doc: &Document, page: u32) -> Vec<Label> {
+    let Ok(mut glyphs) = crate::text::page_glyphs(doc, page) else { return vec![] };
+    glyphs.retain(|g| g.dir.0 > 0.9 && !g.text.trim().is_empty());
+    glyphs.sort_by(|a, b| (b.bbox[1] / 2.0).round().partial_cmp(&(a.bbox[1] / 2.0).round()).unwrap_or(std::cmp::Ordering::Equal).then(a.bbox[0].partial_cmp(&b.bbox[0]).unwrap_or(std::cmp::Ordering::Equal)));
+    let mut words: Vec<(String, [f64; 4])> = Vec::new();
+    for g in glyphs {
+        let joined = words.last_mut().is_some_and(|(t, b)| {
+            let h = (b[3] - b[1]).max(g.size * 0.5).max(1.0);
+            let same_line = (g.bbox[1] - b[1]).abs() < h * 0.4;
+            let gap = g.bbox[0] - b[2];
+            if same_line && gap > -h * 0.3 && gap < h * 0.35 {
+                t.push_str(&g.text);
+                *b = [b[0].min(g.bbox[0]), b[1].min(g.bbox[1]), b[2].max(g.bbox[2]), b[3].max(g.bbox[3])];
+                true
+            } else {
+                false
+            }
+        });
+        if !joined {
+            words.push((g.text.clone(), g.bbox));
+        }
+    }
+    words
+        .into_iter()
+        .filter_map(|(t, b)| {
+            let t = t.trim().replace(['−', '–'], "-");
+            let value: f64 = t.parse().ok()?;
+            let (x, y) = crate::stamp::page_user_to_frac(doc, page, (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0).ok()?;
+            value.is_finite().then_some(Label { value, x, y })
+        })
+        .collect()
+}
+
+/// An axis from labels along it (`pos` = the label's position along the axis): the two labels
+/// furthest apart set it; it is logarithmic when the values fit a log scale clearly better.
+fn axis_from(labels: &[(f64, f64)]) -> Option<crate::measure::Axis> {
+    let mut l: Vec<(f64, f64)> = labels.to_vec();
+    l.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    l.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-4);
+    if l.len() < 2 {
+        return None;
+    }
+    let (a, b) = (l[0], l[l.len() - 1]);
+    if (b.0 - a.0).abs() < 1e-3 || a.1 == b.1 {
+        return None;
+    }
+    // How far the labels in between are from a straight (or log) line through the ends.
+    let misfit = |f: &dyn Fn(f64) -> f64| -> f64 {
+        l.iter().map(|(p, v)| {
+            let t = (p - a.0) / (b.0 - a.0);
+            let want = f(a.1) + t * (f(b.1) - f(a.1));
+            ((f(*v) - want) / (f(b.1) - f(a.1))).abs()
+        }).fold(0.0, f64::max)
+    };
+    let lin = misfit(&|v| v);
+    let positive = l.iter().all(|(_, v)| *v > 0.0);
+    let log = positive && l.len() >= 3 && misfit(&|v: f64| v.log10()) < lin * 0.5;
+    let fit = if log { misfit(&|v: f64| v.log10()) } else { lin };
+    // Numbers that are not an evenly spaced scale (e.g. a legend) are not an axis.
+    (fit < 0.05).then_some(crate::measure::Axis { a, b, log })
+}
+
+/// Finds a plot's axes from the numbers printed along it, for the data area `area` (page
+/// fractions x0, y0, x1, y1, as dragged): tick labels under the area are the x axis, labels to
+/// its left the y axis. None when either cannot be read (pictures, or labels such as "10⁴").
+pub fn find_axes(doc: &Document, page: u32, area: [f64; 4]) -> Option<(crate::measure::Axis, crate::measure::Axis)> {
+    let [x0, y0, x1, y1] = [area[0].min(area[2]), area[1].min(area[3]), area[0].max(area[2]), area[1].max(area[3])];
+    let (w, h) = (x1 - x0, y1 - y0);
+    let labels = number_labels(doc, page);
+    // The row of numbers just under the area (or on its bottom edge) with the most labels.
+    let below: Vec<Label> = labels.iter().copied().filter(|l| l.x >= x0 - 0.05 * w && l.x <= x1 + 0.05 * w && l.y > y1 - 0.04 * h && l.y < y1 + 0.25 * h).collect();
+    let row = below.iter().map(|l| below.iter().filter(|m| (m.y - l.y).abs() < 0.01).count()).zip(&below).max_by_key(|(n, _)| *n).map(|(_, l)| l.y)?;
+    let xs: Vec<(f64, f64)> = below.iter().filter(|l| (l.y - row).abs() < 0.01).map(|l| (l.x, l.value)).collect();
+    // The column of numbers just left of the area.
+    let left: Vec<Label> = labels.iter().copied().filter(|l| l.y >= y0 - 0.05 * h && l.y <= y1 + 0.05 * h && l.x < x0 + 0.04 * w && l.x > x0 - 0.35 * w).collect();
+    let ys: Vec<(f64, f64)> = left.iter().map(|l| (l.y, l.value)).collect();
+    Some((axis_from(&xs)?, axis_from(&ys)?))
+}
+
 /// The series as CSV values through the two axes: series, x, y.
 pub fn series_csv(series: &[Series], x: &crate::measure::Axis, y: &crate::measure::Axis) -> String {
     let mut out = String::from("series,x,y\n");
@@ -218,5 +307,25 @@ mod tests {
         // An area that leaves out the markers' corner.
         let part = series_in(&doc, 1, [0.0, 0.4, 0.45, 1.0]).unwrap();
         assert!(part.iter().all(|s| s.markers), "{part:?}");
+    }
+
+    #[test]
+    fn finds_axes_from_tick_labels() {
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        let style = crate::stamp::TextStyle { size: 8.0, ..Default::default() };
+        // Plot area x 0.2..0.8, y 0.2..0.6 (fractions from the top). x labels 0, 50, 100 under
+        // it; y labels 1, 10, 100 (log) on its left.
+        for (fx, t) in [(0.2, "0"), (0.5, "50"), (0.8, "100")] {
+            crate::stamp::add_text_at(&mut doc, 1, fx - 0.005, 0.63, t, &style).unwrap();
+        }
+        for (fy, t) in [(0.6, "1"), (0.4, "10"), (0.2, "100")] {
+            crate::stamp::add_text_at(&mut doc, 1, 0.15, fy + 0.004, t, &style).unwrap();
+        }
+        crate::stamp::add_text_at(&mut doc, 1, 0.3, 0.9, "Figure 3. Some caption 2024", &style).unwrap();
+        let (x, y) = find_axes(&doc, 1, [0.2, 0.2, 0.8, 0.6]).expect("axes");
+        assert!(!x.log && y.log, "{x:?} {y:?}");
+        assert!((x.value(0.5) - 50.0).abs() < 3.0, "{}", x.value(0.5));
+        assert!((y.value(0.4) - 10.0).abs() < 1.5, "{}", y.value(0.4));
+        assert!(find_axes(&doc, 1, [0.05, 0.05, 0.1, 0.1]).is_none());
     }
 }

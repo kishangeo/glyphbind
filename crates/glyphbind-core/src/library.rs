@@ -259,12 +259,14 @@ impl Library {
     /// Files containing every word of `query` (case-insensitive), most matches first.
     /// Words in quotes are matched as a phrase. A range with a unit ("20-25 GPa", "5 to 10 µm")
     /// keeps files that write a value in that range; "year:2010-2020" (or "year:2015") keeps
-    /// papers from those years.
+    /// papers from those years; "author:gillet" and "journal:epsl" keep papers with that name
+    /// in the file name or on page 1 (authors near its top).
     pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
         let (rest, range) = value_range(query);
         let (rest, years) = year_filter(&rest);
+        let (rest, fields) = field_filters(&rest);
         let terms = terms(&rest);
-        if terms.is_empty() && range.is_none() && years.is_none() {
+        if terms.is_empty() && range.is_none() && years.is_none() && fields.is_empty() {
             return vec![];
         }
         let values = range.as_ref().map(|(lo, hi, unit)| (*lo, *hi, value_regex(unit)));
@@ -273,6 +275,14 @@ impl Library {
             .iter()
             .filter(|e| !e.failed)
             .filter(|e| years.is_none_or(|(a, b)| e.year().is_some_and(|y| (a..=b).contains(&y))))
+            .filter(|e| {
+                let name = e.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                let page1 = e.first_page().to_lowercase();
+                fields.iter().all(|(f, v)| {
+                    let top: String = page1.chars().take(if f == "author" { 1500 } else { usize::MAX }).collect();
+                    name.contains(v.as_str()) || top.contains(v.as_str())
+                })
+            })
             .filter_map(|e| {
                 let name = e.path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
                 let mut count = 0;
@@ -324,6 +334,14 @@ fn value_range(query: &str) -> (String, Option<(f64, f64, String)>) {
     let m = c.get(0).unwrap();
     let rest = format!("{} {}", &query[..m.start()], &query[m.end()..]);
     (rest, Some((a.min(b), a.max(b), c[3].to_string())))
+}
+
+/// "author:name" and "journal:name" in a query (lower case; quotes allow spaces:
+/// journal:"earth and planetary").
+fn field_filters(query: &str) -> (String, Vec<(String, String)>) {
+    let re = regex::Regex::new(r#"(?i)\b(author|journal):(?:"([^"]+)"|(\S+))"#).unwrap();
+    let found = re.captures_iter(query).map(|c| (c[1].to_lowercase(), c.get(2).or(c.get(3)).map_or(String::new(), |m| m.as_str().to_lowercase()))).collect();
+    (re.replace_all(query, " ").into_owned(), found)
 }
 
 /// "year:2010-2020" or "year:2015" in a query.
@@ -672,6 +690,9 @@ mod tests {
         assert_eq!(hits("wadsleyite 15 to 18 GPa"), vec!["Jones_2010_GCA_Wadsleyite.pdf"]);
         assert!(hits("ringwoodite 30-40 GPa").is_empty());
         assert_eq!(hits("GPa year:2011-2020"), vec!["Smith_2015_EPSL_Ringwoodite.pdf"]);
+        assert_eq!(hits("journal:gca"), vec!["Jones_2010_GCA_Wadsleyite.pdf"]);
+        assert_eq!(hits("GPa author:smith"), vec!["Smith_2015_EPSL_Ringwoodite.pdf"]);
+        assert!(hits("author:nobody").is_empty());
         let map = lib.literature_map();
         let lib_dois: Vec<&str> = lib.entries.iter().map(|e| e.doi.as_str()).collect();
         if lib_dois.contains(&"10.1016/j.gca.2010.02.002") {

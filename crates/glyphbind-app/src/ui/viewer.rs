@@ -936,6 +936,18 @@ fn commit_click(app: &mut GlyphbindApp, page: u32, (fx, fy): Frac) {
         ClickTool::Loupe => {
             app.loupe_req = Some((page, (fx, fy)));
         }
+        ClickTool::AlignOverlay => {
+            app.align_pts.push((fx, fy));
+            let n = app.align_pts.len();
+            if n < 4 {
+                app.status_message = format!("Click {} of 4 — next: {}", n, ["the same feature underneath", "a second feature on the overlay", "that feature underneath"][n - 1]);
+            } else {
+                let c = [app.align_pts[0], app.align_pts[1], app.align_pts[2], app.align_pts[3]];
+                app.align_pts.clear();
+                app.click_tool = ClickTool::None;
+                app.edit(|d| glyphbind_core::media::align_image(d, page, c).map(|s| format!("Lined up the overlay (scaled × {s:.3}); undo with Ctrl+Z")));
+            }
+        }
         ClickTool::Digitize => {
             app.digitize_pts.push((fx, fy));
             let n = app.digitize_pts.len();
@@ -1020,10 +1032,15 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
         }
         ClickTool::Grains => count_grains(app, page, from, to, rect),
         ClickTool::PlotCurves => {
-            app.plot_series = glyphbind_core::plotdata::series_in(doc, page, [from.0, from.1, to.0, to.1]).unwrap_or_default();
+            let area = [from.0, from.1, to.0, to.1];
+            app.plot_series = glyphbind_core::plotdata::series_in(doc, page, area).unwrap_or_default();
+            app.plot_axes = glyphbind_core::plotdata::find_axes(doc, page, area);
             let points: usize = app.plot_series.iter().map(|s| s.points.len()).sum();
+            let calibrated = app.digitize_pts.len() >= 4 && app.digitize_vals.iter().all(|v| v.trim().parse::<f64>().is_ok());
             app.status_message = if app.plot_series.is_empty() {
                 "No curves or markers drawn as vectors in that area: the plot may be a picture. Click the points instead.".into()
+            } else if !calibrated && app.plot_axes.is_none() {
+                format!("Read {} series ({points} points), but the axis numbers could not be read: click the four ticks (x1, x2, y1, y2) to calibrate.", app.plot_series.len())
             } else {
                 format!("Read {} series ({points} points) from the plot: copy or save them as CSV in the Digitize panel.", app.plot_series.len())
             };

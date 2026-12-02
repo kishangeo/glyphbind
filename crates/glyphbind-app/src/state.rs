@@ -247,12 +247,14 @@ pub enum ClickTool {
     Grains,
     /// Drag around a vector plot to read its curves and markers (after the digitizer's ticks).
     PlotCurves,
+    /// Line up an overlay: a feature on the overlay, the same underneath, then a second pair.
+    AlignOverlay,
 }
 
 impl ClickTool {
     /// Tools placed with a click; the rest are dragged.
     pub fn is_click(self) -> bool {
-        matches!(self, ClickTool::AddText | ClickTool::Note | ClickTool::AttachFile | ClickTool::Loupe | ClickTool::FreeText | ClickTool::Stamp | ClickTool::Mark | ClickTool::Corners | ClickTool::Caret | ClickTool::Polygon | ClickTool::PolyLine | ClickTool::Cloud | ClickTool::MeasureArea | ClickTool::Digitize)
+        matches!(self, ClickTool::AddText | ClickTool::Note | ClickTool::AttachFile | ClickTool::Loupe | ClickTool::FreeText | ClickTool::Stamp | ClickTool::Mark | ClickTool::Corners | ClickTool::Caret | ClickTool::Polygon | ClickTool::PolyLine | ClickTool::Cloud | ClickTool::MeasureArea | ClickTool::Digitize | ClickTool::AlignOverlay)
     }
 
     pub fn prompt(self) -> &'static str {
@@ -287,6 +289,7 @@ impl ClickTool {
             ClickTool::Digitize => "Click two x-axis ticks, two y-axis ticks, then the data points",
             ClickTool::Grains => "Drag over the micrograph to count its grains",
             ClickTool::PlotCurves => "Drag a box around the plot's data area",
+            ClickTool::AlignOverlay => "Click a feature on the overlay, then the same feature underneath; then a second pair",
             ClickTool::Loupe => "Click a spot to magnify it; the loupe window shows it rendered sharp",
             ClickTool::Article => "Drag a box around each part of the article, in reading order, then Finish",
             ClickTool::EraseInk => "Drag across a drawing to erase that part of it",
@@ -538,8 +541,14 @@ pub struct GlyphbindApp {
     pub digitize_pts: Vec<(f64, f64)>,
     /// Curves and markers read from a vector plot (page fractions).
     pub plot_series: Vec<glyphbind_core::plotdata::Series>,
+    /// Axes read from the plot's tick labels (used when no ticks were clicked).
+    pub plot_axes: Option<(glyphbind_core::measure::Axis, glyphbind_core::measure::Axis)>,
     /// Opacity of images placed with the Image tool (below 1 = an overlay).
     pub image_opacity: f32,
+    /// Citation style for Reference → Citation (index into reference::STYLES).
+    pub cite_style: usize,
+    /// Clicks for lining up an overlay (page fractions).
+    pub align_pts: Vec<(f64, f64)>,
     pub digitize_vals: [String; 4],
     pub digitize_log: [bool; 2],
     /// Grain counting: grey threshold, grains lighter than the background, smallest grain (px).
@@ -993,7 +1002,10 @@ impl GlyphbindApp {
             ref_issues: None,
             digitize_pts: Vec::new(),
             plot_series: Vec::new(),
+            plot_axes: None,
             image_opacity: 1.0,
+            cite_style: 0,
+            align_pts: Vec::new(),
             digitize_vals: Default::default(),
             digitize_log: [false; 2],
             grain_threshold: 100,

@@ -7,6 +7,10 @@ use serde_json::Value;
 
 use crate::error::{GlyphbindError, Result};
 
+/// Citation styles for [`Work::cite`]: Glyphbind's own, APA 7, Nature, Elsevier journals
+/// (EPSL, GCA: name-year), Vancouver (medicine).
+pub const STYLES: [&str; 5] = ["Glyphbind", "APA", "Nature", "Elsevier", "Vancouver"];
+
 /// A published work, as Crossref describes it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Work {
@@ -232,6 +236,101 @@ impl Work {
     }
 
     /// Citation key like "Ballaran2012Effect".
+    /// The reference in a journal style. `style` is one of [`STYLES`]; anything else gives
+    /// Glyphbind's own (`citation`).
+    pub fn cite(&self, style: &str) -> String {
+        // "Kishan Kumar" → "K. K."; "Jean-Pierre" → "J.-P."
+        let initials = |given: &str, dot: bool| -> Vec<String> {
+            given
+                .split_whitespace()
+                .map(|w| w.split('-').filter_map(|p| p.chars().next()).map(|c| if dot { format!("{c}.") } else { c.to_string() }).collect::<Vec<_>>().join(if dot { "-" } else { "" }))
+                .collect()
+        };
+        let year = self.year_text();
+        let title = self.title.trim_end_matches('.');
+        let doi = if self.doi.is_empty() { String::new() } else { format!("https://doi.org/{}", self.doi) };
+        let short = if self.journal_short.is_empty() { &self.journal } else { &self.journal_short };
+        let join_and = |names: Vec<String>, amp: &str, comma_before: bool| -> String {
+            match names.len() {
+                0 => String::new(),
+                1 => names[0].clone(),
+                n => format!("{}{} {amp} {}", names[..n - 1].join(", "), if comma_before { "," } else { "" }, names[n - 1]),
+            }
+        };
+        match style {
+            "APA" => {
+                let names: Vec<String> = self.authors.iter().take(20).map(|(f, g)| format!("{f}, {}", initials(g, true).join(" "))).collect();
+                let mut s = format!("{} ({year}). {title}.", join_and(names, "&", true));
+                if !self.journal.is_empty() {
+                    s.push_str(&format!(" {}", self.journal));
+                    if !self.volume.is_empty() {
+                        s.push_str(&format!(", {}", self.volume));
+                        if !self.issue.is_empty() {
+                            s.push_str(&format!("({})", self.issue));
+                        }
+                    }
+                    if !self.pages.is_empty() {
+                        s.push_str(&format!(", {}", self.pages));
+                    }
+                    s.push('.');
+                }
+                if !doi.is_empty() {
+                    s.push_str(&format!(" {doi}"));
+                }
+                s
+            }
+            "Nature" => {
+                let names: Vec<String> = self.authors.iter().map(|(f, g)| format!("{f}, {}", initials(g, true).join(" "))).collect();
+                let who = if names.len() > 5 { format!("{} et al.", names[0]) } else { join_and(names, "&", false) };
+                let mut s = format!("{who} {title}. {short}");
+                if !self.volume.is_empty() {
+                    s.push_str(&format!(" {}", self.volume));
+                }
+                if !self.pages.is_empty() {
+                    s.push_str(&format!(", {}", self.pages));
+                }
+                s.push_str(&format!(" ({year})."));
+                s
+            }
+            "Elsevier" => {
+                let names: Vec<String> = self.authors.iter().map(|(f, g)| format!("{f}, {}", initials(g, true).join(""))).collect();
+                let mut s = format!("{}, {year}. {title}. {}", names.join(", "), self.journal);
+                if !self.volume.is_empty() {
+                    s.push_str(&format!(" {}", self.volume));
+                }
+                if !self.pages.is_empty() {
+                    s.push_str(&format!(", {}", self.pages));
+                }
+                s.push('.');
+                if !doi.is_empty() {
+                    s.push_str(&format!(" {doi}"));
+                }
+                s
+            }
+            "Vancouver" => {
+                let names: Vec<String> = self.authors.iter().take(6).map(|(f, g)| format!("{f} {}", initials(g, false).join(""))).collect();
+                let more = if self.authors.len() > 6 { ", et al" } else { "" };
+                // NLM abbreviations have no full stops: "Earth Planet Sci Lett".
+                let mut s = format!("{}{more}. {title}. {}. {year}", names.join(", "), short.replace('.', ""));
+                if !self.volume.is_empty() {
+                    s.push_str(&format!(";{}", self.volume));
+                    if !self.issue.is_empty() {
+                        s.push_str(&format!("({})", self.issue));
+                    }
+                }
+                if !self.pages.is_empty() {
+                    s.push_str(&format!(":{}", self.pages));
+                }
+                s.push('.');
+                if !self.doi.is_empty() {
+                    s.push_str(&format!(" doi:{}", self.doi));
+                }
+                s
+            }
+            _ => self.citation(),
+        }
+    }
+
     pub fn key(&self) -> String {
         let first = self.authors.first().map(|a| a.0.as_str()).unwrap_or("Anon");
         let word = self.title.split_whitespace().find(|w| w.len() > 3 && !matches!(w.to_lowercase().as_str(), "the" | "from" | "with" | "into")).unwrap_or("");
@@ -361,5 +460,15 @@ mod tests {
         assert_eq!(w2.file_name(), "Tiwari_2024_Shock in MgSiO3 a review.pdf");
         let w3 = Work { authors: vec![("Bläß".into(), "Ulrich W.".into())], year: Some(2013), title: "Shock-induced formation".into(), ..Default::default() };
         assert_eq!(w3.key(), "Blass2013Shockinduced");
+    }
+
+    #[test]
+    fn citation_styles() {
+        let w = Work { doi: "10.1016/j.epsl.2020.1".into(), title: "Ringwoodite in shocked chondrites".into(), authors: vec![("Tiwari".into(), "Kishan Kumar".into()), ("Gillet".into(), "Jean-Pierre".into())], year: Some(2020), journal: "Earth and Planetary Science Letters".into(), journal_short: "Earth Planet. Sci. Lett.".into(), volume: "540".into(), issue: "2".into(), pages: "116–120".into(), ..Default::default() };
+        assert_eq!(w.cite("APA"), "Tiwari, K. K., & Gillet, J.-P. (2020). Ringwoodite in shocked chondrites. Earth and Planetary Science Letters, 540(2), 116–120. https://doi.org/10.1016/j.epsl.2020.1");
+        assert_eq!(w.cite("Nature"), "Tiwari, K. K. & Gillet, J.-P. Ringwoodite in shocked chondrites. Earth Planet. Sci. Lett. 540, 116–120 (2020).");
+        assert_eq!(w.cite("Elsevier"), "Tiwari, K.K., Gillet, J.-P., 2020. Ringwoodite in shocked chondrites. Earth and Planetary Science Letters 540, 116–120. https://doi.org/10.1016/j.epsl.2020.1");
+        assert_eq!(w.cite("Vancouver"), "Tiwari KK, Gillet JP. Ringwoodite in shocked chondrites. Earth Planet Sci Lett. 2020;540(2):116–120. doi:10.1016/j.epsl.2020.1");
+        assert_eq!(w.cite("Glyphbind"), w.citation());
     }
 }

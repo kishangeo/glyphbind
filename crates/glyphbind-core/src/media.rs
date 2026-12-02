@@ -240,6 +240,31 @@ fn editable(doc: &Document, page: u32, op_index: usize) -> Result<(ObjectId, Vec
     Ok((id, ops, res, img))
 }
 
+/// Lines up an overlay image with the picture under it from two features seen on both:
+/// `clicks` are page fractions, in order: feature A on the overlay, A underneath, feature B on
+/// the overlay, B underneath. The overlay is the topmost movable image under the first click;
+/// it is moved and scaled evenly (not rotated) so both features meet. Returns the scale used.
+pub fn align_image(doc: &mut Document, page: u32, clicks: [(f64, f64); 4]) -> Result<f64> {
+    let u: Vec<(f64, f64)> = clicks.iter().map(|(x, y)| crate::stamp::page_frac_to_user(doc, page, *x, *y)).collect::<Result<_>>()?;
+    let (a_ov, a_base, b_ov, b_base) = (u[0], u[1], u[2], u[3]);
+    let inside = |b: &[f64; 4], p: (f64, f64)| p.0 >= b[0] && p.0 <= b[2] && p.1 >= b[1] && p.1 <= b[3];
+    let img = crate::text::page_images(doc, page)?
+        .into_iter()
+        .rev()
+        .find(|i| i.op_index.is_some() && inside(&i.bbox, a_ov))
+        .ok_or_else(|| bad("Click a feature on the overlay image first"))?;
+    let d = |p: (f64, f64), q: (f64, f64)| ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
+    let (dov, dbase) = (d(a_ov, b_ov), d(a_base, b_base));
+    if dov < 1.0 || dbase < 1.0 {
+        return Err(bad("Choose two features further apart"));
+    }
+    let s = dbase / dov;
+    let map = |p: (f64, f64)| (a_base.0 + s * (p.0 - a_ov.0), a_base.1 + s * (p.1 - a_ov.1));
+    let (p0, p1) = (map((img.bbox[0], img.bbox[1])), map((img.bbox[2], img.bbox[3])));
+    move_image(doc, page, img.op_index.unwrap(), [p0.0.min(p1.0), p0.1.min(p1.1), p0.0.max(p1.0), p0.1.max(p1.1)])?;
+    Ok(s)
+}
+
 /// Moves / resizes an image so it fills `new_bbox` (user space), keeping any
 /// rotation or mirroring it had.
 pub fn move_image(doc: &mut Document, page: u32, op_index: usize, new_bbox: [f64; 4]) -> Result<()> {
@@ -954,6 +979,31 @@ mod ccitt_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn overlay_lines_up_from_two_features() {
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        let mut png = Vec::new();
+        image::RgbImage::from_pixel(10, 10, image::Rgb([20, 200, 20])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        // Overlay at x 0.1..0.3 (square page area 120 pt wide).
+        add_image_with_opacity(&mut doc, 1, (0.1, 0.1), (0.3, 0.25), &png, 0.5).unwrap();
+        let before = crate::text::page_images(&doc, 1).unwrap()[0].bbox;
+        // Features: on the overlay at its left-top corner and right-top corner; underneath, the
+        // same features twice as far apart, further right and down.
+        let (w, _) = (before[2] - before[0], before[3] - before[1]);
+        let fx = |x: f64| x / 600.0;
+        let fy = |y: f64| 1.0 - y / 800.0;
+        let a_ov = (fx(before[0] + 1.0), fy(before[3] - 1.0));
+        let b_ov = (fx(before[2] - 1.0), fy(before[3] - 1.0));
+        let a_base = (fx(300.0), fy(400.0));
+        let b_base = (fx(300.0 + 2.0 * (w - 2.0)), fy(400.0));
+        let s = align_image(&mut doc, 1, [a_ov, a_base, b_ov, b_base]).unwrap();
+        assert!((s - 2.0).abs() < 1e-6, "{s}");
+        let after = crate::text::page_images(&doc, 1).unwrap()[0].bbox;
+        assert!((after[2] - after[0] - 2.0 * w).abs() < 0.5, "{before:?} {after:?}");
+        assert!((after[0] - (300.0 - 2.0)).abs() < 0.5, "{after:?}");
+        assert!(align_image(&mut doc, 1, [(0.9, 0.9), a_base, b_ov, b_base]).is_err());
+    }
 
     #[test]
     fn see_through_image_stays_movable() {
