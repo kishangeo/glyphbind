@@ -465,6 +465,10 @@ pub enum JobResult {
     Suspects(Result<Vec<glyphbind_core::ocr::Suspect>, String>),
     /// Crossref results: one work for a DOI, or candidates for a title search.
     Reference(Result<Vec<glyphbind_core::reference::Work>, String>, bool),
+    /// The newest release; `true` = the user asked.
+    Update(Result<glyphbind_core::update::Release, String>, bool),
+    /// The downloaded installer.
+    UpdateReady(Result<PathBuf, String>),
 }
 
 pub struct Job {
@@ -565,6 +569,8 @@ pub struct GlyphbindApp {
     pub pending: Option<Pending>,
     pub password_prompt: Option<PasswordPrompt>,
     pub show_about: bool,
+    /// A newer version found by Help → Check for updates.
+    pub update: Option<glyphbind_core::update::Release>,
     pub show_shortcuts: bool,
     /// Help → Diagnostics: the report, once run.
     pub doctor: Option<Vec<glyphbind_core::doctor::Check>>,
@@ -940,7 +946,11 @@ pub const PAPER: [(&str, f64, f64); 4] =
 
 impl GlyphbindApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        Self::with_context(&cc.egui_ctx, crate::settings::Settings::load())
+        let mut app = Self::with_context(&cc.egui_ctx, crate::settings::Settings::load());
+        if app.settings.update_check {
+            crate::update::check(&mut app, &cc.egui_ctx, false);
+        }
+        app
     }
 
     /// The app for a given egui context (a window's, or a headless one in tests).
@@ -998,6 +1008,7 @@ impl GlyphbindApp {
             pending: None,
             password_prompt: None,
             show_about: false,
+            update: None,
             show_shortcuts: false,
             doctor: None,
             allow_quit: false,
@@ -2009,6 +2020,8 @@ impl GlyphbindApp {
                     self.suspects = found.into_iter().map(|s| { let t = s.text.clone(); (s, t) }).collect();
                 }
                 JobResult::Suspects(Err(e)) => self.status_message = format!("⚠ {e}"),
+                JobResult::Update(r, manual) => crate::update::checked(self, r, manual),
+                JobResult::UpdateReady(r) => crate::update::ready(self, r),
                 JobResult::Library(lib, msg) => {
                     self.lib_progress = None;
                     self.library_loaded = true;

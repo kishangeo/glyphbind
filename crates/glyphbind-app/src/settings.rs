@@ -28,6 +28,8 @@ pub struct Settings {
     pub selection_toolbar: Option<bool>,
     /// Offline mode: no network connections at all (see glyphbind_core::net).
     pub offline: bool,
+    /// Ask GitHub for a newer version at start (off unless the user turns it on).
+    pub update_check: bool,
     /// Interface size (1.0 = 100 %); None = 100 %. Larger text is also sharper on
     /// displays at 100 % Windows scaling.
     pub ui_scale: Option<f32>,

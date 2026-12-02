@@ -252,6 +252,17 @@ pub fn print_file(path: &Path, title: &str) -> bool {
     .is_some()
 }
 
+/// Hands a downloaded APK to Android's installer (it asks the user to confirm, and the first
+/// time to allow installing from Glyphbind).
+pub fn install_apk(path: &Path) -> Result<(), String> {
+    java(|env, class| {
+        let p = env.new_string(path.to_string_lossy())?;
+        env.call_static_method(class, "install", "(Ljava/lang/String;)Z", &[JValue::Object(&p)])?.z()
+    })
+    .ok_or_else(last_error)
+    .and_then(|ok| if ok { Ok(()) } else { Err("Android could not start the installation".into()) })
+}
+
 fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }

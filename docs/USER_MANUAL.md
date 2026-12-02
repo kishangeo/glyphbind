@@ -55,6 +55,11 @@ Hover over any button to see its name.
 - **View → Offline mode** stops Glyphbind from connecting to the internet at all. Reference
   lookups, timestamps, online revocation checks, OCR language downloads and web pages are then
   refused with a message; everything else works as usual.
+- **Help → Check for updates** asks GitHub for the newest version. If there is one, **Download
+  and install** downloads the installer and starts it (Windows; on Android, the system asks you
+  to confirm, and the first time to allow installing from Glyphbind); on macOS and Linux it
+  opens the download page. Tick **Check for updates at start** to be told at each start
+  (never in offline mode). Copies from the Microsoft Store are updated by the Store instead.
 - **Undo / Redo**: Ctrl+Z / Ctrl+Y (the last 30 steps; fewer for very large files, at least 3, so that undo copies stay under about 1.5 GB of memory).
   **Edit → History** lists the steps, newest first: click one to go back to just before it
   (undone steps stay listed above "now" and can be redone the same way).

@@ -390,6 +390,14 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.close_menu();
         }
         ui.separator();
+        if crate::update::offered() {
+            if item(ui, true, "⬆  Check for updates", "") {
+                crate::update::check(app, ui.ctx(), true);
+            }
+            if ui.checkbox(&mut app.settings.update_check, "Check for updates at start").on_hover_text("Asks GitHub for the newest version when Glyphbind starts (not in offline mode). Nothing about you is sent.").changed() {
+                app.settings.save();
+            }
+        }
         if item(ui, true, "About Glyphbind", "") {
             app.show_about = true;
         }

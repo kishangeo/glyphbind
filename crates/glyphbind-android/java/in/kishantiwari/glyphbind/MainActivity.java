@@ -6,10 +6,12 @@
 package in.kishantiwari.glyphbind;
 
 import android.app.NativeActivity;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Intent;
+import android.content.pm.PackageInstaller;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -53,6 +55,10 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (intent.hasExtra(PackageInstaller.EXTRA_STATUS)) {
+            installResult(intent);
+            return;
+        }
         setIntent(intent);
         handOver(intent);
     }
@@ -234,6 +240,41 @@ public class MainActivity extends NativeActivity {
                 }, null);
             }
         });
+    }
+
+    /** Installs the APK at path (an update of Glyphbind): Android asks the user to confirm. */
+    public static boolean install(String path) {
+        MainActivity a = current;
+        if (a == null) return false;
+        try {
+            PackageInstaller pi = a.getPackageManager().getPackageInstaller();
+            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(a.getPackageName());
+            int id = pi.createSession(params);
+            try (PackageInstaller.Session s = pi.openSession(id)) {
+                File f = new File(path);
+                try (InputStream in = new FileInputStream(f); OutputStream o = s.openWrite("update.apk", 0, f.length())) {
+                    copy(in, o);
+                    s.fsync(o);
+                }
+                // The result comes back to onNewIntent (the activity is singleTask).
+                Intent back = new Intent(a, MainActivity.class).setAction("in.kishantiwari.glyphbind.INSTALLED");
+                PendingIntent pending = PendingIntent.getActivity(a, id, back, PendingIntent.FLAG_UPDATE_CURRENT | 0x02000000 /* FLAG_MUTABLE */);
+                s.commit(pending.getIntentSender());
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // Android asks the user to confirm the installation (and, the first time, to allow
+    // installing apps from Glyphbind) through the activity in EXTRA_INTENT.
+    private void installResult(Intent i) {
+        if (i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE) == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirm != null) startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
     }
 
     private static void copy(InputStream in, OutputStream o) throws java.io.IOException {

@@ -17,6 +17,7 @@ mod state;
 mod texsync;
 mod theme;
 mod ui;
+mod update;
 #[cfg(test)]
 mod ui_tests;
 
@@ -118,6 +119,7 @@ impl GlyphbindApp {
         }
         ui::workspace::show(ctx, self);
         ui::dialogs::show(ctx, self);
+        update::dialog(ctx, self);
         ui::commands::customize_window(ctx, self);
         #[cfg(target_os = "android")]
         android::tick(ctx, self);

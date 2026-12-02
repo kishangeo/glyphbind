@@ -60,4 +60,7 @@ mime_type = "application/pdf"
 # Time stamps, certificate checks, DOI look-ups (all optional; offline mode turns them off).
 [[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
+# Help -> Check for updates: installing the downloaded update (Android asks the user first).
+[[package.metadata.android.uses_permission]]
+name = "android.permission.REQUEST_INSTALL_PACKAGES"
 # No storage permission: documents are opened and saved through the system's document screens.

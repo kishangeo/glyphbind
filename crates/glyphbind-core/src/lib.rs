@@ -33,6 +33,7 @@ pub mod measure;
 pub mod media;
 pub mod multimedia;
 pub mod net;
+pub mod update;
 pub mod ocr;
 pub mod office;
 pub mod outline;
