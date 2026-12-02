@@ -8,7 +8,7 @@ authors:
     email: kishantiwari@iitkgp.ac.in
 license: MIT
 doi: 10.5281/zenodo.24707252
-version: 0.2.1
+version: 0.2.2
 date-released: 2026-12-02
 repository-code: "https://github.com/kishangeo/glyphbind"
 url: "https://glyphbind.vercel.app"
