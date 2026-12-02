@@ -2437,7 +2437,6 @@ version = "0.2.0"
 dependencies = [
  "eframe",
  "glyphbind-app",
- "jni 0.21.1",
  "winit",
 ]
 
@@ -2450,7 +2449,9 @@ dependencies = [
  "egui",
  "glyphbind-core",
  "image",
+ "jni 0.21.1",
  "lopdf",
+ "ndk-context",
  "rfd",
  "serde",
  "serde_json",
