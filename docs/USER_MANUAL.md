@@ -976,20 +976,29 @@ uses does not receive Finder's "open this file" message). The command-line tool 
 - **tar.gz**: unpack it and run `./install.sh` to install for your account, with a menu entry.
 - **Flatpak**: from Flathub, once it is published there.
 
-### 19.4 Android (first version)
+### 19.4 Android
 
 Download `Glyphbind-android.apk` on the phone or tablet and open it; Android asks once to allow
-installing apps from your browser. It runs on Android 8 and newer. The interface is the desktop
-one, so it is most comfortable on a tablet.
+installing apps from your browser. It runs on Android 8 and newer. Glyphbind needs no permission
+for your files.
 
-- **Open** shows Glyphbind's own file browser (Glyphbind, Download, Documents, the whole phone).
-  To see files outside Glyphbind's folder, allow it in Settings → Apps → Glyphbind →
-  Permissions → Files and media → *Allow management of all files*.
-- **Saving** writes to *Documents/Glyphbind* under the suggested name (a number is added
-  instead of overwriting). Commands that need a second file (compare, insert pages from a file,
-  import comments) do not work on Android yet: they open the file browser instead.
-- Not on Android: printing, read aloud, e-mail, OCR (no Tesseract), spelling, scanner input,
-  Office conversion and the system certificate store.
+- **Open a PDF** shows Android's own file picker (Recent, Downloads, Drive and the other places
+  your phone offers). Every command that needs a file (combine, insert pages, compare, an image,
+  a certificate…) uses the same picker. PDFs can also come from other apps: *Open with* →
+  Glyphbind, or *Share* → Glyphbind.
+- **Save** writes the document back to where it came from. **Save as**, exports and new
+  documents open Android's *save to* screen once the file is ready; commands that write several
+  files ask for a folder.
+- **On a phone** the bar along the bottom has the page list (*Pages*: thumbnails, bookmarks,
+  comments, search results), *Comment*, *Edit*, *Fill & Sign*, and *Tools* for the rest. A tool
+  that works on the page (a sticky note, a highlight, a measurement) moves its panel aside; the
+  button at the bottom right brings it back. The toolbar's ••• menu has zoom, fit, continuous
+  scroll, text selection and rotation; 🔍 opens the search box.
+- **Print** uses Android's print screen (printers, *Save as PDF*). Links open in your browser,
+  mail or DOI app; copied text goes to Android's clipboard.
+- Not on Android: read aloud, e-mail, OCR (no Tesseract), spelling, scanner input, Office and
+  web-page conversion, the Library (it indexes folders, which Android does not let apps read)
+  and the system certificate store.
 
 ### 19.5 What differs between systems
 

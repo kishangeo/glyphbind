@@ -5,6 +5,15 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## Unreleased
+
+- Android: Open a PDF uses Android's own file picker, and Save writes back to where the file came from; new files go through Android's "save to" screen. No file permission is needed any more.
+- Android: every command that needs a file (combine, insert pages, compare, images, certificates…) works, through the same picker.
+- Android: "Open with" and "Share" work while Glyphbind is already open.
+- Phones: a bottom bar (Pages, Comment, Edit, Fill & Sign, Tools), a toolbar that fits the screen, the page list and search results over the page, and tool panels that step aside for tools used on the page.
+- Android: Print uses the system print screen, links open in other apps, copied text reaches the clipboard; commands that cannot work on Android are no longer shown.
+- Status messages no longer run into the page details; text fields and check boxes have a visible border; the command palette fits narrow screens.
+
 ## 0.2.0 - 2026-12-01
 
 - Peer review: a reviewer report from your comments, each tied to the manuscript's own line numbers (L42–45), with major and minor points.

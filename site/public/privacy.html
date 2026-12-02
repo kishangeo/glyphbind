@@ -63,7 +63,7 @@
     <p>For places where the internet must never be used, Glyphbind can be built from its source with <code>cargo build --release --features offline-only</code>: offline mode is then locked on and cannot be switched off, so none of the connections above can happen. Every one of them is checked against that switch in the source code (<code>crates/glyphbind-core/src/net.rs</code>).</p>
 
     <h2>Permissions</h2>
-    <p>On Android, Glyphbind asks for access to your files so it can open and save PDFs you choose, and for internet access for the features above. On Windows (Microsoft Store), it is a desktop program with access to files you open, and it declares internet access for the features above.</p>
+    <p>On Android, Glyphbind asks for no access to your files: it opens and saves only the documents you choose in Android's own file picker and "save to" screen (or send to it with "Open with" or "Share"). It declares internet access for the features above. On Windows (Microsoft Store), it is a desktop program with access to files you open, and it declares internet access for the features above.</p>
 
     <h2>Children</h2>
     <p>Glyphbind collects no data from anyone, including children.</p>

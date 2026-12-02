@@ -68,7 +68,8 @@ fn java<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Op
         Err(e) => return failed(format!("attach: {e}")),
     };
     let r = env.with_local_frame(16, |env| {
-        let class = JClass::from(env.new_local_ref(main_activity(env, ctx.context())?)?);
+        let global = main_activity(env, ctx.context())?;
+        let class = JClass::from(env.new_local_ref(global)?);
         f(env, &class)
     });
     let mut why = r.as_ref().err().map(|e| e.to_string());
