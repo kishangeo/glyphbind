@@ -68,8 +68,7 @@ fn java<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Op
         Err(e) => return failed(format!("attach: {e}")),
     };
     let r = env.with_local_frame(16, |env| {
-        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-        let class: JClass = env.get_object_class(&activity)?;
+        let class = JClass::from(env.new_local_ref(main_activity(env, ctx.context())?)?);
         f(env, &class)
     });
     let mut why = r.as_ref().err().map(|e| e.to_string());
@@ -85,6 +84,21 @@ fn java<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Op
         Ok(v) => Some(v),
         Err(_) => failed(why.unwrap_or_default()),
     }
+}
+
+/// The MainActivity class, loaded once with the app's class loader (the context android-activity
+/// gives is the Application, and native threads cannot find app classes by name).
+fn main_activity(env: &mut JNIEnv, context: *mut std::ffi::c_void) -> jni::errors::Result<&'static jni::objects::GlobalRef> {
+    static CLASS: std::sync::OnceLock<jni::objects::GlobalRef> = std::sync::OnceLock::new();
+    if let Some(c) = CLASS.get() {
+        return Ok(c);
+    }
+    let app = unsafe { JObject::from_raw(context.cast()) };
+    let loader = env.call_method(&app, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+    let name = env.new_string("in.kishantiwari.glyphbind.MainActivity")?;
+    let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+    let global = env.new_global_ref(class)?;
+    Ok(CLASS.get_or_init(|| global))
 }
 
 thread_local! {
