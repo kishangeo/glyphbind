@@ -105,17 +105,19 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             // Set-up in one line: workspace, offline mode, the manual, saved sessions.
             ui.add_space(22.0);
             if narrow {
-                // Wrapped rows inside the column.
-                ui.allocate_ui_with_layout(vec2(width, 0.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
+                // One line: the label and a drop-down (wrapped chips did not line up).
+                ui.allocate_ui_with_layout(vec2(width, 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_width(width);
                     ui.label("Workspace");
                     let current = app.settings.workspace.clone().unwrap_or_else(|| "Everything".into());
-                    for (name, what, _) in crate::state::WORKSPACES {
-                        if ui.selectable_label(current == name, name).on_hover_text(what).clicked() {
-                            app.settings.workspace = (name != "Everything").then(|| name.to_string());
-                            app.settings.save();
+                    egui::ComboBox::from_id_salt("workspace_phone").width(ui.available_width() - 4.0).selected_text(current.clone()).show_ui(ui, |ui| {
+                        for (name, what, _) in crate::state::WORKSPACES {
+                            if ui.selectable_label(current == name, format!("{name}  ·  {what}")).clicked() {
+                                app.settings.workspace = (name != "Everything").then(|| name.to_string());
+                                app.settings.save();
+                            }
                         }
-                    }
+                    });
                 });
             } else { centered_row(ui, "workspace", |ui| {
                 ui.label("Workspace");
@@ -203,14 +205,14 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 ui.set_width(col);
                 if narrow {
                     // One column: the tool's name, its description under it.
-                    for tool in &Tool::ALL[1..] {
+                    for tool in Tool::ALL[1..].iter().filter(|t| t.here()) {
                         ui.label(RichText::new(format!("{}  {}", tool.icon(), tool.label())).strong());
                         ui.add(egui::Label::new(RichText::new(tool.hint()).color(theme::muted(app.dark))).wrap());
                         ui.add_space(6.0);
                     }
                 } else {
                     egui::Grid::new("what_you_can_do").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
-                        for tool in &Tool::ALL[1..] {
+                        for tool in Tool::ALL[1..].iter().filter(|t| t.here()) {
                             ui.label(RichText::new(format!("{}  {}", tool.icon(), tool.label())).strong());
                             ui.add(egui::Label::new(RichText::new(tool.hint()).color(theme::muted(app.dark))).wrap());
                             ui.end_row();

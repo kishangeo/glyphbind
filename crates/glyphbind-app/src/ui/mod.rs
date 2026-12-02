@@ -303,69 +303,79 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
 pub fn statusbar(ctx: &Context, app: &mut GlyphbindApp) {
     TopBottomPanel::bottom("status_bar").exact_height(26.0).show(ctx, |ui| {
         ui.horizontal_centered(|ui| {
-            if !app.jobs.is_empty() || app.snapshots.is_pending() {
-                ui.spinner();
-            }
-            if !app.jobs.is_empty() {
-                // Running jobs: what, for how long, and Cancel where the job can stop early.
-                ui.menu_button(RichText::new(format!("{} running", app.jobs.len())).small(), |ui| {
-                    for job in &app.jobs {
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{}  ·  {} s", job.label, job.started.elapsed().as_secs()));
-                            if let Some(flag) = &job.cancel {
-                                let stopping = flag.load(std::sync::atomic::Ordering::Relaxed);
-                                if ui.add_enabled(!stopping, egui::Button::new(if stopping { "Stopping…" } else { "Cancel" })).on_hover_text("Stops after the file being processed now").clicked() {
-                                    flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                                }
+            // The details on the right first, so a long message is shortened instead of drawn
+            // over them.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                status_details(ui, app);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if !app.jobs.is_empty() || app.snapshots.is_pending() {
+                        ui.spinner();
+                    }
+                    if !app.jobs.is_empty() {
+                        // Running jobs: what, for how long, and Cancel where the job can stop early.
+                        ui.menu_button(RichText::new(format!("{} running", app.jobs.len())).small(), |ui| {
+                            for job in &app.jobs {
+                                ui.horizontal(|ui| {
+                                    ui.label(format!("{}  ·  {} s", job.label, job.started.elapsed().as_secs()));
+                                    if let Some(flag) = &job.cancel {
+                                        let stopping = flag.load(std::sync::atomic::Ordering::Relaxed);
+                                        if ui.add_enabled(!stopping, egui::Button::new(if stopping { "Stopping…" } else { "Cancel" })).on_hover_text("Stops after the file being processed now").clicked() {
+                                            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                                        }
+                                    }
+                                });
                             }
                         });
+                        ctx.request_repaint_after(std::time::Duration::from_secs(1));
                     }
+                    let msg = app.status_message.clone();
+                    ui.add(egui::Label::new(RichText::new(&msg).small()).truncate()).on_hover_text(msg);
                 });
-                ctx.request_repaint_after(std::time::Duration::from_secs(1));
-            }
-            ui.label(RichText::new(&app.status_message).small());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let Some(ov) = &app.overview else { return };
-                let muted = theme::muted(app.dark);
-                ui.label(RichText::new(format!("{:.0}%", app.zoom * 100.0)).small().color(muted));
-                // A phone has room for the message and the zoom only: the rest drew over the message.
-                if compact(ui.ctx()) {
-                    return;
-                }
-                ui.separator();
-                if let Some(p) = ov.pages.get(app.selected_page as usize - 1) {
-                    let (w, h) = if p.rotation % 180 == 90 { (p.height_pt, p.width_pt) } else { (p.width_pt, p.height_pt) };
-                    ui.label(RichText::new(format!("{:.0} × {:.0} mm", w / 72.0 * 25.4, h / 72.0 * 25.4)).small().color(muted));
-                    ui.separator();
-                }
-                if app.session.as_ref().is_some_and(|s| s.protection.is_some()) {
-                    ui.label(RichText::new("🔒 Protected on save").small().color(theme::WARN));
-                    ui.separator();
-                }
-                if !app.selection.is_empty() {
-                    ui.label(RichText::new(format!("{} selected", app.selection.len())).small().color(muted));
-                    ui.separator();
-                }
-                ui.label(RichText::new(format!("PDF {}", ov.pdf_version)).small().color(muted));
-                // Where the page is in the document's sections; click one to go to its start.
-                let trail = glyphbind_core::outline::breadcrumb(&app.bookmarks, app.selected_page);
-                if !trail.is_empty() {
-                    ui.separator();
-                    let mut go = None;
-                    for (i, e) in trail.iter().enumerate().rev() {
-                        let name: String = if e.title.chars().count() > 28 { format!("{}…", e.title.chars().take(27).collect::<String>()) } else { e.title.clone() };
-                        if ui.add(egui::Label::new(RichText::new(name).small().color(muted)).sense(egui::Sense::click())).on_hover_text(format!("{} (page {})", e.title, e.page.unwrap_or(1))).clicked() {
-                            go = e.page;
-                        }
-                        if i > 0 {
-                            ui.label(RichText::new("›").small().color(muted));
-                        }
-                    }
-                    if let Some(p) = go {
-                        app.select_page(p);
-                    }
-                }
             });
         });
     });
+}
+
+/// Zoom, page size, protection, selection, PDF version and the section trail.
+fn status_details(ui: &mut Ui, app: &mut GlyphbindApp) {
+    let Some(ov) = &app.overview else { return };
+    let muted = theme::muted(app.dark);
+    ui.label(RichText::new(format!("{:.0}%", app.zoom * 100.0)).small().color(muted));
+    // A phone has room for the message and the zoom only: the rest drew over the message.
+    if compact(ui.ctx()) {
+        return;
+    }
+    ui.separator();
+    if let Some(p) = ov.pages.get(app.selected_page as usize - 1) {
+        let (w, h) = if p.rotation % 180 == 90 { (p.height_pt, p.width_pt) } else { (p.width_pt, p.height_pt) };
+        ui.label(RichText::new(format!("{:.0} × {:.0} mm", w / 72.0 * 25.4, h / 72.0 * 25.4)).small().color(muted));
+        ui.separator();
+    }
+    if app.session.as_ref().is_some_and(|s| s.protection.is_some()) {
+        ui.label(RichText::new("🔒 Protected on save").small().color(theme::WARN));
+        ui.separator();
+    }
+    if !app.selection.is_empty() {
+        ui.label(RichText::new(format!("{} selected", app.selection.len())).small().color(muted));
+        ui.separator();
+    }
+    ui.label(RichText::new(format!("PDF {}", ov.pdf_version)).small().color(muted));
+    // Where the page is in the document's sections; click one to go to its start.
+    let trail = glyphbind_core::outline::breadcrumb(&app.bookmarks, app.selected_page);
+    if !trail.is_empty() {
+        ui.separator();
+        let mut go = None;
+        for (i, e) in trail.iter().enumerate().rev() {
+            let name: String = if e.title.chars().count() > 28 { format!("{}…", e.title.chars().take(27).collect::<String>()) } else { e.title.clone() };
+            if ui.add(egui::Label::new(RichText::new(name).small().color(muted)).sense(egui::Sense::click())).on_hover_text(format!("{} (page {})", e.title, e.page.unwrap_or(1))).clicked() {
+                go = e.page;
+            }
+            if i > 0 {
+                ui.label(RichText::new("›").small().color(muted));
+            }
+        }
+        if let Some(p) = go {
+            app.select_page(p);
+        }
+    }
 }

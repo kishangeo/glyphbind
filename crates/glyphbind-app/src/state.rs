@@ -54,6 +54,12 @@ pub const WORKSPACES: [(&str, &str, &[Tool]); 5] = [
 ];
 
 impl Tool {
+    /// Whether the tool works on this device: the Library indexes folders, which Android does
+    /// not let apps read.
+    pub fn here(self) -> bool {
+        !(cfg!(target_os = "android") && self == Tool::Library)
+    }
+
     pub const ALL: [Tool; 17] = [
         Tool::View,
         Tool::Measure,

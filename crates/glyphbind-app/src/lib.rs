@@ -107,6 +107,7 @@ impl GlyphbindApp {
             egui::TopBottomPanel::bottom("system_navigation_bar").exact_height(bottom).frame(fill).show_separator_line(false).show(ctx, |_| {});
         }
         ui::topbar::show(ctx, self);
+        ui::rail::bottom_bar(ctx, self);
         ui::statusbar(ctx, self);
         ui::rail::show(ctx, self);
         if self.session.is_some() {

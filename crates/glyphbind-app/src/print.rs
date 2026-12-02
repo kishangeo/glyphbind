@@ -144,7 +144,15 @@ pub fn print(doc: &lopdf::Document, current: u32, title: &str) -> Result<String,
         let snapshot = RenderSnapshot::from_document(doc).map_err(|e| e.to_string())?;
         win::print_with_dialog(&snapshot, doc.get_pages().len() as u32, current, title)
     }
-    #[cfg(not(windows))]
+    // Android: the system's print screen.
+    #[cfg(target_os = "android")]
+    {
+        let _ = current;
+        let path = std::env::temp_dir().join("glyphbind-print.pdf");
+        doc.clone().save(&path).map_err(|e| e.to_string())?;
+        return if crate::android::print_file(&path, title) { Ok("Choose a printer in the print screen.".into()) } else { Err("The print service is not available".into()) };
+    }
+    #[cfg(not(any(windows, target_os = "android")))]
     {
         let _ = current;
         let path = std::env::temp_dir().join(format!("glyphbind-print-{}.pdf", std::process::id()));
@@ -159,7 +167,7 @@ pub fn print(doc: &lopdf::Document, current: u32, title: &str) -> Result<String,
 }
 
 /// `lp` arguments: a job title and the file (the default printer, all pages).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "android"), allow(dead_code))]
 fn lp_args(title: &str, path: &std::path::Path) -> Vec<String> {
     vec!["-t".into(), title.replace(['\n', '\r'], " "), "--".into(), path.to_string_lossy().into_owned()]
 }

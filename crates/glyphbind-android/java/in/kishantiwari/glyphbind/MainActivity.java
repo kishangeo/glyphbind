@@ -7,11 +7,19 @@ package in.kishantiwari.glyphbind;
 
 import android.app.NativeActivity;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import android.print.PageRange;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintDocumentInfo;
+import android.print.PrintManager;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 
@@ -170,6 +178,62 @@ public class MainActivity extends NativeActivity {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** Opens a web, DOI or e-mail address in the app the system chooses. */
+    public static boolean openUrl(String url) {
+        MainActivity a = current;
+        if (a == null) return false;
+        try {
+            a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Puts text on the clipboard. */
+    public static void copyText(final String text) {
+        final MainActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                ClipboardManager c = (ClipboardManager) a.getSystemService(CLIPBOARD_SERVICE);
+                if (c != null) c.setPrimaryClip(ClipData.newPlainText("Glyphbind", text));
+            }
+        });
+    }
+
+    /** Prints the PDF at path with the system's print screen (printers, Save as PDF). */
+    public static void print(final String path, final String title) {
+        final MainActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                PrintManager pm = (PrintManager) a.getSystemService(PRINT_SERVICE);
+                if (pm == null) return;
+                pm.print(title, new PrintDocumentAdapter() {
+                    @Override
+                    public void onLayout(PrintAttributes old, PrintAttributes now, CancellationSignal cancel, LayoutResultCallback done, Bundle extras) {
+                        if (cancel.isCanceled()) {
+                            done.onLayoutCancelled();
+                            return;
+                        }
+                        done.onLayoutFinished(new PrintDocumentInfo.Builder(title + ".pdf").setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), true);
+                    }
+
+                    @Override
+                    public void onWrite(PageRange[] pages, ParcelFileDescriptor dest, CancellationSignal cancel, WriteResultCallback done) {
+                        try (InputStream in = new FileInputStream(path); OutputStream o = new FileOutputStream(dest.getFileDescriptor())) {
+                            copy(in, o);
+                            done.onWriteFinished(new PageRange[] {PageRange.ALL_PAGES});
+                        } catch (Exception e) {
+                            done.onWriteFailed(e.toString());
+                        }
+                    }
+                }, null);
+            }
+        });
     }
 
     private static void copy(InputStream in, OutputStream o) throws java.io.IOException {

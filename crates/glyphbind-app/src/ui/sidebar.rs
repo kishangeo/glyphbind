@@ -601,9 +601,34 @@ fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     }
 }
 
+const PHONE_PAGES: &str = "phone_page_panel";
+
+/// Narrow screens: is the page panel (pages, bookmarks, search results…) open over the page?
+pub fn phone_pages(ctx: &Context) -> bool {
+    super::compact(ctx) && ctx.data(|d| d.get_temp(Id::new(PHONE_PAGES))).unwrap_or(false)
+}
+
+pub fn set_phone_pages(ctx: &Context, open: bool) {
+    ctx.data_mut(|d| d.insert_temp(Id::new(PHONE_PAGES), open));
+}
+
 pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
-    // (Narrow screens: no room beside the page; Organize shows the pages instead.)
-    if app.tool == Tool::Organize || super::compact(ctx) {
+    if super::compact(ctx) {
+        // No room beside the page: the panel covers it while open, and closes when a page is
+        // chosen in it.
+        if !phone_pages(ctx) {
+            return;
+        }
+        let page = app.selected_page;
+        SidePanel::left("page_sidebar_phone").exact_width(ctx.screen_rect().width()).resizable(false).show(ctx, |ui| panel(ui, ctx, app));
+        if app.selected_page != page || !app.show_left {
+            app.show_left = true;
+            set_phone_pages(ctx, false);
+        }
+        return;
+    }
+    // (Organize shows the pages in the middle instead.)
+    if app.tool == Tool::Organize {
         return;
     }
     // Collapsed: a thin strip on the left edge with a button to open the panel again.
@@ -616,44 +641,43 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
         });
         return;
     }
-    SidePanel::left("page_sidebar")
-        .resizable(true)
-        .default_width(CELL_W + 40.0)
-        .min_width(CELL_W + 24.0)
-        .show(ctx, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                for (tab, icon, tip) in [
-                    (LeftTab::Pages, "🗐", "Pages"),
-                    (LeftTab::Bookmarks, "🔖", "Bookmarks"),
-                    (LeftTab::Attachments, "📎", "Attachments"),
-                    (LeftTab::Layers, "◫", "Layers"),
-                    (LeftTab::Comments, "💬", "Comments"),
-                    (LeftTab::Search, "🔍", "Search"),
-                ] {
-                    let text = RichText::new(icon).size(16.0);
-                    if ui.selectable_label(app.left_tab == tab, text).on_hover_text(tip).clicked() {
-                        app.left_tab = tab;
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new("«").size(16.0)).frame(false)).on_hover_text("Collapse the page panel").clicked() {
-                        app.show_left = false;
-                    }
-                });
-            });
-            ui.separator();
-            match app.left_tab {
-                LeftTab::Pages => pages_tab(ui, ctx, app),
-                LeftTab::Bookmarks => bookmarks_tab(ui, app),
-                LeftTab::Attachments => attachments_tab(ui, app),
-                LeftTab::Layers => layers_tab(ui, app),
-                LeftTab::Comments => {
-                    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| comments_list(ui, app));
-                }
-                LeftTab::Search => search_tab(ui, ctx, app),
+    SidePanel::left("page_sidebar").resizable(true).default_width(CELL_W + 40.0).min_width(CELL_W + 24.0).show(ctx, |ui| panel(ui, ctx, app));
+}
+
+/// The page panel's tabs and the chosen tab.
+fn panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        for (tab, icon, tip) in [
+            (LeftTab::Pages, "🗐", "Pages"),
+            (LeftTab::Bookmarks, "🔖", "Bookmarks"),
+            (LeftTab::Attachments, "📎", "Attachments"),
+            (LeftTab::Layers, "◫", "Layers"),
+            (LeftTab::Comments, "💬", "Comments"),
+            (LeftTab::Search, "🔍", "Search"),
+        ] {
+            let text = RichText::new(icon).size(16.0);
+            if ui.selectable_label(app.left_tab == tab, text).on_hover_text(tip).clicked() {
+                app.left_tab = tab;
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.add(egui::Button::new(RichText::new("«").size(16.0)).frame(false)).on_hover_text("Collapse the page panel").clicked() {
+                app.show_left = false;
             }
         });
+    });
+    ui.separator();
+    match app.left_tab {
+        LeftTab::Pages => pages_tab(ui, ctx, app),
+        LeftTab::Bookmarks => bookmarks_tab(ui, app),
+        LeftTab::Attachments => attachments_tab(ui, app),
+        LeftTab::Layers => layers_tab(ui, app),
+        LeftTab::Comments => {
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| comments_list(ui, app));
+        }
+        LeftTab::Search => search_tab(ui, ctx, app),
+    }
 }
 
 /// Layers (optional content): show or hide each, or flatten them.

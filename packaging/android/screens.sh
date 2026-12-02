@@ -76,5 +76,7 @@ fi
 
 # Is Glyphbind offered for PDFs ("Open with")?
 adb shell cmd package query-activities --brief -a android.intent.action.VIEW -t application/pdf > "$OUT/pdf-handlers.txt" 2>&1 || true
-adb logcat -d -s RustStdoutStderr:V AndroidRuntime:E > "$OUT/log.txt" 2>/dev/null || true
+PID=$(adb shell pidof "$PKG" | tr -d '\r')
+adb logcat -d --pid="$PID" > "$OUT/log.txt" 2>/dev/null || true
+adb logcat -d -s AndroidRuntime:E ActivityManager:W > "$OUT/system-log.txt" 2>/dev/null || true
 ls -l "$OUT"

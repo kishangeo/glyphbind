@@ -94,7 +94,7 @@ pub fn all() -> Vec<Command> {
         c("manual_save", "💾", "Save the user manual as PDF", "Help"),
         c("shortcuts", "⌨", "Keyboard shortcuts", "Help"),
     ];
-    for t in Tool::ALL {
+    for t in Tool::ALL.into_iter().filter(|t| t.here()) {
         v.push(Command { id: format!("tool:{}", t.label()), icon: t.icon(), label: format!("{} tool", t.label()), group: "Tools" });
     }
     for (t, icon, name) in CLICK_TOOLS {
@@ -515,7 +515,7 @@ pub fn palette_window(ctx: &Context, app: &mut GlyphbindApp) {
     let mut clicked_outside = false;
     let area = egui::Area::new(Id::new("command_palette")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_TOP, [0.0, 70.0]).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.set_width(480.0);
+            ui.set_width(480.0_f32.min(ui.ctx().screen_rect().width() - 32.0));
             let edit = ui.add(egui::TextEdit::singleline(&mut query).hint_text("Type a command…   ↑↓ choose · Enter runs · Esc closes").desired_width(f32::INFINITY));
             edit.request_focus();
             if edit.changed() {

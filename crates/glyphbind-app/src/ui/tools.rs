@@ -22,7 +22,7 @@ use crate::theme;
 const PANEL_HIDDEN: &str = "tool_panel_hidden";
 
 pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
-    if app.tool == Tool::View {
+    if app.tool == Tool::View || super::sidebar::phone_pages(ctx) {
         return;
     }
     if super::compact(ctx) {
@@ -31,7 +31,8 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
         let hidden = hidden && for_tool == Some(app.tool);
         if hidden {
             // A button over the page's bottom-right corner opens the panel again.
-            egui::Area::new(egui::Id::new("tool_panel_reopen")).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -44.0]).order(egui::Order::Foreground).show(ctx, |ui| {
+            let free = ctx.available_rect();
+            egui::Area::new(egui::Id::new("tool_panel_reopen")).fixed_pos(free.right_bottom() - egui::vec2(16.0, 16.0)).pivot(egui::Align2::RIGHT_BOTTOM).order(egui::Order::Foreground).show(ctx, |ui| {
                 let b = egui::Button::new(RichText::new(format!("{}  {}", app.tool.icon(), app.tool.label())).size(16.0).color(egui::Color32::WHITE)).fill(theme::accent(app.dark)).rounding(22.0).min_size(egui::vec2(0.0, 44.0));
                 if ui.add(b).on_hover_text("Show the tool panel").clicked() {
                     ctx.data_mut(|d| d.insert_temp(key, (false, Some(app.tool))));
@@ -49,6 +50,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     } else {
         SidePanel::right("tool_panel").resizable(true).default_width(320.0).min_width(280.0).max_width(max_w)
     };
+    let click_tool = app.click_tool;
     panel.show(ctx, |ui| {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -92,6 +94,12 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
             ui.add_space(20.0);
         });
     });
+    // Narrow screens: a tool that works on the page (sticky note, highlight, measure…) was
+    // chosen: show the page to use it on.
+    if super::compact(ctx) && app.click_tool != click_tool && app.click_tool != ClickTool::None {
+        let tool = app.tool;
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(PANEL_HIDDEN), (true, Some(tool))));
+    }
 }
 
 pub fn delete_selected(app: &mut GlyphbindApp) {
@@ -180,7 +188,7 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
             app.edit(|d| pages::insert_blank_page(d, cur, w, h).map(|_| format!("Inserted a blank page after page {cur}")));
         }
     });
-    if wide(ui, "📠 Insert a page from the scanner…").clicked() {
+    if !cfg!(target_os = "android") && wide(ui, "📠 Insert a page from the scanner…").clicked() {
         app.status_message = "Waiting for the scanner…".into();
         *insert_scan = true;
     }
@@ -758,7 +766,8 @@ fn split(app: &mut GlyphbindApp) {
 
 fn click_tool_button(ui: &mut Ui, app: &mut GlyphbindApp, tool: ClickTool, label: &str) {
     let on = app.click_tool == tool;
-    let resp = ui.add_sized([ui.available_width(), 28.0], egui::SelectableLabel::new(on, label)).on_hover_text(crate::ui::hover_name(label));
+    // A framed button, lit while the tool is on (a plain label looked like text, not a button).
+    let resp = ui.add_sized([ui.available_width(), 30.0], egui::Button::new(label).selected(on)).on_hover_text(crate::ui::hover_name(label));
     if super::commands::CLICK_TOOLS.iter().any(|(t, _, _)| *t == tool) {
         super::commands::pin_menu(&resp, &super::commands::click_tool_id(tool));
     }
@@ -1110,7 +1119,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
         click_tool_button(&mut c[0], app, ClickTool::Ink, "✒ Pencil");
         click_tool_button(&mut c[1], app, ClickTool::EraseInk, "⌫ Pencil eraser");
         click_tool_button(&mut c[0], app, ClickTool::Rectangle, "▭ Rectangle");
-        click_tool_button(&mut c[0], app, ClickTool::Ellipse, "◯ Ellipse");
+        click_tool_button(&mut c[0], app, ClickTool::Ellipse, "○ Ellipse");
         click_tool_button(&mut c[1], app, ClickTool::Line, "╱ Line");
         click_tool_button(&mut c[0], app, ClickTool::Arrow, "➚ Arrow");
         click_tool_button(&mut c[1], app, ClickTool::Polygon, "⬟ Polygon");
@@ -2217,15 +2226,18 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         let page = app.selected_page;
         super::more::preview_button(ui, app, "find the sheet", move |d| glyphbind_core::perspective::correct_page(d, page, None, 200.0).map(|_| ()));
     });
-    section(ui, "Scan");
-    ui.columns(2, |c| {
-        if wide(&mut c[0], "📠 New from scanner").clicked() {
-            actions::scan(app, ctx, false);
-        }
-        if wide(&mut c[1], "📠 Add a page").clicked() {
-            actions::scan(app, ctx, true);
-        }
-    });
+    // (Scanners are driven through Windows; Android has no scanner service for apps.)
+    if !cfg!(target_os = "android") {
+        section(ui, "Scan");
+        ui.columns(2, |c| {
+            if wide(&mut c[0], "📠 New from scanner").clicked() {
+                actions::scan(app, ctx, false);
+            }
+            if wide(&mut c[1], "📠 Add a page").clicked() {
+                actions::scan(app, ctx, true);
+            }
+        });
+    }
     section(ui, "Clean up");
     ui.add(egui::Slider::new(&mut app.clean_whiten, 150..=250).text("Whiten above"));
     ui.checkbox(&mut app.clean_despeckle, "Remove specks");
@@ -2573,7 +2585,7 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 
 /// Grain counting on a micrograph: threshold, then drag over the image.
 fn grains_section(ui: &mut Ui, app: &mut GlyphbindApp) {
-    egui::CollapsingHeader::new(RichText::new("⬤ Count grains").strong()).id_salt("grains").show(ui, |ui| {
+    egui::CollapsingHeader::new(RichText::new("🔬 Count grains").strong()).id_salt("grains").show(ui, |ui| {
         hint(ui, app, "Grains darker (or lighter) than the threshold are counted in the area you drag; each becomes an area measurement with its equivalent diameter. Calibrate the scale first for real units.");
         ui.horizontal(|ui| {
             ui.label("Threshold");
@@ -2584,7 +2596,7 @@ fn grains_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.label("Smallest");
             ui.add(egui::DragValue::new(&mut app.grain_min).range(1..=100_000).suffix(" px"));
         });
-        click_tool_button(ui, app, ClickTool::Grains, "⬤ Drag over the micrograph");
+        click_tool_button(ui, app, ClickTool::Grains, "🔬 Drag over the micrograph");
     });
 }
 

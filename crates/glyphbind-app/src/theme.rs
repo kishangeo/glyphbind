@@ -65,7 +65,8 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, border);
     v.widgets.inactive.bg_fill = faint;
     v.widgets.inactive.weak_bg_fill = faint;
-    v.widgets.inactive.bg_stroke = Stroke::NONE;
+    // A thin border: text fields, check boxes and buttons stand out from the panel.
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, border);
     v.widgets.hovered.bg_fill = accent.gamma_multiply(0.15);
     v.widgets.hovered.weak_bg_fill = accent.gamma_multiply(0.15);
     v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, accent.gamma_multiply(0.6));

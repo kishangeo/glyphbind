@@ -795,7 +795,15 @@ pub fn open_external(target: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()>
     } else if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(target_os = "android") {
-        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Opening other programs is not available on Android"));
+        // Addresses open in the app Android chooses; files cannot be handed to other apps.
+        #[cfg(target_os = "android")]
+        {
+            let t = target.as_ref().to_string_lossy();
+            if t.contains("://") || t.starts_with("mailto:") {
+                return if crate::android::open_url(&t) { Ok(()) } else { Err(std::io::Error::other("No app can open this address")) };
+            }
+        }
+        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Opening files in other apps is not available on Android"));
     } else {
         "xdg-open"
     };

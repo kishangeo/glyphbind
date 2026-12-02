@@ -54,22 +54,50 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
 }
 
-/// Calls into MainActivity (its static methods) on this thread.
+/// Calls into MainActivity (its static methods) on this thread. On failure the reason is kept
+/// for the status bar (`last_error`).
 fn java<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Option<T> {
     let ctx = ndk_context::android_context();
     // SAFETY: both pointers come from android-activity and live as long as the activity.
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
-    let mut env = vm.attach_current_thread_permanently().ok()?;
+    let vm = match unsafe { JavaVM::from_raw(ctx.vm().cast()) } {
+        Ok(vm) => vm,
+        Err(e) => return failed(format!("Java VM: {e}")),
+    };
+    let mut env = match vm.attach_current_thread_permanently() {
+        Ok(env) => env,
+        Err(e) => return failed(format!("attach: {e}")),
+    };
     let r = env.with_local_frame(16, |env| {
         let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
         let class: JClass = env.get_object_class(&activity)?;
         f(env, &class)
     });
+    let mut why = r.as_ref().err().map(|e| e.to_string());
     if env.exception_check().unwrap_or(false) {
-        let _ = env.exception_describe();
+        if let Ok(ex) = env.exception_occurred() {
+            let _ = env.exception_clear();
+            let text = env.call_method(&ex, "toString", "()Ljava/lang/String;", &[]).and_then(|v| v.l()).ok().and_then(|o| string(&mut env, o).ok().flatten());
+            why = text.or(why);
+        }
         let _ = env.exception_clear();
     }
-    r.ok()
+    match r {
+        Ok(v) => Some(v),
+        Err(_) => failed(why.unwrap_or_default()),
+    }
+}
+
+thread_local! {
+    static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn failed<T>(why: String) -> Option<T> {
+    LAST_ERROR.with_borrow_mut(|e| *e = why);
+    None
+}
+
+fn last_error() -> String {
+    LAST_ERROR.with_borrow(|e| e.clone())
 }
 
 fn string(env: &mut JNIEnv, o: JObject) -> jni::errors::Result<Option<String>> {
@@ -107,7 +135,7 @@ pub fn pick(app: &mut GlyphbindApp, mimes: &[&str], multiple: bool, then: Then) 
             s.busy = true;
         });
     } else {
-        app.status_message = "⚠ Could not open the file picker.".into();
+        app.status_message = format!("⚠ Could not open the file picker ({}).", last_error());
     }
 }
 
@@ -190,6 +218,25 @@ fn copy_out(path: &Path, uri: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// Opens a web, DOI or e-mail address in another app.
+pub fn open_url(url: &str) -> bool {
+    java(|env, class| {
+        let u = env.new_string(url)?;
+        env.call_static_method(class, "openUrl", "(Ljava/lang/String;)Z", &[JValue::Object(&u)])?.z()
+    })
+    .unwrap_or(false)
+}
+
+/// Shows the system's print screen for the PDF at `path`.
+pub fn print_file(path: &Path, title: &str) -> bool {
+    java(|env, class| {
+        let p = env.new_string(path.to_string_lossy())?;
+        let t = env.new_string(title)?;
+        env.call_static_method(class, "print", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&p), JValue::Object(&t)]).map(|_| ())
+    })
+    .is_some()
+}
+
 fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -197,6 +244,14 @@ fn name_of(path: &Path) -> String {
 /// Every frame: handles what the system screens returned, starts waiting exports, and writes
 /// saved copies back to where they came from.
 pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
+    // Text copied in this frame goes to Android's clipboard (egui has none of its own there).
+    let copied = ctx.output(|o| o.copied_text.clone());
+    if !copied.is_empty() {
+        java(|env, class| {
+            let t = env.new_string(&copied)?;
+            env.call_static_method(class, "copyText", "(Ljava/lang/String;)V", &[JValue::Object(&t)]).map(|_| ())
+        });
+    }
     while let Some(event) = call_str("poll", "()Ljava/lang/String;", &[]) {
         let mut lines = event.lines();
         let kind = lines.next().unwrap_or_default();

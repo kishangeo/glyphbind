@@ -53,22 +53,25 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if item(ui, true, "🗐  Combine files…", "") {
             actions::request(app, ctx, Pending::Merge);
         }
-        if item(ui, true, "📄  Create PDF from Office file…", "") {
+        // Android has no Office, web browser engine, scanner driver, mail program or desktop
+        // clipboard for these to use.
+        let desktop = !cfg!(target_os = "android");
+        if desktop && item(ui, true, "📄  Create PDF from Office file…", "") {
             actions::create_from_office(app, ctx);
         }
         if item(ui, true, "📄  Create PDF from XPS file…", "") {
             actions::create_from_xps(app, ctx);
         }
-        if item(ui, true, "🌐  Create PDF from web page…", "") {
+        if desktop && item(ui, true, "🌐  Create PDF from web page…", "") {
             app.web_url = Some("https://".into());
         }
-        if item(ui, true, "📠  Scan from scanner…", "") {
+        if desktop && item(ui, true, "📠  Scan from scanner…", "") {
             actions::scan(app, ctx, false);
         }
         super::more::file_menu(ui, app);
         super::more::print_menu(ui, app);
         super::more::sessions_menu(ui, app);
-        if item(ui, true, "📋  Create PDF from clipboard…", "") {
+        if desktop && item(ui, true, "📋  Create PDF from clipboard…", "") {
             actions::create_from_clipboard(app);
         }
         if item(ui, true, "🖼  Create PDF from images…", "") {
@@ -92,7 +95,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if item(ui, true, "🗂  Create PDF Portfolio…", "") {
             actions::create_portfolio(app);
         }
-        if item(ui, has, "✉  Send by e-mail…", "") {
+        if desktop && item(ui, has, "✉  Send by e-mail…", "") {
             actions::send_by_email(app, ui.ctx());
         }
         if item(ui, has, "📤  Export…", "") {
@@ -349,7 +352,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         }
     });
     ui.menu_button("Tools", |ui| {
-        for t in Tool::ALL {
+        for t in Tool::ALL.into_iter().filter(|t| t.here()) {
             if item(ui, has, &format!("{}  {}", t.icon(), t.label()), "") {
                 app.tool = t;
             }
@@ -394,7 +397,8 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 }
 
 fn icon(ui: &mut Ui, enabled: bool, glyph: &str, tip: &str) -> bool {
-    ui.add_enabled(enabled, egui::Button::new(RichText::new(glyph).size(16.0)).frame(false).min_size(egui::vec2(30.0, 28.0)))
+    let size = if super::compact(ui.ctx()) { egui::vec2(36.0, 36.0) } else { egui::vec2(30.0, 28.0) };
+    ui.add_enabled(enabled, egui::Button::new(RichText::new(glyph).size(16.0)).frame(false).min_size(size))
         .on_hover_text(tip)
         .clicked()
 }
@@ -419,13 +423,16 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     if icon(ui, !app.undo.is_empty(), "⟲", "Undo (Ctrl+Z)") {
         app.undo();
     }
-    if icon(ui, !app.redo.is_empty(), "⟳", "Redo (Ctrl+Y)") {
+    let phone = super::compact(ctx);
+    if !phone && icon(ui, !app.redo.is_empty(), "⟳", "Redo (Ctrl+Y)") {
         app.redo();
     }
     if !has {
         return;
     }
-    ui.separator();
+    if !phone {
+        ui.separator();
+    }
 
     let n = app.page_count();
     if icon(ui, app.selected_page > 1, "⏴", "Previous page (←)") {
@@ -441,6 +448,17 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     ui.label(format!("/ {n}"));
     if icon(ui, app.selected_page < n, "⏵", "Next page (→)") {
         app.select_page(app.selected_page + 1);
+    }
+    if phone {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.menu_button(RichText::new("•••").size(14.0), |ui| phone_menu(ui, app));
+            if icon(ui, true, "🔍", "Find in document") {
+                let on = !phone_search(ctx);
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new(PHONE_SEARCH), on));
+                app.focus_search = on;
+            }
+        });
+        return;
     }
     ui.separator();
 
@@ -518,6 +536,59 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     });
 }
 
+const PHONE_SEARCH: &str = "phone_search_row";
+
+fn phone_search(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(egui::Id::new(PHONE_SEARCH))).unwrap_or(false)
+}
+
+/// Phones: what the desktop toolbar has that does not fit on the phone's.
+fn phone_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
+    ui.set_min_width(220.0);
+    if ui.add_enabled(!app.redo.is_empty(), egui::Button::new("⟳  Redo")).clicked() {
+        app.redo();
+        ui.close_menu();
+    }
+    ui.separator();
+    if ui.button("➕  Zoom in").clicked() {
+        zoom_by(app, ZOOM_STEP);
+    }
+    if ui.button("➖  Zoom out").clicked() {
+        zoom_by(app, 1.0 / ZOOM_STEP);
+    }
+    if ui.selectable_label(app.fit_width, "↔  Fit width").clicked() {
+        app.fit_width = true;
+        app.fit_page = false;
+        ui.close_menu();
+    }
+    if ui.selectable_label(app.fit_page, "⛶  Fit page").clicked() {
+        app.fit_page = true;
+        app.fit_width = false;
+        ui.close_menu();
+    }
+    let cont = app.view_mode == ViewMode::Continuous;
+    if ui.selectable_label(cont, "☰  Continuous scroll").clicked() {
+        app.view_mode = if cont { ViewMode::Rendered } else { ViewMode::Continuous };
+        ui.close_menu();
+    }
+    ui.separator();
+    let select_on = app.click_tool == ClickTool::SelectText;
+    if ui.selectable_label(select_on, "🔡  Select text").clicked() {
+        app.click_tool = if select_on { ClickTool::None } else { ClickTool::SelectText };
+        ui.close_menu();
+    }
+    if ui.button("↺  Rotate page left").clicked() {
+        let p = app.target_pages();
+        app.edit(|d| glyphbind_core::pages::rotate_pages(d, &p, -90).map(|_| format!("Rotated {} page(s) left", p.len())));
+        ui.close_menu();
+    }
+    if ui.button("↻  Rotate page right").clicked() {
+        let p = app.target_pages();
+        app.edit(|d| glyphbind_core::pages::rotate_pages(d, &p, 90).map(|_| format!("Rotated {} page(s) right", p.len())));
+        ui.close_menu();
+    }
+}
+
 pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     super::commands::take_pin_request(ctx, app);
     TopBottomPanel::top("menu_bar").show(ctx, |ui| {
@@ -541,12 +612,31 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     TopBottomPanel::top("tool_bar")
         .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8.0, 5.0)))
         .show(ctx, |ui| {
-            if super::compact(ctx) {
-                egui::ScrollArea::horizontal().id_salt("toolbar_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-                    ui.horizontal(|ui| toolbar(ui, ctx, app));
-                });
-            } else {
-                ui.horizontal(|ui| toolbar(ui, ctx, app));
-            }
+            ui.horizontal(|ui| {
+                if super::compact(ctx) {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                }
+                toolbar(ui, ctx, app)
+            });
         });
+    // Phones: the search box gets a row of its own, under the toolbar.
+    if super::compact(ctx) && app.session.is_some() && phone_search(ctx) {
+        TopBottomPanel::top("phone_search").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(RichText::new("×").size(18.0)).frame(false).min_size(egui::vec2(36.0, 36.0))).on_hover_text("Close").clicked() {
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(PHONE_SEARCH), false));
+                }
+                let resp = ui.add(egui::TextEdit::singleline(&mut app.search_query).hint_text("Find in document").desired_width(f32::INFINITY));
+                if app.focus_search {
+                    resp.request_focus();
+                    app.focus_search = false;
+                }
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !app.search_query.trim().is_empty() {
+                    app.start_search(ctx);
+                    // The hits are listed in the page panel.
+                    super::sidebar::set_phone_pages(ctx, true);
+                }
+            });
+        });
+    }
 }
