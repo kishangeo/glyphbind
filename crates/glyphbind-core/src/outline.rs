@@ -76,13 +76,17 @@ pub(crate) fn catalog_names(doc: &Document, key: &[u8]) -> Vec<(Vec<u8>, Object)
     out
 }
 
-fn dest_page(doc: &Document, dest: &Object, pages: &HashMap<ObjectId, u32>, named: bool) -> Option<u32> {
+/// The /Names /Dests tree as a map, read once on first use (a book can have thousands of
+/// named destinations, looked up once per bookmark or link).
+type DestNames = std::cell::OnceCell<HashMap<Vec<u8>, Object>>;
+
+fn dest_page(doc: &Document, dest: &Object, pages: &HashMap<ObjectId, u32>, names: &DestNames, named: bool) -> Option<u32> {
     match deref(doc, dest) {
         Object::Array(a) => match a.first() {
             Some(Object::Reference(id)) => pages.get(id).copied(),
             _ => None,
         },
-        Object::Dictionary(d) if named => dest_page(doc, d.get(b"D").ok()?, pages, false),
+        Object::Dictionary(d) if named => dest_page(doc, d.get(b"D").ok()?, pages, names, false),
         Object::Name(n) | Object::String(n, _) if named => {
             let n = n.clone();
             // Named destination: PDF 1.1 /Dests dictionary, or the /Names /Dests tree.
@@ -93,9 +97,18 @@ fn dest_page(doc: &Document, dest: &Object, pages: &HashMap<ObjectId, u32>, name
                 .map(|o| deref(doc, o))
                 .and_then(|o| o.as_dict().ok())
                 .and_then(|d| d.get(&n).ok().cloned());
-            let target = old.or_else(|| catalog_names(doc, b"Dests").into_iter().find(|(k, _)| *k == n).map(|(_, v)| v))?;
-            dest_page(doc, &target, pages, false).or_else(|| match deref(doc, &target) {
-                Object::Dictionary(d) => dest_page(doc, d.get(b"D").ok()?, pages, false),
+            let target = old.or_else(|| {
+                let map = names.get_or_init(|| {
+                    let mut m = HashMap::new();
+                    for (k, v) in catalog_names(doc, b"Dests") {
+                        m.entry(k).or_insert(v); // the first entry wins, as in a lookup
+                    }
+                    m
+                });
+                map.get(&n).cloned()
+            })?;
+            dest_page(doc, &target, pages, names, false).or_else(|| match deref(doc, &target) {
+                Object::Dictionary(d) => dest_page(doc, d.get(b"D").ok()?, pages, names, false),
                 _ => None,
             })
         }
@@ -107,12 +120,13 @@ fn dest_page(doc: &Document, dest: &Object, pages: &HashMap<ObjectId, u32>, name
 /// /Names /Dests tree and the older /Dests dictionary are read.
 pub fn list_destinations(doc: &Document) -> Vec<(String, Option<u32>)> {
     let pages: HashMap<ObjectId, u32> = doc.get_pages().into_iter().map(|(n, id)| (id, n)).collect();
-    let mut out: Vec<(String, Option<u32>)> = catalog_names(doc, b"Dests").into_iter().map(|(k, _)| (decode_text_string(&k), dest_page(doc, &Object::String(k, lopdf::StringFormat::Literal), &pages, true))).collect();
+    let names = DestNames::new();
+    let mut out: Vec<(String, Option<u32>)> = catalog_names(doc, b"Dests").into_iter().map(|(k, _)| (decode_text_string(&k), dest_page(doc, &Object::String(k, lopdf::StringFormat::Literal), &pages, &names, true))).collect();
     if let Some(d) = doc.catalog().ok().and_then(|c| c.get(b"Dests").ok()).and_then(|o| deref(doc, o).as_dict().ok()) {
         for (k, _) in d.iter() {
             let name = String::from_utf8_lossy(k).into_owned();
             if !out.iter().any(|(n, _)| *n == name) {
-                out.push((name, dest_page(doc, &Object::Name(k.clone()), &pages, true)));
+                out.push((name, dest_page(doc, &Object::Name(k.clone()), &pages, &names, true)));
             }
         }
     }
@@ -200,6 +214,7 @@ pub fn list_bookmarks(doc: &Document) -> Vec<BookmarkEntry> {
         return out;
     };
     let mut seen = HashSet::new();
+    let names = DestNames::new();
     // Iterative walk: (next item, level); guards against cyclic /Next or /First links.
     let mut stack: Vec<(Option<ObjectId>, usize)> = vec![(outlines.get(b"First").and_then(Object::as_reference).ok(), 0)];
     while let Some((item, level)) = stack.pop() {
@@ -215,11 +230,11 @@ pub fn list_bookmarks(doc: &Document) -> Vec<BookmarkEntry> {
         let page = d
             .get(b"Dest")
             .ok()
-            .and_then(|dest| dest_page(doc, dest, &pages, true))
+            .and_then(|dest| dest_page(doc, dest, &pages, &names, true))
             .or_else(|| {
                 let action = deref(doc, d.get(b"A").ok()?).as_dict().ok()?;
                 (action.get(b"S").ok()?.as_name().ok()? == b"GoTo")
-                    .then(|| dest_page(doc, action.get(b"D").ok()?, &pages, true))
+                    .then(|| dest_page(doc, action.get(b"D").ok()?, &pages, &names, true))
                     .flatten()
             });
         out.push(BookmarkEntry { title, level, page });
@@ -605,7 +620,8 @@ fn internal_dest(doc: &Document, d: &Dictionary) -> Option<Object> {
 pub fn clean_links(doc: &mut Document) -> Result<LinkReport> {
     let pages: HashMap<ObjectId, u32> = doc.get_pages().into_iter().map(|(n, id)| (id, n)).collect();
     let mut report = LinkReport::default();
-    let valid = |doc: &Document, dest: &Object| dest_page(doc, dest, &pages, true).is_some();
+    let names = DestNames::new();
+    let valid = |doc: &Document, dest: &Object| dest_page(doc, dest, &pages, &names, true).is_some();
 
     // Links.
     for (_, page) in doc.get_pages() {
@@ -761,6 +777,23 @@ mod tests {
         remove_destination(&mut doc, "methods").unwrap();
         assert_eq!(list_destinations(&doc).len(), 1);
         assert!(add_destination(&mut doc, " ", 1).is_err());
+    }
+
+    #[test]
+    fn bookmarks_to_named_destinations_find_their_pages() {
+        let mut doc = crate::pages::blank_document(100.0, 100.0);
+        for _ in 0..2 {
+            crate::pages::insert_blank_page(&mut doc, 1, 100.0, 100.0).unwrap();
+        }
+        add_destination(&mut doc, "intro", 1).unwrap();
+        add_destination(&mut doc, "results", 3).unwrap();
+        for (title, name) in [("Intro", "intro"), ("Results", "results"), ("Gone", "missing")] {
+            add_bookmark(&mut doc, title, 2).unwrap();
+            let id = doc.objects.iter().find(|(_, o)| o.as_dict().ok().and_then(|d| d.get(b"Title").ok()).and_then(|t| t.as_str().ok()) == Some(title.as_bytes())).map(|(id, _)| *id).unwrap();
+            doc.get_dictionary_mut(id).unwrap().set("Dest", Object::string_literal(name));
+        }
+        let pages: Vec<_> = list_bookmarks(&doc).into_iter().map(|b| (b.title, b.page)).collect();
+        assert_eq!(pages, [("Intro".to_string(), Some(1)), ("Results".to_string(), Some(3)), ("Gone".to_string(), None)]);
     }
 
     #[test]

@@ -982,6 +982,7 @@ impl GlyphbindApp {
     /// The app for a given egui context (a window's, or a headless one in tests).
     pub fn with_context(egui_ctx: &egui::Context, settings: crate::settings::Settings) -> Self {
         crate::theme::install_fonts(egui_ctx);
+        crate::startup_mark("fonts installed");
         let dark = settings.dark.unwrap_or(egui_ctx.style().visuals.dark_mode);
         crate::render_worker::NIGHT.store(settings.night, std::sync::atomic::Ordering::Relaxed);
         crate::render_worker::SCHEME.store(settings.page_colours, std::sync::atomic::Ordering::Relaxed);

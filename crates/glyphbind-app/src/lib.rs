@@ -23,9 +23,28 @@ mod ui_tests;
 
 use state::{GlyphbindApp, Pending};
 
+/// Startup timing: with GLYPHBIND_STARTUP_LOG set, prints milliseconds since start at each step
+/// (to stderr) for the first frames.
+pub(crate) fn startup_mark(what: &str) {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let start = *START.get_or_init(std::time::Instant::now);
+    if *ON.get_or_init(|| std::env::var_os("GLYPHBIND_STARTUP_LOG").is_some()) {
+        eprintln!("{:7.1} ms  {what}", start.elapsed().as_secs_f64() * 1000.0);
+    }
+}
+
 impl eframe::App for GlyphbindApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if n < 3 {
+            startup_mark(&format!("frame {n} start"));
+        }
         self.frame(ctx);
+        if n < 3 {
+            startup_mark(&format!("frame {n} end"));
+        }
     }
 }
 
@@ -150,6 +169,7 @@ fn system_bar_gaps(ctx: &egui::Context) -> (f32, f32) {
 /// The desktop program: hands a forward search or a glyphbind:// link to a window that is already
 /// open, else opens a window with the files on the command line.
 pub fn desktop_main() -> eframe::Result<()> {
+    startup_mark("main");
     // Forward search into a window that is already open: hand it over and stop.
     {
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
@@ -174,6 +194,7 @@ pub fn desktop_main() -> eframe::Result<()> {
             .with_icon(std::sync::Arc::new(theme::window_icon())),
         ..Default::default()
     };
+    startup_mark("window options ready");
     run_with(options, std::env::args_os().skip(1).collect())
 }
 
@@ -183,7 +204,9 @@ pub fn run_with(options: eframe::NativeOptions, args: Vec<std::ffi::OsString>) -
         "Glyphbind",
         options,
         Box::new(|cc| {
+            startup_mark("window and OpenGL ready");
             let mut app = GlyphbindApp::new(cc);
+            startup_mark("app state ready");
             // `glyphbind-app file.pdf` (also how "Open with" passes the file).
             // Every file given opens in its own tab (Explorer passes several when many are opened).
             let forward = texsync::parse_forward(&args);
@@ -205,7 +228,9 @@ pub fn run_with(options: eframe::NativeOptions, args: Vec<std::ffi::OsString>) -
             if let Some((tex, line)) = forward {
                 texsync::forward_search(&mut app, &tex, line);
             }
+            startup_mark("files opened");
             Ok(Box::new(app))
         }),
     )
 }
+
