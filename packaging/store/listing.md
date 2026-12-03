@@ -72,7 +72,15 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
-A layout for phones and narrow windows: one-column start screen, full-width tool panels, and on Android the app stays clear of the status and navigation bars. Clearer file browser on Android.
+Version 0.2.2, for research work:
+- Literature map: which of your papers cite which, and the most-cited papers missing from your folder. Copy their DOIs or save every citation as CSV.
+- Library search understands values and filters: "ringwoodite 20-25 GPa", "5 to 10 µm", year:2010-2020, author: and journal:. The index keeps itself up to date, and one click indexes Zotero's PDFs.
+- Read all curves: the lines and markers of a vector plot, one series per colour, with exact values from the PDF. The axes (linear or log) are read from the tick numbers, so no clicks are needed.
+- Check the manuscript: figures and tables without captions, never mentioned or out of order; undefined abbreviations; units written two ways; word count.
+- References go straight to Zotero, with citation styles APA 7, Nature, Elsevier and Vancouver. Reading notes can be written to a folder such as an Obsidian vault.
+- Ask your library (local AI) gives longer passages with clickable sources.
+- Overlay a map on a micrograph: images can be placed see-through and lined up by clicking two matching features.
+- Text fields and check boxes have a visible border, status messages no longer overlap, and the command palette fits narrow windows.
 
 ## Product features
 
