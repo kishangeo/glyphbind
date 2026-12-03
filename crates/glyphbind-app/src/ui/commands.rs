@@ -226,9 +226,15 @@ pub fn run(ctx: &Context, app: &mut GlyphbindApp, id: &str) {
             app.fit_width = true;
         }
         "view_single" => app.view_mode = ViewMode::Rendered,
-        "view_continuous" => app.view_mode = ViewMode::Continuous,
-        "view_two" => app.view_mode = ViewMode::TwoPage,
-        "view_text" => app.view_mode = ViewMode::Text,
+        // Choosing the view that is already on (a pinned button clicked again) goes back to single pages.
+        "view_continuous" | "view_two" | "view_text" => {
+            let mode = match id {
+                "view_continuous" => ViewMode::Continuous,
+                "view_two" => ViewMode::TwoPage,
+                _ => ViewMode::Text,
+            };
+            app.view_mode = if app.view_mode == mode { ViewMode::Rendered } else { mode };
+        }
         "first_page" if has => app.select_page(1),
         "prev_page" if has => app.select_page(app.selected_page.saturating_sub(1).max(1)),
         "next_page" if has => app.select_page((app.selected_page + 1).min(n.max(1))),

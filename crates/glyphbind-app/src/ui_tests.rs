@@ -359,6 +359,18 @@ fn page_keys_and_escape() {
 }
 
 #[test]
+fn reflow_turns_off_when_chosen_again() {
+    let mut h = Harness::new();
+    h.open_paper("reflow.pdf", &["Reflow test"]);
+    let ctx = h.ctx.clone();
+    crate::ui::commands::run(&ctx, &mut h.app, "view_text");
+    assert_eq!(h.app.view_mode, crate::state::ViewMode::Text);
+    h.frame();
+    crate::ui::commands::run(&ctx, &mut h.app, "view_text");
+    assert_eq!(h.app.view_mode, crate::state::ViewMode::Rendered);
+}
+
+#[test]
 fn command_palette_finds_and_runs_commands() {
     let mut h = Harness::new();
     h.open_paper("palette.pdf", &["Command palette test"]);
