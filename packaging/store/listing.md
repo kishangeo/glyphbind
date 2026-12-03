@@ -72,6 +72,8 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.2.4: Reflow view can be turned off again, and the reflow screen has a "Back to page view" button.
+
 Version 0.2.3: books with many bookmarks open about twice as fast.
 
 Version 0.2.2, for research work:

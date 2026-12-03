@@ -5,6 +5,9 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.2.4 - 2026-12-03
+- Reflow view can be left again: choosing Reflow a second time (a pinned button or Ctrl+K) returns to single pages, and the reflow screen has a "Back to page view" button. The same works for Continuous scroll and Two pages.
+
 ## 0.2.3 - 2026-12-03
 - Books with many bookmarks open about twice as fast (a 46 MB Springer book: 1.2 s before, now 0.5 s); links and the Destinations panel that use named destinations are faster in the same way.
 - Glyphbind is on the Microsoft Store, for x64 and ARM64 PCs; the Store keeps it up to date.
