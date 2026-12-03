@@ -5,6 +5,12 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.2.3 - 2026-12-03
+- Books with many bookmarks open about twice as fast (a 46 MB Springer book: 1.2 s before, now 0.5 s); links and the Destinations panel that use named destinations are faster in the same way.
+- Glyphbind is on the Microsoft Store, for x64 and ARM64 PCs; the Store keeps it up to date.
+- Help → About: the author's name links to the author's website (kishangeo.github.io).
+- GLYPHBIND_STARTUP_LOG=1 prints how long each startup step takes (for bug reports about slow starts).
+
 ## 0.2.2 - 2026-12-02
 - Help → Check for updates: finds a newer version on GitHub and installs it (Windows installer, Android APK) or opens the download page; optional check at start, off by default and never in offline mode.
 - Library → Literature map: which of your papers cite which, and the papers they cite that are missing from the folder (most cited first); copy their DOIs or save every citation as CSV.

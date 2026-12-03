@@ -6,10 +6,11 @@ authors:
   - family-names: Tiwari
     given-names: Kishan
     email: kishantiwari@iitkgp.ac.in
+    website: "https://kishangeo.github.io/"
 license: MIT
 doi: 10.5281/zenodo.24707252
-version: 0.2.2
-date-released: 2026-12-02
+version: 0.2.3
+date-released: 2026-12-03
 repository-code: "https://github.com/kishangeo/glyphbind"
 url: "https://glyphbind.vercel.app"
 keywords:

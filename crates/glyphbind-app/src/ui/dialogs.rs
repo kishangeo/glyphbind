@@ -288,7 +288,8 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                 ui.add(egui::Image::new(&theme::logo(ctx)).fit_to_exact_size(egui::vec2(64.0, 64.0)));
                 ui.label(RichText::new("Glyphbind PDF Studio").heading().strong());
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                ui.label("Kishan Tiwari · kishantiwari@iitkgp.ac.in");
+                ui.hyperlink_to("Kishan Tiwari", "https://kishangeo.github.io/");
+                ui.label("kishantiwari@iitkgp.ac.in");
                 ui.label(RichText::new("Pure-Rust PDF toolkit: lopdf + hayro + egui.").small().color(theme::muted(app.dark)));
             });
             ui.add_space(6.0);

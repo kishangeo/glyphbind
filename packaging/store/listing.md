@@ -72,6 +72,8 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.2.3: books with many bookmarks open about twice as fast.
+
 Version 0.2.2, for research work:
 - Literature map: which of your papers cite which, and the most-cited papers missing from your folder. Copy their DOIs or save every citation as CSV.
 - Library search understands values and filters: "ringwoodite 20-25 GPa", "5 to 10 µm", year:2010-2020, author: and journal:. The index keeps itself up to date, and one click indexes Zotero's PDFs.

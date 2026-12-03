@@ -4,7 +4,7 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24707252.svg)](https://doi.org/10.5281/zenodo.24707252)
 
-Author: Kishan Tiwari (kishantiwari@iitkgp.ac.in)
+Author: [Kishan Tiwari](https://kishangeo.github.io/) (kishantiwari@iitkgp.ac.in)
 
 **The PDF editor built for research.** Free and open source, written in Rust, for Windows,
 macOS, Linux and Android, with the same engine on the command line.
