@@ -445,6 +445,15 @@ pub struct GrainBatch {
     pub results: Option<Vec<glyphbind_core::grains::ImageResult>>,
 }
 
+/// Compare papers: the columns and the rows filled so far (the job adds them one by one).
+#[derive(Default)]
+pub struct Comparison {
+    pub open: bool,
+    pub columns: Vec<String>,
+    pub rows: std::sync::Arc<std::sync::Mutex<Vec<glyphbind_core::compare::Row>>>,
+    pub total: usize,
+}
+
 pub enum JobResult {
     Status(String),
     /// Grain sizes of a folder of micrographs (see `ui::grains`).
@@ -578,6 +587,8 @@ pub struct GlyphbindApp {
     pub grain_min: usize,
     /// The "Grain sizes of a folder" window.
     pub grain_batch: GrainBatch,
+    /// The "Compare papers" window.
+    pub comparison: Comparison,
     pub active_tab: usize,
     pub overview: Option<DocumentOverview>,
     pub selected_page: u32,
@@ -1038,6 +1049,7 @@ impl GlyphbindApp {
             grain_bright: false,
             grain_min: 20,
             grain_batch: GrainBatch::default(),
+            comparison: Comparison::default(),
             active_tab: 0,
             overview: None,
             selected_page: 1,

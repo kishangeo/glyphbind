@@ -50,6 +50,15 @@ pub fn is_local(endpoint: &str) -> bool {
 impl LocalAi {
     /// One answer from the model for `prompt`, with optional pictures (PNG).
     pub fn generate(&self, prompt: &str, images: &[Vec<u8>]) -> Result<String> {
+        self.request(prompt, images, false)
+    }
+
+    /// An answer that the server keeps to valid JSON (Ollama's `"format": "json"`).
+    pub fn generate_json(&self, prompt: &str) -> Result<String> {
+        self.request(prompt, &[], true)
+    }
+
+    fn request(&self, prompt: &str, images: &[Vec<u8>], json: bool) -> Result<String> {
         if !is_local(&self.endpoint) {
             return Err(bad("Only a model server on this computer (localhost) can be used"));
         }
@@ -57,6 +66,9 @@ impl LocalAi {
         let mut body = serde_json::json!({ "model": self.model, "prompt": prompt, "stream": false });
         if !imgs.is_empty() {
             body["images"] = serde_json::json!(imgs);
+        }
+        if json {
+            body["format"] = serde_json::json!("json");
         }
         let url = format!("{}/api/generate", self.endpoint.trim().trim_end_matches('/'));
         let mut resp = ureq::post(&url).header("Content-Type", "application/json").send(body.to_string()).map_err(|e| bad(format!("The local model server did not answer ({e}); is Ollama running with the model \"{}\"?", self.model)))?;
@@ -129,7 +141,7 @@ impl LocalAi {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -152,11 +164,13 @@ mod tests {
         assert!(ai.generate("hi", &[]).is_err());
     }
 
-    #[test]
-    fn talks_to_an_ollama_style_server() {
+    /// A one-shot Ollama-style server on this computer that answers `response`; joins to the
+    /// request it received.
+    pub(crate) fn fake_server(response: &str) -> (String, std::thread::JoinHandle<String>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let body = serde_json::json!({ "model": "m", "response": response, "done": true }).to_string();
         let server = std::thread::spawn(move || {
             let (mut s, _) = listener.accept().unwrap();
             let mut buf = vec![0u8; 1 << 20];
@@ -173,11 +187,16 @@ mod tests {
                     }
                 }
             }
-            let body = r#"{"model":"llava","response":"  A Raman spectrum of ringwoodite.  ","done":true}"#;
             write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
             String::from_utf8_lossy(&got).into_owned()
         });
-        let ai = LocalAi { endpoint: format!("http://127.0.0.1:{port}"), model: "llava".into() };
+        (format!("http://127.0.0.1:{port}"), server)
+    }
+
+    #[test]
+    fn talks_to_an_ollama_style_server() {
+        let (endpoint, server) = fake_server("  A Raman spectrum of ringwoodite.  ");
+        let ai = LocalAi { endpoint, model: "llava".into() };
         let answer = ai.generate("Describe", &[vec![1, 2, 3]]).unwrap();
         assert_eq!(answer, "A Raman spectrum of ringwoodite.");
         let req = server.join().unwrap();

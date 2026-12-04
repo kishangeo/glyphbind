@@ -359,6 +359,29 @@ fn page_keys_and_escape() {
 }
 
 #[test]
+fn comparison_table_links_values_to_pages() {
+    use glyphbind_core::compare::{Cell, Row};
+    let mut h = Harness::new();
+    let pdf = h.open_paper("paper.pdf", &["Ringwoodite at 20 GPa", "Second line"]);
+    let c = &mut h.app.comparison;
+    c.open = true;
+    c.columns = vec!["Pressure".into(), "Phases".into()];
+    c.total = 1;
+    *c.rows.lock().unwrap() = vec![Row {
+        path: pdf.clone(),
+        cells: vec![Cell { value: "20 GPa".into(), page: Some(1), checked: true }, Cell { value: "majorite".into(), page: Some(1), checked: false }],
+        error: None,
+    }];
+    h.frame();
+    h.frame(); // a new window is sized on its first frame and drawn on the next
+    assert!(h.find_text("20 GPa", None).is_some());
+    assert!(h.find_text("p. 1 ⚠", None).is_some(), "an unchecked value is marked");
+    h.click_text("p. 1 ⚠", None);
+    h.frame();
+    assert_eq!(h.app.selected_page, 1);
+}
+
+#[test]
 fn grain_sizes_of_a_folder() {
     let mut h = Harness::new();
     // Two micrographs: dark grains of radius 8 px on grey, 0.5 µm per pixel typed in.

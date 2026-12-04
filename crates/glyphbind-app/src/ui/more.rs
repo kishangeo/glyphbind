@@ -886,6 +886,7 @@ pub fn ai_panel(ui: &mut Ui, ctx: &egui::Context, app: &mut GlyphbindApp) {
                 }
             });
         }
+        super::compare::section(ui, ctx, app, ai);
     });
 }
 

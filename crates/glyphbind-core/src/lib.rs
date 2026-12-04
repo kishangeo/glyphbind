@@ -12,6 +12,7 @@ pub mod batch;
 pub mod certsec;
 pub mod citations;
 pub mod colour;
+pub mod compare;
 pub mod edittools;
 pub mod error;
 pub mod function;

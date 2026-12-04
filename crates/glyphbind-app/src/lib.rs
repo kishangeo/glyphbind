@@ -141,6 +141,7 @@ impl GlyphbindApp {
         update::dialog(ctx, self);
         ui::commands::customize_window(ctx, self);
         ui::grains::window(ctx, self);
+        ui::compare::window(ctx, self);
         #[cfg(target_os = "android")]
         android::tick(ctx, self);
     }

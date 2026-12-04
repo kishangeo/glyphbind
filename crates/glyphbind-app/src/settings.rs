@@ -47,6 +47,8 @@ pub struct Settings {
     /// Optional local AI: model server on this computer and model name (None = off).
     pub ai_endpoint: Option<String>,
     pub ai_model: Option<String>,
+    /// Compare papers: the columns, separated by ";" (None = the default set).
+    pub compare_columns: Option<String>,
     /// Inverse search: the editor command, %f = file, %l = line (None = VS Code).
     pub synctex_editor: Option<String>,
     /// Commands pinned to the toolbar, in order (see ui::commands).

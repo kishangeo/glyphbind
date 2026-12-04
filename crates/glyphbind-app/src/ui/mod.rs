@@ -1,6 +1,7 @@
 //! UI building blocks shared by the panels. Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 pub mod commands;
+pub mod compare;
 pub mod dialogs;
 pub mod grains;
 pub mod more;

@@ -1013,6 +1013,21 @@ most of its words (not all words need to appear) and gives the model a passage o
 answer cites them as [1], [2] …, and the list under it links each number to its file and page:
 click one to check the source.
 
+**Compare papers**: search your Library first (for example *ringwoodite shock veins*); the
+papers found, up to 20, become the rows of a table. Type the columns you want, separated by
+semicolons, such as *Sample; Method; Pressure (GPa); Temperature; Phases found; Main result*
+(Glyphbind remembers them), and press **📊 Compare the papers found**. For each paper, the model
+gets its first page and the pages that best match the columns, and answers each column with the
+page it took the value from. Glyphbind then checks every value against that page: all its
+numbers must be printed there (as whole numbers: 200 does not match 2000), or, for words, most
+of them. A value that is not found is moved to a page that has it, if any; otherwise it is
+marked ⚠. The table fills in paper by paper; click the page under a value to open the paper
+there. **💾 Save CSV…** gives each value and its page (with ? after an unchecked page);
+**💾 Save Markdown…** writes a table whose values link to their pages with glyphbind:// links,
+which open the PDF at that page from Obsidian or another Markdown editor. A text model such as
+llama3.1 or qwen2.5 works better here than a picture model. Command line: `glyphbind
+compare-papers *.pdf --model llama3.1 --columns "Sample; Pressure (GPa)" --markdown table.md`.
+
 **Compare → click a change**: an added or changed line in the comparison list is outlined on the
 page when you click it.
 

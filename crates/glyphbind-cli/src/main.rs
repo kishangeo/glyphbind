@@ -91,6 +91,24 @@ enum Commands {
         #[arg(long)]
         no_ocr: bool,
     },
+    /// Compare papers with a local AI model (Ollama): one row per PDF, one column per question;
+    /// each value with the page it is from ("?" when it is not found there). Prints CSV
+    ComparePapers {
+        #[arg(required = true)]
+        pdfs: Vec<PathBuf>,
+        /// Columns, separated by ;
+        #[arg(long, default_value = glyphbind_core::compare::DEFAULT_COLUMNS)]
+        columns: String,
+        /// The model's name in Ollama (e.g. llama3.1, qwen2.5)
+        #[arg(long)]
+        model: String,
+        /// The model server, on this computer
+        #[arg(long, default_value = "http://localhost:11434")]
+        endpoint: String,
+        /// Also write the table as Markdown, values linked to their pages
+        #[arg(long)]
+        markdown: Option<PathBuf>,
+    },
     /// Response to reviewers: the points of a decision letter (text file) or of the comments in a
     /// manuscript PDF, point by point with Response and Changes to fill in (text, or --docx)
     ResponseLetter {
@@ -1086,6 +1104,26 @@ fn run(cli: Cli) -> Res {
                 }
             }
             println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Commands::ComparePapers { pdfs, columns, model, endpoint, markdown } => {
+            use glyphbind_core::compare;
+            let ai = glyphbind_core::ai::LocalAi { endpoint, model };
+            let columns = compare::parse_columns(&columns);
+            let mut rows = Vec::new();
+            for f in &pdfs {
+                let row = match compare::Paper::from_file(f) {
+                    Ok(p) => compare::compare_paper(&ai, &p, &columns),
+                    Err(e) => compare::Row { path: f.clone(), cells: vec![Default::default(); columns.len()], error: Some(e.to_string()) },
+                };
+                if let Some(e) = &row.error {
+                    eprintln!("{}: {e}", f.display());
+                }
+                rows.push(row);
+            }
+            if let Some(p) = markdown {
+                std::fs::write(p, compare::table_markdown(&rows, &columns))?;
+            }
+            print!("{}", compare::table_csv(&rows, &columns));
         }
         Commands::ResponseLetter { input, docx, title } => {
             use glyphbind_core::response;
