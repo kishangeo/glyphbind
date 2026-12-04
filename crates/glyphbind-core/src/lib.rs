@@ -19,6 +19,7 @@ pub mod fieldrec;
 pub mod figures;
 pub mod fonts;
 pub mod geo;
+pub mod grains;
 pub mod formcalc;
 pub mod forms;
 pub mod doctor;

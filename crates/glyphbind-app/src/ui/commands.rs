@@ -89,6 +89,7 @@ pub fn all() -> Vec<Command> {
         c("read_aloud", "🔊", "Read page aloud", "View"),
         c("side_panel", "◧", "Show or hide side panel", "View"),
         c("theme", "☀", "Light or dark theme", "View"),
+        c("grain_batch", "🔬", "Grain sizes of a folder of micrographs", "Tools"),
         c("manual", "📖", "User manual", "Help"),
         c("manual_search", "🔎", "Search the user manual", "Help"),
         c("manual_save", "💾", "Save the user manual as PDF", "Help"),
@@ -253,6 +254,7 @@ pub fn run(ctx: &Context, app: &mut GlyphbindApp, id: &str) {
             app.settings.save();
         }
         "read_aloud" if has => actions::toggle_read_aloud(app),
+        "grain_batch" => app.grain_batch.open = true,
         "side_panel" => app.show_left = !app.show_left,
         "theme" => app.dark = !app.dark,
         _ => {}

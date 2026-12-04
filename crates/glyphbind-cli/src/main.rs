@@ -91,6 +91,34 @@ enum Commands {
         #[arg(long)]
         no_ocr: bool,
     },
+    /// Grain sizes of micrographs (a folder or image files): scale from the microscope's
+    /// metadata or the scale bar; prints one summary line per image (CSV)
+    Grains {
+        /// A folder of images (.tif, .png, .jpg, .bmp) or image files
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Grey level 0-255 separating grains (default: chosen for each image)
+        #[arg(long)]
+        threshold: Option<u8>,
+        /// Grains are lighter than the threshold (default: darker)
+        #[arg(long)]
+        lighter: bool,
+        /// Smallest grain, in pixels
+        #[arg(long, default_value_t = 20)]
+        min_px: usize,
+        /// Micrometres per pixel for images without a scale
+        #[arg(long)]
+        um_per_px: Option<f64>,
+        /// Leave out this many rows at the bottom (default: the data bar is found)
+        #[arg(long)]
+        bottom: Option<usize>,
+        /// Do not read scale bars with Tesseract
+        #[arg(long)]
+        no_ocr: bool,
+        /// Also write every grain to this CSV file
+        #[arg(long)]
+        grains_csv: Option<PathBuf>,
+    },
     /// Pages where the words occur
     Search {
         input: PathBuf,
@@ -1046,6 +1074,26 @@ fn run(cli: Cli) -> Res {
                 }
             }
             println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Commands::Grains { inputs, threshold, lighter, min_px, um_per_px, bottom, no_ocr, grains_csv } => {
+            use glyphbind_core::grains;
+            let mut files = Vec::new();
+            for i in &inputs {
+                if i.is_dir() { files.extend(grains::list_images(i)?) } else { files.push(i.clone()) }
+            }
+            let tesseract = if no_ocr { None } else { glyphbind_core::ocr::find_tesseract() };
+            let o = grains::Options { threshold, bright: lighter, min_px, um_per_px, bottom_rows: bottom, tesseract };
+            let mut results = Vec::new();
+            for f in &files {
+                match grains::analyse_file(f, &o) {
+                    Ok(r) => results.push(r),
+                    Err(e) => eprintln!("{}: {e}", f.display()),
+                }
+            }
+            if let Some(p) = grains_csv {
+                std::fs::write(p, grains::grains_csv(&results))?;
+            }
+            print!("{}", grains::summary_csv(&results));
         }
         Commands::Search { input, query, whole_words, match_case, bookmarks, comments, attachments } => {
             let opts = glyphbind_core::inspect::SearchOptions { whole_words, match_case, bookmarks, comments, attachments };

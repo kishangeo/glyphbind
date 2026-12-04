@@ -729,7 +729,7 @@ pub fn monochrome_images(doc: &mut Document, scans: bool) -> Result<DownsampleRe
 }
 
 /// Otsu's threshold of a gray image.
-fn otsu(gray: &[u8]) -> u8 {
+pub(crate) fn otsu(gray: &[u8]) -> u8 {
     let mut hist = [0u64; 256];
     for v in gray {
         hist[*v as usize] += 1;

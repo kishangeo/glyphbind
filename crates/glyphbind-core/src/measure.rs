@@ -159,6 +159,11 @@ pub fn particles(rgba: &[u8], width: usize, height: usize, threshold: u8, bright
             if bright { g > threshold } else { g < threshold }
         })
         .collect();
+    particles_in_mask(&on, width, height, min_pixels)
+}
+
+/// Grains in a mask (`true` = grain pixel, rows of `width`), as for [`particles`].
+pub fn particles_in_mask(on: &[bool], width: usize, height: usize, min_pixels: usize) -> Vec<Particle> {
     let mut seen = vec![false; on.len()];
     let mut out = Vec::new();
     let mut stack = Vec::new();

@@ -2,6 +2,7 @@
 
 pub mod commands;
 pub mod dialogs;
+pub mod grains;
 pub mod more;
 pub mod present;
 pub mod rail;

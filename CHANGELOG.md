@@ -5,6 +5,9 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## Unreleased
+- Measure → Grain sizes of a folder: every micrograph in a folder (TIFF, PNG, JPEG, BMP), with the scale read from the microscope's data in the file (Zeiss, FEI / Thermo Fisher, Tescan) or the scale bar, the data bar left out, a preview of what counts as grain, and per image and overall count, mean ± sd, median, D10, D90 and area per cent; saved as CSV. Also `glyphbind grains FOLDER`.
+
 ## 0.2.4 - 2026-12-03
 - Reflow view can be left again: choosing Reflow a second time (a pinned button or Ctrl+K) returns to single pages, and the reflow screen has a "Back to page view" button. The same works for Continuous scroll and Two pages.
 

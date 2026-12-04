@@ -428,8 +428,29 @@ pub enum Pending {
     Quit,
 }
 
+/// The "Grain sizes of a folder" window: the folder, settings beyond the Count grains ones, a
+/// preview of one image and the results.
+#[derive(Default)]
+pub struct GrainBatch {
+    pub open: bool,
+    pub dir: Option<std::path::PathBuf>,
+    pub files: Vec<std::path::PathBuf>,
+    /// Use the threshold slider for every image (else each image gets its own, by Otsu's method).
+    pub fixed_threshold: bool,
+    /// µm per pixel for images that carry no scale.
+    pub um_per_px: String,
+    pub preview_file: usize,
+    pub preview: Option<(usize, usize, Vec<u8>, u8)>,
+    pub preview_tex: Option<egui::TextureHandle>,
+    pub results: Option<Vec<glyphbind_core::grains::ImageResult>>,
+}
+
 pub enum JobResult {
     Status(String),
+    /// Grain sizes of a folder of micrographs (see `ui::grains`).
+    /// Results, and the files that could not be read.
+    GrainBatch(Result<(Vec<glyphbind_core::grains::ImageResult>, Vec<String>), String>),
+    GrainPreview(Result<(usize, usize, Vec<u8>, u8), String>),
     Search(Vec<SearchHit>),
     Compare(String, Vec<glyphbind_core::convert::PageDiff>),
     /// Tesseract output per page, or an error message.
@@ -555,6 +576,8 @@ pub struct GlyphbindApp {
     pub grain_threshold: u8,
     pub grain_bright: bool,
     pub grain_min: usize,
+    /// The "Grain sizes of a folder" window.
+    pub grain_batch: GrainBatch,
     pub active_tab: usize,
     pub overview: Option<DocumentOverview>,
     pub selected_page: u32,
@@ -1012,6 +1035,7 @@ impl GlyphbindApp {
             grain_threshold: 100,
             grain_bright: false,
             grain_min: 20,
+            grain_batch: GrainBatch::default(),
             active_tab: 0,
             overview: None,
             selected_page: 1,
@@ -2007,6 +2031,19 @@ impl GlyphbindApp {
                     }));
                 }
                 JobResult::ScaleBars(_, Err(e)) => self.status_message = format!("⚠ Scale-bar search failed: {e}"),
+                JobResult::GrainBatch(Ok((r, skipped))) => {
+                    let n: usize = r.iter().map(|r| r.grains.len()).sum();
+                    self.status_message = format!("Measured {n} grain(s) in {} image(s).", r.len());
+                    if !skipped.is_empty() {
+                        self.status_message += &format!(" ⚠ Not read: {}", skipped.join("; "));
+                    }
+                    self.grain_batch.results = Some(r);
+                }
+                JobResult::GrainPreview(Ok(p)) => {
+                    self.grain_batch.preview = Some(p);
+                    self.grain_batch.preview_tex = None;
+                }
+                JobResult::GrainBatch(Err(e)) | JobResult::GrainPreview(Err(e)) => self.status_message = format!("⚠ Grain sizes: {e}"),
                 JobResult::Loupe(Ok(img)) => {
                     self.loupe_img = Some(img);
                     self.loupe_tex = None;

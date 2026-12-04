@@ -207,6 +207,30 @@ box over the image. Every grain inside becomes an area measurement with its equi
 diameter, so the table, summary, histogram and CSV above cover them. Grains cut by the box edge
 are left out, because their size is unknown. Calibrate the scale first for real units.
 
+**Grain sizes of a folder** (Measure → Count grains → **📁 Grain sizes of a folder…**, or Ctrl+K
+and type *grain*) measures every micrograph in a folder at once: TIFF, PNG, JPEG or BMP files,
+straight from the microscope. Press **📁 Choose folder…**. Each image's scale is read from the
+microscope's own data in the file (Zeiss, FEI / Thermo Fisher and Tescan write the pixel size
+there); otherwise from its scale bar (with Tesseract installed, see section 6); otherwise from
+the *µm per pixel* you type. The data bar at the bottom of the image (the strip with the scale
+bar, voltage and magnification) is found and left out.
+
+The preview shows one image with everything counted as grain in orange, and the threshold it
+used; ◀ ▶ step through the images. Tick *Grains are lighter* for bright grains such as metal
+and sulfide in a BSE image. By default each image gets its own threshold (Otsu's method), which
+copes with images of different brightness; tick *Same threshold for all* and move the slider to
+set it yourself. Then press **🔬 Measure all**. The table gives, for each image, the number of
+grains, the median and D90 of the equivalent-circle diameter and the share of the image that is
+grain (the phase's area per cent); the line below it, and the histogram, cover all images
+together: count, mean ± 1σ, median, D10, D90 and range. D10 and D90 are the sizes that 10 % and
+90 % of the grains are smaller than. **💾 Save summary CSV…** writes one line per image and one
+for all; **💾 Save every grain CSV…** writes each grain's area, diameter and position.
+
+Grains cut by the image edge are left out, since their size is unknown (they still count in the
+area per cent). Grains that touch each other are counted as one: if the preview shows many
+joined, move the threshold. The same is available from the command line:
+`glyphbind grains FOLDER --lighter --grains-csv grains.csv` prints the summary as CSV.
+
 **Digitize a plot** (Measure → 📈 Digitize a plot) reads data back out of a published graph.
 Type the values of two ticks on the x axis and two on the y axis (tick *log* for a logarithmic
 axis), press **📈 Click ticks and points**, click those four ticks on the plot in the order x1,

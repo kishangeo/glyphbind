@@ -359,6 +359,38 @@ fn page_keys_and_escape() {
 }
 
 #[test]
+fn grain_sizes_of_a_folder() {
+    let mut h = Harness::new();
+    // Two micrographs: dark grains of radius 8 px on grey, 0.5 µm per pixel typed in.
+    let (w, ht) = (120u32, 90u32);
+    let img = image::GrayImage::from_fn(w, ht, |x, y| {
+        let grain = [(30, 30), (80, 50)].iter().any(|&(cx, cy): &(i64, i64)| (x as i64 - cx).pow(2) + (y as i64 - cy).pow(2) <= 64);
+        image::Luma([if grain { 40 } else { 180 + ((x + y) % 5) as u8 }])
+    });
+    let files: Vec<_> = ["a.png", "b.png"].iter().map(|n| h.dir.join(n)).collect();
+    for f in &files {
+        img.save(f).unwrap();
+    }
+    crate::ui::commands::run(&h.ctx.clone(), &mut h.app, "grain_batch");
+    h.app.grain_batch.files = files;
+    h.app.grain_batch.um_per_px = "0.5".into();
+    h.frame();
+    h.click_text("Measure all 2 image(s)", None);
+    for _ in 0..400 {
+        h.frame();
+        if h.app.grain_batch.results.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    let r = h.app.grain_batch.results.as_ref().expect("the folder was measured");
+    assert_eq!(r.iter().map(|r| r.grains.len()).sum::<usize>(), 4);
+    assert_eq!(r[0].scale_source, "typed in");
+    h.frame();
+    assert!(h.find_text("All images: n = 4", None).is_some(), "the summary is shown");
+}
+
+#[test]
 fn reflow_turns_off_when_chosen_again() {
     let mut h = Harness::new();
     h.open_paper("reflow.pdf", &["Reflow test"]);

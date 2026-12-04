@@ -2724,6 +2724,9 @@ fn grains_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.add(egui::DragValue::new(&mut app.grain_min).range(1..=100_000).suffix(" px"));
         });
         click_tool_button(ui, app, ClickTool::Grains, "🔬 Drag over the micrograph");
+        if ui.button("📁 Grain sizes of a folder…").on_hover_text("Every micrograph in a folder, with the scale from the microscope's metadata or scale bar").clicked() {
+            app.grain_batch.open = true;
+        }
     });
 }
 
