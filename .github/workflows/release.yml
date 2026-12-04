@@ -28,6 +28,14 @@ jobs:
       PFX: ${{ secrets.WINDOWS_PFX_BASE64 }}
     steps:
       - uses: actions/checkout@v4
+      # Keep the build machine's folders out of the programs (file paths in panic messages):
+      # the source folder becomes /src and Cargo's downloaded crates /cargo.
+      - name: Hide build paths
+        shell: bash
+        run: |
+          home="${USERPROFILE:-$HOME}"
+          sep=/; [ -n "$USERPROFILE" ] && sep='\'
+          echo "RUSTFLAGS=--remap-path-prefix=$GITHUB_WORKSPACE=/src --remap-path-prefix=${home}${sep}.cargo=/cargo" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ env.TARGET }}
@@ -122,6 +130,14 @@ jobs:
       P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
     steps:
       - uses: actions/checkout@v4
+      # Keep the build machine's folders out of the programs (file paths in panic messages):
+      # the source folder becomes /src and Cargo's downloaded crates /cargo.
+      - name: Hide build paths
+        shell: bash
+        run: |
+          home="${USERPROFILE:-$HOME}"
+          sep=/; [ -n "$USERPROFILE" ] && sep='\'
+          echo "RUSTFLAGS=--remap-path-prefix=$GITHUB_WORKSPACE=/src --remap-path-prefix=${home}${sep}.cargo=/cargo" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -157,6 +173,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # Keep the build machine's folders out of the programs (file paths in panic messages):
+      # the source folder becomes /src and Cargo's downloaded crates /cargo.
+      - name: Hide build paths
+        shell: bash
+        run: |
+          home="${USERPROFILE:-$HOME}"
+          sep=/; [ -n "$USERPROFILE" ] && sep='\'
+          echo "RUSTFLAGS=--remap-path-prefix=$GITHUB_WORKSPACE=/src --remap-path-prefix=${home}${sep}.cargo=/cargo" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build packages
