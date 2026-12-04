@@ -91,6 +91,18 @@ enum Commands {
         #[arg(long)]
         no_ocr: bool,
     },
+    /// Response to reviewers: the points of a decision letter (text file) or of the comments in a
+    /// manuscript PDF, point by point with Response and Changes to fill in (text, or --docx)
+    ResponseLetter {
+        /// The decision letter (.txt) or the commented manuscript (.pdf)
+        input: PathBuf,
+        /// Also write a Word document
+        #[arg(long)]
+        docx: Option<PathBuf>,
+        /// Manuscript title for the heading (default: the file name)
+        #[arg(long)]
+        title: Option<String>,
+    },
     /// Grain sizes of micrographs (a folder or image files): scale from the microscope's
     /// metadata or the scale bar; prints one summary line per image (CSV)
     Grains {
@@ -1074,6 +1086,20 @@ fn run(cli: Cli) -> Res {
                 }
             }
             println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Commands::ResponseLetter { input, docx, title } => {
+            use glyphbind_core::response;
+            let points = if input.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+                response::points_from_comments(&open(&input)?.document)
+            } else {
+                response::parse_letter(&std::fs::read_to_string(&input)?)
+            };
+            let title = title.unwrap_or_else(|| input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+            if let Some(p) = docx {
+                std::fs::write(p, response::response_docx(&points, &title)?)?;
+            }
+            print!("{}", response::response_text(&points, &title));
+            eprintln!("{} point(s)", points.len());
         }
         Commands::Grains { inputs, threshold, lighter, min_px, um_per_px, bottom, no_ocr, grains_csv } => {
             use glyphbind_core::grains;

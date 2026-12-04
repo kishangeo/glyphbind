@@ -702,6 +702,8 @@ pub struct GlyphbindApp {
     pub lib_refreshed: bool,
     /// Peer review → Check the manuscript, once run.
     pub ms_issues: Option<Vec<glyphbind_core::peerreview::RefIssue>>,
+    /// Response to reviewers: the decision letter as pasted.
+    pub review_letter: String,
     pub ref_doi: String,
     pub ref_query: String,
     pub ref_work: Option<glyphbind_core::reference::Work>,
@@ -1136,6 +1138,7 @@ impl GlyphbindApp {
             lib_map: None,
             lib_refreshed: false,
             ms_issues: None,
+            review_letter: String::new(),
             ref_doi: String::new(),
             ref_query: String::new(),
             ref_work: None,

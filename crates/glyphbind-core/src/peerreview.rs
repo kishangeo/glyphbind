@@ -92,6 +92,19 @@ fn strip_tag(s: &str) -> &str {
     t
 }
 
+/// A comment as one line of text: the words marked and what the comment says.
+pub(crate) fn comment_body(c: &Comment) -> String {
+    let text = strip_tag(&c.contents).replace('\n', " ");
+    let quote = c.marked_text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match (text.is_empty(), quote.is_empty(), c.subtype.as_str()) {
+        (true, false, "StrikeOut") => format!("Delete “{quote}”."),
+        (false, false, "StrikeOut") => format!("Delete “{quote}”. {text}"),
+        (true, false, _) => format!("“{quote}”"),
+        (false, false, _) => format!("“{quote}”: {text}"),
+        _ => text,
+    }
+}
+
 /// A reviewer report in plain text, ready to paste into a journal's review form: a summary
 /// placeholder, then major and minor comments in manuscript order, each with its line
 /// numbers and the text it refers to.
@@ -103,16 +116,7 @@ pub fn reviewer_report(doc: &Document, title: &str) -> String {
         .map(|c| {
             let nums = numbers.entry(c.page).or_insert_with(|| line_numbers(doc, c.page));
             let at = place(&c, nums);
-            let text = strip_tag(&c.contents).replace('\n', " ");
-            let quote = c.marked_text.split_whitespace().collect::<Vec<_>>().join(" ");
-            let body = match (text.is_empty(), quote.is_empty(), c.subtype.as_str()) {
-                (true, false, "StrikeOut") => format!("Delete “{quote}”."),
-                (false, false, "StrikeOut") => format!("Delete “{quote}”. {text}"),
-                (true, false, _) => format!("“{quote}”"),
-                (false, false, _) => format!("“{quote}”: {text}"),
-                _ => text,
-            };
-            (is_major(&c), c.page, -c.rect[3], format!("{at}: {body}"))
+            (is_major(&c), c.page, -c.rect[3], format!("{at}: {}", comment_body(&c)))
         })
         .collect();
     items.sort_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)));

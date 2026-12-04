@@ -350,6 +350,18 @@ LaTeX; entries with a DOI are filled in from Crossref (unless offline mode is on
 keep their printed text. Command line: `glyphbind review-report ms.pdf`,
 `glyphbind check-refs ms.pdf --online`, `glyphbind refs-bibtex ms.pdf --online`.
 
+**Response to reviewers** (Comment tool → ✉ Response to reviewers) is for the other side: your
+own paper came back with reviews. Paste the decision letter into the box. Each heading such as
+*Reviewer #1*, *Referee B* or *Editor's comments* starts a reviewer, and their numbered or
+bulleted points (or, without numbers, their paragraphs) become separate comments; the greeting
+before the first heading is left out. If the reviewers commented the PDF itself instead, leave
+the box empty: each comment author becomes a reviewer, with the comments in page order and their
+line numbers. **💾 Save as Word…** writes the response letter: a heading per reviewer, each
+comment quoted and numbered (E.1 for the editor, R1.1, R1.2 for Reviewer 1, …) with the place
+it refers to (L42–45, p. 7), then *Response* and *Changes* lines to fill in. **📋 Copy as text**
+gives the same as plain text. Command line: `glyphbind response-letter letter.txt --docx
+response.docx` (or a commented .pdf instead of the letter).
+
 **Articles** (Bookmarks panel → Articles): an article is a chain of boxes, column to column and
 page to page, that readers follow in order. Click a part to go to it, 🗑 to delete an article,
 or type a title and **Draw a new article…**: drag a box around each part in reading order,

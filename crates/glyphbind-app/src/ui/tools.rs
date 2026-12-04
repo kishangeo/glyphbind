@@ -1104,8 +1104,53 @@ fn peer_review(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
 }
 
+/// Response to reviewers: the reviewers' points (a pasted decision letter, or this PDF's
+/// comments) laid out point by point, with room for the response and the changes.
+fn response_letter(ui: &mut Ui, app: &mut GlyphbindApp) {
+    use glyphbind_core::response;
+    hint(ui, app, "Paste the decision letter (the reviewers' comments) below, or leave it empty to use the comments reviewers left in this PDF. Each reviewer's numbered points become Comment 1.1, 1.2, … with a Response and Changes to fill in.");
+    ui.add(egui::TextEdit::multiline(&mut app.review_letter).hint_text("Reviewer #1:\n1. …\n2. …\n\nReviewer #2:\n…").desired_rows(5).desired_width(f32::INFINITY));
+    // The letter is cheap to read every frame; the PDF's comments are read when a button is pressed.
+    let from_pdf = app.review_letter.trim().is_empty();
+    if !from_pdf {
+        let points = response::parse_letter(&app.review_letter);
+        let mut reviewers: Vec<&str> = points.iter().map(|p| p.reviewer.as_str()).collect();
+        reviewers.dedup();
+        ui.label(RichText::new(if points.is_empty() { "No points found in the text.".to_string() } else { format!("{} point(s): {}", points.len(), reviewers.join(", ")) }).small());
+    }
+    let points = || if from_pdf { app.session.as_ref().map(|s| response::points_from_comments(&s.document)).unwrap_or_default() } else { response::parse_letter(&app.review_letter) };
+    let title = actions::stem(app);
+    let (mut save, mut copy) = (false, false);
+    ui.columns(2, |c| {
+        save = wide(&mut c[0], "💾 Save as Word…").on_hover_text("Each comment quoted, then Response and Changes to fill in").clicked();
+        copy = wide(&mut c[1], "📋 Copy as text").clicked();
+    });
+    if !(save || copy) {
+        return;
+    }
+    let points = points();
+    if points.is_empty() {
+        app.status_message = if from_pdf { "This PDF has no comments: paste the decision letter instead.".into() } else { "No points found in the letter.".into() };
+        return;
+    }
+    if save {
+        let name = format!("{title}_response.docx");
+        if let Some(path) = crate::dialog::FileDialog::new().add_filter("Word", &["docx"]).set_file_name(&name).save_file() {
+            app.status_message = match response::response_docx(&points, &title).map_err(|e| e.to_string()).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+                Ok(()) => format!("Saved {}", path.display()),
+                Err(e) => format!("⚠ {e}"),
+            };
+        }
+    }
+    if copy {
+        ui.ctx().copy_text(response::response_text(&points, &title));
+        app.status_message = format!("Copied the response letter ({} points)", points.len());
+    }
+}
+
 fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new(RichText::new("🎓 Peer review").strong()).id_salt("peer_review").show(ui, |ui| peer_review(ui, app));
+    egui::CollapsingHeader::new(RichText::new("✉ Response to reviewers").strong()).id_salt("response_letter").show(ui, |ui| response_letter(ui, app));
     let open = std::mem::take(&mut app.spell_open).then_some(true);
     egui::CollapsingHeader::new(RichText::new("✓ Spelling").strong()).open(open).show(ui, |ui| spelling(ui, app));
     section(ui, "Text");
