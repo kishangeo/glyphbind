@@ -5,7 +5,7 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.3.0 - 2026-12-05
 - Library → Local AI → Compare papers: the papers a Library search found (up to 20) in one table, with the columns you choose (sample, method, pressure, phases …) filled in by the local model; each value names its page, is checked against that page (its numbers must be printed there) and opens it on a click; saved as CSV or as Markdown linked to the pages. Also `glyphbind compare-papers`.
 - Comment → Response to reviewers: paste the decision letter (or use the comments reviewers left in the PDF) and get a point-by-point response letter, each comment quoted and numbered (E.1, R1.1, R2.1) with the lines it refers to and Response / Changes to fill in, as Word or text. Also `glyphbind response-letter`.
 - Measure → Grain sizes of a folder: every micrograph in a folder (TIFF, PNG, JPEG, BMP), with the scale read from the microscope's data in the file (Zeiss, FEI / Thermo Fisher, Tescan) or the scale bar, the data bar left out, a preview of what counts as grain, and per image and overall count, mean ± sd, median, D10, D90 and area per cent; saved as CSV. Also `glyphbind grains FOLDER`.

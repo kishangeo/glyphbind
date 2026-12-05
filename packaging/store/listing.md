@@ -72,19 +72,14 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
-Version 0.2.4: Reflow view can be turned off again, and the reflow screen has a "Back to page view" button.
+Version 0.3.0, for research work:
+- Grain sizes of a folder of micrographs: the scale is read from the microscope's data (Zeiss, FEI / Thermo Fisher, Tescan) or the scale bar, the data bar is left out, and you get count, mean, median, D10, D90 and area per cent for each image and overall, saved as CSV.
+- Response to reviewers: paste the decision letter, or use the comments in the PDF, and get a numbered point-by-point response letter as Word or text.
+- Compare papers (local AI): the papers a Library search found in one table, with the columns you choose. Each value is checked against its page and opens it on a click; save as CSV or Markdown.
+
+Version 0.2.4: Reflow view can be turned off again.
 
 Version 0.2.3: books with many bookmarks open about twice as fast.
-
-Version 0.2.2, for research work:
-- Literature map: which of your papers cite which, and the most-cited papers missing from your folder. Copy their DOIs or save every citation as CSV.
-- Library search understands values and filters: "ringwoodite 20-25 GPa", "5 to 10 µm", year:2010-2020, author: and journal:. The index keeps itself up to date, and one click indexes Zotero's PDFs.
-- Read all curves: the lines and markers of a vector plot, one series per colour, with exact values from the PDF. The axes (linear or log) are read from the tick numbers, so no clicks are needed.
-- Check the manuscript: figures and tables without captions, never mentioned or out of order; undefined abbreviations; units written two ways; word count.
-- References go straight to Zotero, with citation styles APA 7, Nature, Elsevier and Vancouver. Reading notes can be written to a folder such as an Obsidian vault.
-- Ask your library (local AI) gives longer passages with clickable sources.
-- Overlay a map on a micrograph: images can be placed see-through and lined up by clicking two matching features.
-- Text fields and check boxes have a visible border, status messages no longer overlap, and the command palette fits narrow windows.
 
 ## Product features
 

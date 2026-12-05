@@ -9,8 +9,8 @@ authors:
     website: "https://kishangeo.github.io/"
 license: MIT
 doi: 10.5281/zenodo.24707252
-version: 0.2.4
-date-released: 2026-12-03
+version: 0.3.0
+date-released: 2026-12-05
 repository-code: "https://github.com/kishangeo/glyphbind"
 url: "https://glyphbind.vercel.app"
 keywords:
