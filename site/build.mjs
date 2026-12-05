@@ -67,5 +67,6 @@ if (releases.length) {
     .join("");
   put("RELEASES", `${body}\n      `);
 }
+if (version) html = html.replace(/"softwareVersion": "[^"]*"/, `"softwareVersion": "${version}"`);
 writeFileSync(join(here, "public", "index.html"), html);
 console.log(`Website: ${repo || "no repository (set GLYPHBIND_REPO)"}, version ${version}, ${releases.length} release(s) in the notes`);

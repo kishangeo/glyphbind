@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.1.2",
+    "softwareVersion": "0.3.0",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -55,6 +55,7 @@
       <a class="brand" href="/"><img src="/assets/glyphbind-icon.svg" alt="" width="28" height="28"><span>Glyphbind</span></a>
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
+        <a href="#spotlight">New in 0.3</a>
         <a href="#standouts">Highlights</a>
         <a href="#gallery">Screenshots</a>
         <a href="#features">All features</a>
@@ -78,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.1.2, 1 December 2026. <a href="#releases">What's new</a></p>
+        <p class="version-line">Version 0.3.0, 5 December 2026. <a href="#releases">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -92,6 +93,72 @@
       <div><strong>Private by design</strong><span>Online only when you ask. Offline mode, or the offline-only build, blocks every connection: safe for manuscripts under review.</span></div>
       <div><strong id="cli-count">80+ commands</strong><span>The same engine on the command line, for scripts, CI and watched folders.</span></div>
       <div><strong>Desktop and Android</strong><span>Windows (x64 and ARM), macOS (Apple Silicon and Intel), Linux, and a first Android version.</span></div>
+    </section>
+
+    <!-- Spotlight: the research tools only Glyphbind has, each with an example of what it gives. -->
+    <section id="spotlight" class="wrap section spotlight">
+      <h2 class="reveal">New in 0.3: tools for the research itself</h2>
+      <p class="section-lead reveal">Other PDF editors stop at the page. These three do work you would otherwise do by hand in ImageJ, Word and a spreadsheet, and all of it runs on your own computer.</p>
+
+      <article class="spot reveal">
+        <div class="spot-text">
+          <p class="kicker">Measure → Grain sizes of a folder</p>
+          <h3>A whole folder of micrographs, measured at once</h3>
+          <p>Point it at a folder of SEM or BSE images (TIFF, PNG, JPEG). The scale is read from the microscope's own data in each file (Zeiss, FEI / Thermo Fisher, Tescan), or from the scale bar, and the data bar is left out. Check what counts as grain in a preview, then get count, mean ± sd, median, D10, D90 and area per cent for each image and for all of them, saved as CSV.</p>
+          <p class="small">Command line: <code>glyphbind grains micrographs/</code></p>
+        </div>
+        <figure class="spot-demo" aria-label="Example of the grain-size results">
+          <figcaption>Example output</figcaption>
+          <div class="hist" aria-hidden="true"><i style="--h:18%"></i><i style="--h:46%"></i><i style="--h:82%"></i><i style="--h:100%"></i><i style="--h:74%"></i><i style="--h:51%"></i><i style="--h:33%"></i><i style="--h:20%"></i><i style="--h:11%"></i><i style="--h:6%"></i></div>
+          <dl class="stats">
+            <div><dt>Images</dt><dd>12</dd></div>
+            <div><dt>Grains</dt><dd>3 481</dd></div>
+            <div><dt>Mean</dt><dd>4.2 ± 1.9 µm</dd></div>
+            <div><dt>D10 / D90</dt><dd>2.1 / 6.8 µm</dd></div>
+            <div><dt>Area</dt><dd>18.4 %</dd></div>
+            <div><dt>Scale</dt><dd>Zeiss metadata</dd></div>
+          </dl>
+        </figure>
+      </article>
+
+      <article class="spot spot-flip reveal">
+        <div class="spot-text">
+          <p class="kicker">Comment → Response to reviewers</p>
+          <h3>The response letter, set up for you</h3>
+          <p>Paste the editor's decision letter, or use the comments reviewers left in the PDF. Every comment is quoted and numbered (E.1, R1.1, R2.3), with the lines it refers to and a Response and Changes field under each. Save it as Word or text and start answering instead of copying and pasting.</p>
+          <p class="small">Command line: <code>glyphbind response-letter decision.txt --docx response.docx</code></p>
+        </div>
+        <figure class="spot-demo letter" aria-label="Example of a response letter">
+          <figcaption>Example output</figcaption>
+          <p class="l-head">Reviewer 1</p>
+          <p class="l-id">R1.1 <span>lines 212–218</span></p>
+          <blockquote>The pressure estimate relies on a single Raman band; please give the uncertainty.</blockquote>
+          <p class="l-field"><b>Response:</b> <span class="blank"></span></p>
+          <p class="l-field"><b>Changes:</b> <span class="blank"></span></p>
+          <p class="l-id">R1.2</p>
+          <blockquote>Figure 4 is not mentioned in the text.</blockquote>
+        </figure>
+      </article>
+
+      <article class="spot reveal">
+        <div class="spot-text">
+          <p class="kicker">Library → Local AI → Compare papers</p>
+          <h3>Your papers side by side, every value with its page</h3>
+          <p>Search your Library, choose the columns (sample, method, pressure, phases …) and a model on your own computer fills them in from each paper. Glyphbind then checks every value against the page it came from: numbers must be printed there, or the value is marked ⚠. Click a page to open the paper there; save the table as CSV, or as Markdown with links back into the PDFs.</p>
+          <p class="small">Needs a local model through Ollama. Command line: <code>glyphbind compare-papers *.pdf --model llama3.1</code></p>
+        </div>
+        <figure class="spot-demo" aria-label="Example of a comparison table">
+          <figcaption>Example output</figcaption>
+          <table class="cmp">
+            <thead><tr><th>Paper</th><th>Pressure (GPa)</th><th>Phases found</th></tr></thead>
+            <tbody>
+              <tr><td>shock-veins.pdf</td><td>18–23 <span class="pg">p. 4</span></td><td>ringwoodite, majorite <span class="pg">p. 5</span></td></tr>
+              <tr><td>L6-chondrite.pdf</td><td>≥ 25 <span class="pg">p. 7</span></td><td>bridgmanite <span class="pg">p. 6</span></td></tr>
+              <tr><td>melt-pockets.pdf</td><td>20 <span class="pg warn">p. 3 ⚠</span></td><td>wadsleyite <span class="pg">p. 3</span></td></tr>
+            </tbody>
+          </table>
+        </figure>
+      </article>
     </section>
 
     <!-- Highlights: asymmetric grid with real screenshots. -->
@@ -112,7 +179,7 @@
         </article>
         <article class="cell reveal">
           <h3>Measure micrographs in µm</h3>
-          <p>Glyphbind finds the scale bar on SEM and BSE images, then measures lengths and areas, counts grains and saves the statistics as CSV. No other PDF editor does this.</p>
+          <p>Glyphbind finds the scale bar on SEM and BSE images, then measures lengths and areas, counts grains and saves the statistics as CSV, for one image or a whole folder. No other PDF editor does this.</p>
         </article>
         <article class="cell cell-tall reveal">
           <img src="/assets/shots/compare.webp" width="1376" height="899" alt="Compare panel listing added and removed lines between two versions of a paper" loading="lazy">
@@ -201,6 +268,7 @@
               <li>Search by value, year, author and journal: "ringwoodite 20-25 GPa year:2010-2024"</li>
               <li>Literature map: who cites whom, and the papers you are missing</li>
               <li>Ask your library (local AI), with clickable page sources</li>
+              <li>Compare papers (local AI): a table of your papers, each value checked against and linked to its page</li>
               <li>Duplicate finder: same file, same DOI, papers inside binders</li>
               <li>DOI to citation (APA, Nature, Elsevier, Vancouver), BibTeX and RIS; send to Zotero</li>
               <li>Reading notes kept in a folder (Obsidian) each time you save</li>
@@ -212,6 +280,7 @@
               <li>Notes, highlights, underline, strike-out, drawing, shapes</li>
               <li>Clouds, callouts, stamps, replies and review states</li>
               <li>Merge reviewers' comments; FDF and XFDF</li>
+              <li>Response to reviewers: the decision letter as a numbered point-by-point response (Word)</li>
               <li>Manuscript check: captions, figure order, abbreviations, units</li>
               <li>Reference check: uncited, unknown and retracted papers</li>
               <li>Spelling check of comments and fields</li>
@@ -262,6 +331,7 @@
             <ul>
               <li>Scale bars found on micrographs, or calibrate by hand</li>
               <li>Lengths, areas and grain-size statistics to CSV</li>
+              <li>Grain sizes of a whole folder of micrographs, scale read from Zeiss, FEI and Tescan metadata</li>
               <li>Geospatial PDFs: coordinates and distances</li>
             </ul>
           </section>
@@ -336,7 +406,82 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.1.2 <span class="tag">Latest</span></h3><time datetime="2026-12-01">1 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.1.2">Downloads for 0.1.2</a></header>
+        <header><h3>0.3.0 <span class="tag">Latest</span></h3><time datetime="2026-12-05">5 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.0">Downloads for 0.3.0</a></header>
+        <ul>
+          <li>Library → Local AI → Compare papers: the papers a Library search found (up to 20) in one table, with the columns you choose (sample, method, pressure, phases …) filled in by the local model; each value names its page, is checked against that page (its numbers must be printed there) and opens it on a click; saved as CSV or as Markdown linked to the pages. Also `glyphbind compare-papers`.</li>
+          <li>Comment → Response to reviewers: paste the decision letter (or use the comments reviewers left in the PDF) and get a point-by-point response letter, each comment quoted and numbered (E.1, R1.1, R2.1) with the lines it refers to and Response / Changes to fill in, as Word or text. Also `glyphbind response-letter`.</li>
+          <li>Measure → Grain sizes of a folder: every micrograph in a folder (TIFF, PNG, JPEG, BMP), with the scale read from the microscope's data in the file (Zeiss, FEI / Thermo Fisher, Tescan) or the scale bar, the data bar left out, a preview of what counts as grain, and per image and overall count, mean ± sd, median, D10, D90 and area per cent; saved as CSV. Also `glyphbind grains FOLDER`.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.2.4</h3><time datetime="2026-12-03">3 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.2.4">Downloads for 0.2.4</a></header>
+        <ul>
+          <li>Reflow view can be left again: choosing Reflow a second time (a pinned button or Ctrl+K) returns to single pages, and the reflow screen has a "Back to page view" button. The same works for Continuous scroll and Two pages.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.2.3</h3><time datetime="2026-12-03">3 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.2.3">Downloads for 0.2.3</a></header>
+        <ul>
+          <li>Books with many bookmarks open about twice as fast (a 46 MB Springer book: 1.2 s before, now 0.5 s); links and the Destinations panel that use named destinations are faster in the same way.</li>
+          <li>Glyphbind is on the Microsoft Store, for x64 and ARM64 PCs; the Store keeps it up to date.</li>
+          <li>Help → About: the author's name links to the author's website (kishangeo.github.io).</li>
+          <li>GLYPHBIND_STARTUP_LOG=1 prints how long each startup step takes (for bug reports about slow starts).</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.2.2</h3><time datetime="2026-12-02">2 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.2.2">Downloads for 0.2.2</a></header>
+        <ul>
+          <li>Help → Check for updates: finds a newer version on GitHub and installs it (Windows installer, Android APK) or opens the download page; optional check at start, off by default and never in offline mode.</li>
+          <li>Library → Literature map: which of your papers cite which, and the papers they cite that are missing from the folder (most cited first); copy their DOIs or save every citation as CSV.</li>
+          <li>Library search: value ranges with units ("ringwoodite 20-25 GPa", "5 to 10 µm") and year filters ("year:2010-2020"); the index updates itself once a session; one click indexes Zotero's PDFs.</li>
+          <li>Digitize → Read all curves: the lines and markers of a vector plot, one series per colour, straight from the PDF (exact values), as CSV through the calibrated axes.</li>
+          <li>Ask your library (local AI): pages ranked by how many of the question's words they contain, longer passages, and clickable [n] sources.</li>
+          <li>Peer review → Check the manuscript: figures and tables without captions, never mentioned or out of order; undefined abbreviations; units written two ways; word count.</li>
+          <li>Reference → Zotero: adds the reference to the open Zotero library. Reading notes can be kept in a folder (e.g. Obsidian), written each time you save.</li>
+          <li>Images can be placed see-through (opacity), to overlay a map on the micrograph of the same area.</li>
+          <li>A new robustness test opens, reads and draws 240 damaged copies of a paper.</li>
+          <li>Read all curves needs no clicks: the axes (linear or log) are read from the plot's tick numbers.</li>
+          <li>Library search: author:name and journal:name filters.</li>
+          <li>Reference: citation styles APA 7, Nature, Elsevier (EPSL, GCA) and Vancouver.</li>
+          <li>Line up an overlay from two features clicked on it and on the image underneath.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.2.1</h3><time datetime="2026-12-02">2 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.2.1">Downloads for 0.2.1</a></header>
+        <ul>
+          <li>Android: Open a PDF uses Android's own file picker, and Save writes back to where the file came from; new files go through Android's "save to" screen. No file permission is needed any more.</li>
+          <li>Android: every command that needs a file (combine, insert pages, compare, images, certificates…) works, through the same picker.</li>
+          <li>Android: "Open with" and "Share" work while Glyphbind is already open.</li>
+          <li>Phones: a bottom bar (Pages, Comment, Edit, Fill &amp; Sign, Tools), a toolbar that fits the screen, the page list and search results over the page, and tool panels that step aside for tools used on the page.</li>
+          <li>Android: Print uses the system print screen, links open in other apps, copied text reaches the clipboard; commands that cannot work on Android are no longer shown.</li>
+          <li>Status messages no longer run into the page details; text fields and check boxes have a visible border; the command palette fits narrow screens.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.2.0</h3><time datetime="2026-12-01">1 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.2.0">Downloads for 0.2.0</a></header>
+        <ul>
+          <li>Peer review: a reviewer report from your comments, each tied to the manuscript's own line numbers (L42–45), with major and minor points.</li>
+          <li>Reference check: references never cited in the text and, online, DOIs Crossref does not know and retracted papers.</li>
+          <li>The reference list as BibTeX for Zotero, JabRef and LaTeX, filled in from Crossref.</li>
+          <li>Measure: count grains on a micrograph (sizes, statistics, histogram, CSV) and digitize plots into CSV.</li>
+          <li>Reference lists in line-numbered manuscripts are read correctly.</li>
+          <li>An offline-only build (`--features offline-only`) that can never use the internet.</li>
+          <li>Install with winget (manifests ready to submit) and Homebrew (a cask).</li>
+          <li>Windows installer: uninstalling takes Glyphbind out of PATH again; Installed apps shows support and update links.</li>
+          <li>Phones: the status bar no longer draws text over its message; the Android library is smaller (packed relocations).</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.1.3</h3><time datetime="2026-12-01">1 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.1.3">Downloads for 0.1.3</a></header>
+        <ul>
+          <li>Right-click a page thumbnail to insert (from a file, the clipboard or a blank page), extract, replace, delete, rotate, cut, copy, paste or print pages, and to see a page's size.</li>
+          <li>Right-click selected text to copy it with formatting, edit it, save it to a file, make it a bookmark or a link, or look up a word.</li>
+          <li>Right-click a page to add a bookmark, text or an image, print, find, or open the document properties.</li>
+          <li>The page panel on the left can be folded away with « and brought back with ».</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.1.2</h3><time datetime="2026-12-01">1 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.1.2">Downloads for 0.1.2</a></header>
         <ul>
           <li>Android: Glyphbind is offered in "Open with" and "Share" for PDF files, and opens the PDF it is given.</li>
           <li>Windows: the installer now really adds Glyphbind to "Open with" for PDF files (for everyone when installed as administrator), and lists it in Settings, Default apps.</li>
