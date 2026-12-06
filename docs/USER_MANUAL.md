@@ -1131,6 +1131,12 @@ Download `Glyphbind-android.apk` on the phone or tablet and open it; Android ask
 installing apps from your browser. It runs on Android 8 and newer. Glyphbind needs no permission
 for your files.
 
+- **The phone layout** (also on any window narrower than 700 points): the page fills the screen;
+  the tabs along the bottom open Pages, Comment, Edit, Fill & Sign and the other tools. A tool
+  opens as a sheet over the lower half, with the page still in sight above it; drag the sheet's
+  top edge to make it taller or shorter, or press **Show page** to put it away. The menus are
+  under **☰** at the top left, next to the file's name; zoom, fit, rotate and redo are under
+  **•••**.
 - **Open a PDF** shows Android's own file picker (Recent, Downloads, Drive and the other places
   your phone offers). Every command that needs a file (combine, insert pages, compare, an image,
   a certificate…) uses the same picker. PDFs can also come from other apps: *Open with* →

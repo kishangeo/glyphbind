@@ -249,7 +249,7 @@ fn articles(ui: &mut Ui, app: &mut GlyphbindApp) {
             app.edit(|d| glyphbind_core::articles::remove_article(d, i).map(|_| "Deleted the article".to_string()));
         }
         ui.add(egui::TextEdit::singleline(&mut app.article_title).hint_text("New article title").desired_width(f32::INFINITY));
-        if ui.button("▦ Draw a new article…").on_hover_text("Drag a box around each column or part, in reading order").clicked() {
+        if ui.button("⊞ Draw a new article…").on_hover_text("Drag a box around each column or part, in reading order").clicked() {
             app.article_boxes.clear();
             app.click_tool = crate::state::ClickTool::Article;
         }
@@ -425,7 +425,7 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
         let icon = match a.subtype.as_str() {
             "Text" => "💬",
             "Highlight" => "🖊",
-            "Square" | "Circle" => "▭",
+            "Square" | "Circle" => "□",
             "FreeText" => "T",
             "Ink" => "✒",
             _ => "•",
@@ -652,7 +652,7 @@ fn panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             (LeftTab::Pages, "🗐", "Pages"),
             (LeftTab::Bookmarks, "🔖", "Bookmarks"),
             (LeftTab::Attachments, "📎", "Attachments"),
-            (LeftTab::Layers, "◫", "Layers"),
+            (LeftTab::Layers, "▣", "Layers"),
             (LeftTab::Comments, "💬", "Comments"),
             (LeftTab::Search, "🔍", "Search"),
         ] {

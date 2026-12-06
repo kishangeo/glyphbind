@@ -329,7 +329,7 @@ fn selection_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
                     ("🔍", SelAction::Search, "Find this text in the document"),
                     ("📖", SelAction::LookUp, "Look up the word (Wiktionary, in your browser)"),
                     ("M↓", SelAction::CopyMarkdown, "Copy as Markdown (a quote with its source)"),
-                    ("❝", SelAction::Cite, "Copy the quote with a citation (author, year, page)"),
+                    ("“", SelAction::Cite, "Copy the quote with a citation (author, year, page)"),
                     ("📚", SelAction::SearchLibrary, "Find this text in your Library of PDFs"),
                     ("⬛", SelAction::Redact, "Mark for redaction"),
                 ] {

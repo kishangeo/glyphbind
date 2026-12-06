@@ -361,7 +361,7 @@ pub fn split_view(ctx: &egui::Context, root: &mut egui::Ui, app: &mut GlyphbindA
 
 /// File menu: printing odd / even pages, in grayscale, or an area.
 pub fn print_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
-    ui.menu_button("🖨  Print with options", |ui| {
+    ui.menu_button("🖶  Print with options", |ui| {
         let Some(d) = doc(app) else { return };
         let n = d.get_pages().len() as u32;
         for (label, odd) in [("Odd pages only", true), ("Even pages only", false)] {
@@ -402,7 +402,7 @@ pub fn file_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
             let _ = std::fs::remove_file(&out);
         });
     }
-    if ui.button("🩹  Open and repair a damaged PDF…").clicked() {
+    if ui.button("🔧  Open and repair a damaged PDF…").clicked() {
         ui.close();
         pick(app, "Damaged PDF", &["pdf"], |app, input| match std::fs::read(&input).map_err(Into::into).and_then(|b| glyphbind_core::edittools::repair(&b)) {
             Ok((d, repaired)) => new_tab(app, Ok(d), if repaired { "Repaired" } else { "It was readable" }),
@@ -606,7 +606,7 @@ pub fn signature_vault(ui: &mut Ui, app: &mut GlyphbindApp) {
         for f in &files {
             let name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             ui.horizontal(|ui| {
-                if ui.button(format!("✍ {name}")).on_hover_text("Click, then click on the page to place it").clicked() {
+                if ui.button(format!("✏ {name}")).on_hover_text("Click, then click on the page to place it").clicked() {
                     if let Ok(data) = std::fs::read(f) {
                         app.stamp_image = Some((name.clone(), data));
                         app.click_tool = crate::state::ClickTool::ImageStamp;
@@ -772,7 +772,7 @@ pub fn preview_window(ctx: &egui::Context, app: &mut GlyphbindApp) {
 
 /// File menu: reading sessions (the open tabs, where each was left, under a name).
 pub fn sessions_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
-    ui.menu_button("🗂  Reading sessions", |ui| {
+    ui.menu_button("📁  Reading sessions", |ui| {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut app.session_name).hint_text("e.g. Thesis ch. 3").desired_width(150.0));
             let tabs = app.session_snapshot();

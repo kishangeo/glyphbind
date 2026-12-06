@@ -143,7 +143,7 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 }
                 let sessions = app.settings.sessions.clone();
                 for (name, tabs) in sessions.iter().take(3) {
-                    if ui.button(format!("🗂 {name}")).on_hover_text("Reopen this reading session").clicked() {
+                    if ui.button(format!("📁 {name}")).on_hover_text("Reopen this reading session").clicked() {
                         let missing = app.restore_session(tabs);
                         if !missing.is_empty() {
                             app.status_message = format!("⚠ Not found: {}", missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));

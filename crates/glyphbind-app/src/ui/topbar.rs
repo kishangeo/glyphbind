@@ -92,7 +92,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if item(ui, has, "🖶  Print…", "Ctrl+P") {
             actions::print(app, ui.ctx());
         }
-        if item(ui, true, "🗂  Create PDF Portfolio…", "") {
+        if item(ui, true, "📁  Create PDF Portfolio…", "") {
             actions::create_portfolio(app);
         }
         if desktop && item(ui, has, "✉  Send by e-mail…", "") {
@@ -268,12 +268,12 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if item(ui, has, "🖵  Full screen", "Ctrl+L") {
             super::present::enter(ui.ctx(), app);
         }
-        ui.menu_button("🧰  Reading tools", |ui| {
-            if item(ui, has, "◫  Split view", "") {
+        ui.menu_button("🛠  Reading tools", |ui| {
+            if item(ui, has, "▣  Split view", "") {
                 app.split_page = if app.split_page.is_some() { None } else { Some(app.selected_page) };
                 ui.close();
             }
-            if item(ui, has, "⬚  Marquee zoom (drag a box)", "") {
+            if item(ui, has, "▢  Marquee zoom (drag a box)", "") {
                 app.click_tool = crate::state::ClickTool::ZoomBox;
                 ui.close();
             }
@@ -371,7 +371,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if item(ui, true, "⌨  Keyboard shortcuts", "") {
             app.show_shortcuts = true;
         }
-        if item(ui, true, "🩺  Diagnostics…", "") {
+        if item(ui, true, "⚕  Diagnostics…", "") {
             app.doctor = Some(glyphbind_core::doctor::run());
         }
         ui.separator();
@@ -601,18 +601,31 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     super::commands::take_pin_request(ctx, app);
     egui::Panel::top("menu_bar").show(root, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.label(RichText::new("📘 Glyphbind").strong().color(theme::accent(app.dark)));
-            ui.add_space(6.0);
-            menus(ui, ctx, app);
+            // Phones: the five menus fold into one, so the row has room for the file's name.
+            let phone = super::compact(ctx);
+            if phone {
+                ui.menu_button(RichText::new("☰").size(18.0), |ui| menus(ui, ctx, app));
+            } else {
+                ui.label(RichText::new("📘 Glyphbind").strong().color(theme::accent(app.dark)));
+                ui.add_space(6.0);
+                menus(ui, ctx, app);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if app.dark { "☀" } else { "🌙" };
                 if ui.add(egui::Button::new(label).frame(false)).on_hover_text("Toggle light / dark theme").clicked() {
                     app.dark = !app.dark;
                 }
-                if app.session.is_some() && !super::compact(ctx) {
+                if app.session.is_some() {
                     let name = app.file_name();
                     let dirty = if app.is_dirty() { "  ●" } else { "" };
-                    ui.label(RichText::new(format!("{name}{dirty}")).strong());
+                    let text = RichText::new(format!("{name}{dirty}")).strong();
+                    if phone {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(text).truncate()));
+                    } else {
+                        ui.label(text);
+                    }
+                } else if phone {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.label(RichText::new("📘 Glyphbind").strong().color(theme::accent(app.dark))));
                 }
             });
         });

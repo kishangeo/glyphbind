@@ -363,6 +363,33 @@ fn edits_reuse_the_render_copy_for_undo_and_undo_stays_exact() {
 }
 
 #[test]
+fn every_icon_has_a_glyph() {
+    let mut h = Harness::new();
+    h.frame();
+    let font = egui::FontId::proportional(14.0);
+    let mut icons: Vec<String> = Tool::ALL.iter().map(|t| t.icon().to_string()).collect();
+    // The toolbar, the phone tabs and the panels.
+    icons.extend(["🗐", "🔍", "💾", "⟲", "⟳", "⏴", "⏵", "☀", "🌙", "🖊", "☰", "📘"].map(String::from));
+    let mut missing: Vec<String> = icons.into_iter().filter(|i| !h.ctx.fonts_mut(|f| f.has_glyphs(&font, i))).collect();
+    // Every symbol in the strings of the interface code (button labels and the like).
+    let sources = [include_str!("ui/tools.rs"), include_str!("ui/topbar.rs"), include_str!("ui/rail.rs"), include_str!("ui/sidebar.rs"), include_str!("ui/more.rs"), include_str!("ui/mod.rs"), include_str!("ui/viewer.rs"), include_str!("ui/workspace.rs"), include_str!("ui/commands.rs"), include_str!("ui/dialogs.rs"), include_str!("state.rs")];
+    for src in sources {
+        for line in src.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            for (i, part) in line.split('"').enumerate() {
+                if i % 2 == 1 {
+                    for c in part.chars().filter(|c| !c.is_alphanumeric() && !c.is_ascii() && !c.is_whitespace()) {
+                        if !h.ctx.fonts_mut(|f| f.has_glyph(&font, c)) && !missing.contains(&c.to_string()) {
+                            missing.push(c.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "drawn as empty boxes: {missing:?}");
+}
+
+#[test]
 fn page_keys_and_escape() {
     let mut h = Harness::new();
     let path = h.open_paper("g.pdf", &["Page one"]);

@@ -12,6 +12,7 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 - `GLYPHBIND_FRAME_LOG=file`: writes every moment the window took longer than 50 ms, with the last action, for slowness reports.
 - Equation to LaTeX (Local AI): drag a box around an equation to get its LaTeX; also `glyphbind equation-latex`.
 - The interface library is updated (egui 0.38): smoother scrolling and text, current accessibility support.
+- Phones and narrow windows: tools open as a sheet along the bottom with the page still in sight (drag its edge to resize); the menus fold into one ☰ menu so the file's name fits; icons that drew as empty boxes on some screens now use symbols the bundled fonts have.
 - Windows: `glyphbind.exe` is now a small launcher for the command line inside `glyphbind-app.exe`, so the PDF engine ships once: the installed program is 35 MB smaller and the download about 13 MB smaller.
 
 ## 0.3.1 - 2026-12-06
