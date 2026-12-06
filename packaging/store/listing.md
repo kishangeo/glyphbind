@@ -72,6 +72,11 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.2:
+- One window: PDFs opened from Explorer while Glyphbind is open become tabs, and a file already open shows its tab.
+- Continuous scrolling is the default, and changing the zoom stays on the page you are reading.
+- Faster edits on very large files; equation to LaTeX with a local AI model; a new phone layout.
+
 Version 0.3.1: the built-in user manual (F1) describes the new research tools below.
 
 Version 0.3.0, for research work:
