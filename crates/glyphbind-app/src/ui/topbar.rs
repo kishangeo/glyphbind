@@ -1,6 +1,6 @@
 //! Menu bar and quick-action toolbar. Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
-use egui::{Context, RichText, TopBottomPanel, Ui};
+use egui::{Context, RichText, Ui};
 
 use super::{zoom_by, ZOOM_STEP};
 use crate::actions;
@@ -16,7 +16,7 @@ fn item(ui: &mut Ui, enabled: bool, text: &str, shortcut: &str) -> bool {
     }
     let clicked = resp.clicked();
     if clicked {
-        ui.close_menu();
+        ui.close();
     }
     clicked
 }
@@ -37,7 +37,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             }
             for r in recent {
                 if ui.button(actions::display_name(&r.path)).on_hover_text(format!("{}\nLast at page {}", r.path.display(), r.page)).clicked() {
-                    ui.close_menu();
+                    ui.close();
                     actions::open_recent(app, ctx, r.path);
                 }
             }
@@ -46,7 +46,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 if ui.button("Clear list").on_hover_text("Forget all recent files").clicked() {
                     app.settings.recent.clear();
                     app.settings.save();
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -141,7 +141,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 }
                 if let Some(n) = go {
                     app.travel(n);
-                    ui.close_menu();
+                    ui.close();
                 }
             });
         });
@@ -185,11 +185,11 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             glyphbind_core::net::set_offline(!offline);
             app.settings.save();
             app.status_message = if offline { "Offline mode off: online features work again.".into() } else { "Offline mode on: Glyphbind will not connect to the internet.".into() };
-            ui.close_menu();
+            ui.close();
         }
         if ui.button("🛠  Customize toolbar…").on_hover_text("Choose which commands appear on the toolbar").clicked() {
             app.show_customize = true;
-            ui.close_menu();
+            ui.close();
         }
         ui.menu_button("🔠  Interface size", |ui| {
             let cur = app.settings.ui_scale.unwrap_or(1.0);
@@ -197,7 +197,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 if ui.selectable_label((cur - s).abs() < 0.01, label).on_hover_text("Size of menus, panels and text (not the page zoom). Larger is also sharper on screens at 100 % scaling.").clicked() {
                     app.settings.ui_scale = (s != 1.0).then_some(s);
                     app.settings.save();
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -208,7 +208,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             app.strip.reset();
             app.settings.night = !night;
             app.settings.save();
-            ui.close_menu();
+            ui.close();
         }
         {
             use std::sync::atomic::Ordering::Relaxed;
@@ -228,7 +228,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     app.strip.reset();
                     app.settings.page_colours = i as u8;
                     app.settings.save();
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -271,15 +271,15 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         ui.menu_button("🧰  Reading tools", |ui| {
             if item(ui, has, "◫  Split view", "") {
                 app.split_page = if app.split_page.is_some() { None } else { Some(app.selected_page) };
-                ui.close_menu();
+                ui.close();
             }
             if item(ui, has, "⬚  Marquee zoom (drag a box)", "") {
                 app.click_tool = crate::state::ClickTool::ZoomBox;
-                ui.close_menu();
+                ui.close();
             }
             if item(ui, has, "🔍  Loupe (magnify a spot)", "") {
                 app.click_tool = crate::state::ClickTool::Loupe;
-                ui.close_menu();
+                ui.close();
             }
             ui.checkbox(&mut app.show_pan_zoom, "Pan & Zoom window").on_hover_text("Single-page view: a small picture of the page with the visible part outlined");
             ui.horizontal(|ui| {
@@ -296,7 +296,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             });
             if item(ui, has, "📷  Snapshot (copy an area as a picture)", "") {
                 app.click_tool = crate::state::ClickTool::Snapshot;
-                ui.close_menu();
+                ui.close();
             }
             ui.horizontal(|ui| {
                 ui.checkbox(&mut app.show_grid, "Grid and pointer position");
@@ -380,14 +380,14 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 Ok(()) => "Glyphbind is now in the \"Open with\" menu for PDF files (right-click a PDF → Open with).".into(),
                 Err(e) => format!("⚠ Could not register: {e}"),
             };
-            ui.close_menu();
+            ui.close();
         }
         if !crate::openwith::packaged() && ui.button("Remove from \"Open with\"").on_hover_text("Undo the registration").clicked() {
             app.status_message = match crate::openwith::unregister() {
                 Ok(()) => "Removed Glyphbind from the \"Open with\" menu.".into(),
                 Err(e) => format!("⚠ {e}"),
             };
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         if crate::update::offered() {
@@ -414,11 +414,11 @@ fn icon(ui: &mut Ui, enabled: bool, glyph: &str, tip: &str) -> bool {
 fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let has = app.session.is_some();
     // Right-click on an empty part of the toolbar.
-    let bg = ui.interact(ui.available_rect_before_wrap(), egui::Id::new("toolbar_background"), egui::Sense::click());
+    let bg = ui.interact(ui.available_rect_before_wrap(), egui::Id::unique("toolbar_background"), egui::Sense::click());
     bg.context_menu(|ui| {
         if ui.button("🛠  Customize toolbar…").clicked() {
             app.show_customize = true;
-            ui.close_menu();
+            ui.close();
         }
     });
     if icon(ui, true, "📂", "Open (Ctrl+O)") {
@@ -446,7 +446,7 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     if icon(ui, app.selected_page > 1, "⏴", "Previous page (←)") {
         app.select_page(app.selected_page - 1);
     }
-    let resp = ui.add(egui::TextEdit::singleline(&mut app.page_input).desired_width(34.0).horizontal_align(egui::Align::Center));
+    let resp = ui.add(egui::TextEdit::singleline(&mut app.page_input).desired_width(34.0).align(egui::Align2::CENTER_CENTER));
     if resp.lost_focus() {
         match app.page_input.trim().parse::<u32>() {
             Ok(p) if (1..=n).contains(&p) => app.select_page(p),
@@ -462,7 +462,7 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.menu_button(RichText::new("•••").size(14.0), |ui| phone_menu(ui, app));
             if icon(ui, true, "🔍", "Find in document") {
                 let on = !phone_search(ctx);
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new(PHONE_SEARCH), on));
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique(PHONE_SEARCH), on));
                 app.focus_search = on;
             }
         });
@@ -498,22 +498,22 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     }
     ui.separator();
     let select_on = app.click_tool == ClickTool::SelectText;
-    if ui.add(egui::SelectableLabel::new(select_on, RichText::new("🔡").size(16.0))).on_hover_text("Select text").clicked() {
+    if ui.add(egui::Button::selectable(select_on, RichText::new("🔡").size(16.0))).on_hover_text("Select text").clicked() {
         app.click_tool = if select_on { ClickTool::None } else { ClickTool::SelectText };
     }
     let measure_on = app.click_tool == ClickTool::Measure;
-    if ui.add(egui::SelectableLabel::new(measure_on, RichText::new("📏").size(16.0))).on_hover_text("Measure lengths and areas").clicked() {
+    if ui.add(egui::Button::selectable(measure_on, RichText::new("📏").size(16.0))).on_hover_text("Measure lengths and areas").clicked() {
         app.click_tool = if measure_on { ClickTool::None } else { ClickTool::Measure };
         if !measure_on {
             app.tool = Tool::Measure;
         }
     }
     let cont = app.view_mode == ViewMode::Continuous;
-    if ui.add(egui::SelectableLabel::new(cont, RichText::new("☰").size(16.0))).on_hover_text("Continuous scroll").clicked() {
+    if ui.add(egui::Button::selectable(cont, RichText::new("☰").size(16.0))).on_hover_text("Continuous scroll").clicked() {
         app.view_mode = if cont { ViewMode::Rendered } else { ViewMode::Continuous };
     }
     let speaking = app.speech.is_some();
-    if ui.add(egui::SelectableLabel::new(speaking, RichText::new("🔊").size(16.0))).on_hover_text("Read page aloud").clicked() {
+    if ui.add(egui::Button::selectable(speaking, RichText::new("🔊").size(16.0))).on_hover_text("Read page aloud").clicked() {
         actions::toggle_read_aloud(app);
     }
     ui.separator();
@@ -547,7 +547,7 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 const PHONE_SEARCH: &str = "phone_search_row";
 
 fn phone_search(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp(egui::Id::new(PHONE_SEARCH))).unwrap_or(false)
+    ctx.data(|d| d.get_temp(egui::Id::unique(PHONE_SEARCH))).unwrap_or(false)
 }
 
 /// Phones: what the desktop toolbar has that does not fit on the phone's.
@@ -555,7 +555,7 @@ fn phone_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
     ui.set_min_width(220.0);
     if ui.add_enabled(!app.redo.is_empty(), egui::Button::new("⟳  Redo")).clicked() {
         app.redo();
-        ui.close_menu();
+        ui.close();
     }
     ui.separator();
     if ui.button("➕  Zoom in").clicked() {
@@ -567,40 +567,40 @@ fn phone_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
     if ui.selectable_label(app.fit_width, "↔  Fit width").clicked() {
         app.fit_width = true;
         app.fit_page = false;
-        ui.close_menu();
+        ui.close();
     }
     if ui.selectable_label(app.fit_page, "⛶  Fit page").clicked() {
         app.fit_page = true;
         app.fit_width = false;
-        ui.close_menu();
+        ui.close();
     }
     let cont = app.view_mode == ViewMode::Continuous;
     if ui.selectable_label(cont, "☰  Continuous scroll").clicked() {
         app.view_mode = if cont { ViewMode::Rendered } else { ViewMode::Continuous };
-        ui.close_menu();
+        ui.close();
     }
     ui.separator();
     let select_on = app.click_tool == ClickTool::SelectText;
     if ui.selectable_label(select_on, "🔡  Select text").clicked() {
         app.click_tool = if select_on { ClickTool::None } else { ClickTool::SelectText };
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("↺  Rotate page left").clicked() {
         let p = app.target_pages();
         app.edit(|d| glyphbind_core::pages::rotate_pages(d, &p, -90).map(|_| format!("Rotated {} page(s) left", p.len())));
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("↻  Rotate page right").clicked() {
         let p = app.target_pages();
         app.edit(|d| glyphbind_core::pages::rotate_pages(d, &p, 90).map(|_| format!("Rotated {} page(s) right", p.len())));
-        ui.close_menu();
+        ui.close();
     }
 }
 
-pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     super::commands::take_pin_request(ctx, app);
-    TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-        egui::menu::bar(ui, |ui| {
+    egui::Panel::top("menu_bar").show(root, |ui| {
+        egui::MenuBar::new().ui(ui, |ui| {
             ui.label(RichText::new("📘 Glyphbind").strong().color(theme::accent(app.dark)));
             ui.add_space(6.0);
             menus(ui, ctx, app);
@@ -617,9 +617,9 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
             });
         });
     });
-    TopBottomPanel::top("tool_bar")
-        .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(8.0, 5.0)))
-        .show(ctx, |ui| {
+    egui::Panel::top("tool_bar")
+        .frame(egui::Frame::side_top_panel(&ctx.global_style()).inner_margin(egui::Margin::symmetric(8, 5)))
+        .show(root, |ui| {
             ui.horizontal(|ui| {
                 if super::compact(ctx) {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -629,10 +629,10 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
         });
     // Phones: the search box gets a row of its own, under the toolbar.
     if super::compact(ctx) && app.session.is_some() && phone_search(ctx) {
-        TopBottomPanel::top("phone_search").show(ctx, |ui| {
+        egui::Panel::top("phone_search").show(root, |ui| {
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new(RichText::new("×").size(18.0)).frame(false).min_size(egui::vec2(36.0, 36.0))).on_hover_text("Close").clicked() {
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(PHONE_SEARCH), false));
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(PHONE_SEARCH), false));
                 }
                 let resp = ui.add(egui::TextEdit::singleline(&mut app.search_query).hint_text("Find in document").desired_width(f32::INFINITY));
                 if app.focus_search {

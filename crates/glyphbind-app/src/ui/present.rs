@@ -43,7 +43,7 @@ fn go(app: &mut GlyphbindApp, page: u32) {
     app.selected_page = page;
 }
 
-pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     let total = app.page_count();
     let (next, back, home, end, esc, click) = ctx.input(|i| {
         let k = |keys: &[Key]| keys.iter().any(|k| i.key_pressed(*k));
@@ -72,8 +72,8 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     }
     let page = app.selected_page;
     let trans = app.session.as_ref().and_then(|s| page_transition(&s.document, page)).unwrap_or_default();
-    let frame = egui::Frame::none().fill(Color32::BLACK);
-    CentralPanel::default().frame(frame).show(ctx, |ui| {
+    let frame = egui::Frame::NONE.fill(Color32::BLACK);
+    CentralPanel::default().frame(frame).show(root, |ui| {
         let screen = ui.max_rect();
         let (w, h) = app.overview.as_ref().and_then(|o| o.pages.get(page as usize - 1)).map(|p| if p.rotation % 180 == 90 { (p.height_pt, p.width_pt) } else { (p.width_pt, p.height_pt) }).unwrap_or((612.0, 792.0));
         let scale = (screen.width() / w as f32).min(screen.height() / h as f32);
@@ -116,7 +116,7 @@ fn uv() -> Rect {
 }
 
 fn fit(tex: &TextureHandle, screen: Rect) -> Rect {
-    let s = tex.size_vec2();
+    let s = tex.resolution_vec2();
     let k = (screen.width() / s.x).min(screen.height() / s.y);
     Rect::from_center_size(screen.center(), s * k)
 }

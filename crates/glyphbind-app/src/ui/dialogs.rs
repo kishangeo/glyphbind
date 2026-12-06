@@ -14,8 +14,8 @@ fn modal(title: &str) -> Window<'_> {
 }
 
 fn dim(ctx: &Context) {
-    let screen = ctx.screen_rect();
-    ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("dim"))).rect_filled(screen, 0.0, egui::Color32::from_black_alpha(90));
+    let screen = ctx.content_rect();
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("dim"))).rect_filled(screen, 0.0, egui::Color32::from_black_alpha(90));
 }
 
 pub fn show(ctx: &Context, app: &mut GlyphbindApp) {

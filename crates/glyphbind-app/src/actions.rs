@@ -676,6 +676,19 @@ pub fn snapshot(app: &mut GlyphbindApp, ctx: &egui::Context, (page, from, to): (
     });
 }
 
+/// The equation in the dragged area as LaTeX, from the local AI (a model that reads pictures).
+pub fn equation_latex(app: &mut GlyphbindApp, ctx: &egui::Context, (page, from, to): (u32, (f64, f64), (f64, f64))) {
+    let Some(ai) = crate::ui::more::local_ai(app) else {
+        app.status_message = "Equation to LaTeX needs a local model: turn it on in Library → Local AI".into();
+        return;
+    };
+    let Some(s) = &app.session else { return };
+    let doc = s.document.clone();
+    app.spawn_job(ctx, "Reading the equation (local AI)", move || {
+        crate::state::JobResult::Latex(ai.equation_latex_in(&doc, page, from, to).map_err(|e| e.to_string()))
+    });
+}
+
 /// Makes a PDF of what is on the clipboard (a picture, else text), saves it and opens it.
 pub fn create_from_clipboard(app: &mut GlyphbindApp) {
     #[cfg(windows)]

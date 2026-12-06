@@ -90,6 +90,7 @@ pub fn all() -> Vec<Command> {
         c("side_panel", "◧", "Show or hide side panel", "View"),
         c("theme", "☀", "Light or dark theme", "View"),
         c("grain_batch", "🔬", "Grain sizes of a folder of micrographs", "Tools"),
+        c("equation_latex", "∑", "Equation to LaTeX (drag over it; local AI)", "Tools"),
         c("manual", "📖", "User manual", "Help"),
         c("manual_search", "🔎", "Search the user manual", "Help"),
         c("manual_save", "💾", "Save the user manual as PDF", "Help"),
@@ -126,19 +127,19 @@ pub fn pin_menu(resp: &Response, id: &str) {
     let id = id.to_string();
     resp.context_menu(|ui| {
         if ui.button("📌  Add to toolbar").clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(Id::new(PIN_REQUEST), id.clone()));
-            ui.close_menu();
+            ui.ctx().data_mut(|d| d.insert_temp(Id::unique(PIN_REQUEST), id.clone()));
+            ui.close();
         }
         if ui.button("🛠  Customize toolbar…").clicked() {
-            ui.ctx().data_mut(|d| d.insert_temp(Id::new(PIN_REQUEST), "#customize".to_string()));
-            ui.close_menu();
+            ui.ctx().data_mut(|d| d.insert_temp(Id::unique(PIN_REQUEST), "#customize".to_string()));
+            ui.close();
         }
     });
 }
 
 /// Applies an "Add to toolbar" chosen in a right-click menu this frame.
 pub fn take_pin_request(ctx: &Context, app: &mut GlyphbindApp) {
-    let Some(id) = ctx.data_mut(|d| d.remove_temp::<String>(Id::new(PIN_REQUEST))) else { return };
+    let Some(id) = ctx.data_mut(|d| d.remove_temp::<String>(Id::unique(PIN_REQUEST))) else { return };
     if id == "#customize" {
         app.show_customize = true;
         return;
@@ -255,6 +256,7 @@ pub fn run(ctx: &Context, app: &mut GlyphbindApp, id: &str) {
         }
         "read_aloud" if has => actions::toggle_read_aloud(app),
         "grain_batch" => app.grain_batch.open = true,
+        "equation_latex" => crate::ui::more::start_equation(app),
         "side_panel" => app.show_left = !app.show_left,
         "theme" => app.dark = !app.dark,
         _ => {}
@@ -315,19 +317,19 @@ pub fn pinned_buttons(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         resp.context_menu(|ui| {
             if ui.button("⏴  Move left").clicked() {
                 shift = Some((i, -1));
-                ui.close_menu();
+                ui.close();
             }
             if ui.button("⏵  Move right").clicked() {
                 shift = Some((i, 1));
-                ui.close_menu();
+                ui.close();
             }
             if ui.button("✖  Remove from toolbar").clicked() {
                 remove = Some(i);
-                ui.close_menu();
+                ui.close();
             }
             if ui.button("🛠  Customize toolbar…").clicked() {
                 app.show_customize = true;
-                ui.close_menu();
+                ui.close();
             }
         });
         rects.push(resp.rect);
@@ -521,9 +523,9 @@ pub fn palette_window(ctx: &Context, app: &mut GlyphbindApp) {
     }
     let mut chosen = if enter { hits.get(sel).map(|c| c.id.clone()) } else { None };
     let mut clicked_outside = false;
-    let area = egui::Area::new(Id::new("command_palette")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_TOP, [0.0, 70.0]).show(ctx, |ui| {
+    let area = egui::Area::new(Id::unique("command_palette")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_TOP, [0.0, 70.0]).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.set_width(480.0_f32.min(ui.ctx().screen_rect().width() - 32.0));
+            ui.set_width(480.0_f32.min(ui.ctx().content_rect().width() - 32.0));
             let edit = ui.add(egui::TextEdit::singleline(&mut query).hint_text("Type a command…   ↑↓ choose · Enter runs · Esc closes").desired_width(f32::INFINITY));
             edit.request_focus();
             if edit.changed() {

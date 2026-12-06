@@ -8,6 +8,11 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 ## Unreleased
 - The manual's contents (bookmarks) list grain sizes, digitize a plot, read all curves, response to reviewers, Zotero and compare papers as sections of their own.
 - `glyphbind bench`: open, render and text times per page on your PDFs, peak memory, and the accuracy of grain sizes and plot reading on test inputs with known values, as CSV (for papers and bug reports).
+- Faster edits on big files: an edit copies the document once instead of twice (the page renderer hands its copy back for undo), and the copy runs on several threads. On a 750 MB binder an edit pauses the window about 0.3 s instead of 1.4 s; autosave no longer pauses it every two minutes.
+- `GLYPHBIND_FRAME_LOG=file`: writes every moment the window took longer than 50 ms, with the last action, for slowness reports.
+- Equation to LaTeX (Local AI): drag a box around an equation to get its LaTeX; also `glyphbind equation-latex`.
+- The interface library is updated (egui 0.38): smoother scrolling and text, current accessibility support.
+- Windows: `glyphbind.exe` is now a small launcher for the command line inside `glyphbind-app.exe`, so the PDF engine ships once: the installed program is 35 MB smaller and the download about 13 MB smaller.
 
 ## 0.3.1 - 2026-12-06
 - The built-in user manual (F1) now describes grain sizes of a folder, response to reviewers and compare papers.

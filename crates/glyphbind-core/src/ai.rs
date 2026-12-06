@@ -103,6 +103,26 @@ impl LocalAi {
         self.generate(&format!("Answer the question using only these passages from the user's PDFs, citing them as [n]. Say so if they do not contain the answer.\n\n{ctx}\nQuestion: {question}"), &[])
     }
 
+    /// LaTeX for the equation in a picture (PNG), from a model that reads pictures.
+    pub fn equation_latex(&self, png: &[u8]) -> Result<String> {
+        let a = self.generate("Transcribe the mathematical equation in this image into LaTeX. Reply with only the LaTeX code, without $ signs, \\[ \\] or any explanation. Keep the symbols, subscripts and superscripts exactly as printed.", &[png.to_vec()])?;
+        let t = clean_latex(&a);
+        if t.is_empty() {
+            return Err(bad("The model gave no LaTeX"));
+        }
+        Ok(t)
+    }
+
+    /// LaTeX for the equation in an area of a page (fractions from the top left), rendered at
+    /// 300 dpi.
+    pub fn equation_latex_in(&self, doc: &Document, page: u32, from: (f64, f64), to: (f64, f64)) -> Result<String> {
+        let img = crate::render::RenderSnapshot::from_document(doc)?.render_page(page, 300.0 / 72.0)?;
+        let (w, h, rgb) = img.crop(from, to).ok_or_else(|| bad("Drag over a larger area"))?;
+        let mut png = Vec::new();
+        image::RgbImage::from_raw(w, h, rgb).ok_or_else(|| bad("Bad picture"))?.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| bad(e.to_string()))?;
+        self.equation_latex(&png)
+    }
+
     /// Alt text drafts for the figures on `page` that have none: (Figure tag, text). Each
     /// figure tag is paired, in reading order, with a figure found on the page, whose picture
     /// and caption go to the model.
@@ -140,8 +160,53 @@ impl LocalAi {
     }
 }
 
+/// A model's LaTeX answer without code fences, math delimiters or a lead-in line.
+pub fn clean_latex(s: &str) -> String {
+    let mut t = s.trim();
+    if let Some(r) = t.strip_prefix("```") {
+        t = r.split_once('\n').map(|(first, rest)| if first.trim().chars().all(|c| c.is_ascii_alphabetic()) { rest } else { r }).unwrap_or(r);
+        t = t.trim_end().trim_end_matches("```").trim();
+    }
+    // "Here is the LaTeX:" and similar lead-ins.
+    if let Some((first, rest)) = t.split_once('\n') {
+        if first.trim_end().ends_with(':') && !first.contains('\\') {
+            t = rest.trim();
+        }
+    }
+    for (a, b) in [("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)"), ("$", "$")] {
+        if t.len() > a.len() + b.len() && t.starts_with(a) && t.ends_with(b) {
+            t = t[a.len()..t.len() - b.len()].trim();
+            break;
+        }
+    }
+    for env in ["equation*", "equation"] {
+        if let Some(r) = t.strip_prefix(&format!("\\begin{{{env}}}")).and_then(|r| r.strip_suffix(&format!("\\end{{{env}}}"))) {
+            t = r.trim();
+        }
+    }
+    t.to_string()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn latex_answers_are_cleaned() {
+        assert_eq!(clean_latex("$$E = mc^2$$"), "E = mc^2");
+        assert_eq!(clean_latex("```latex\n\\frac{a}{b}\n```"), "\\frac{a}{b}");
+        assert_eq!(clean_latex("Here is the LaTeX:\n\\[ P = \\rho g h \\]"), "P = \\rho g h");
+        assert_eq!(clean_latex("\\begin{equation}x_i^2\\end{equation}"), "x_i^2");
+        assert_eq!(clean_latex("  a + b  "), "a + b");
+    }
+
+    #[test]
+    fn equation_goes_to_the_model_as_a_picture() {
+        let (endpoint, server) = fake_server("$$\\Delta G = \\Delta H - T \\Delta S$$");
+        let ai = LocalAi { endpoint, model: "llava".into() };
+        assert_eq!(ai.equation_latex(&[1, 2, 3]).unwrap(), "\\Delta G = \\Delta H - T \\Delta S");
+        let req = server.join().unwrap();
+        assert!(req.contains("\"images\":[\"AQID\"]") && req.contains("LaTeX"), "{req}");
+    }
+
     use super::*;
 
     #[test]

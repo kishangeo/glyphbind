@@ -865,6 +865,9 @@ the numbers can be reported and repeated.
 
 Set the environment variable `GLYPHBIND_OFFLINE=1` to keep the command line off the internet.
 
+On Windows, `glyphbind.exe` is a small program that runs the command line inside
+`glyphbind-app.exe` next to it, so keep the two together.
+
 ## 15. Keyboard shortcuts
 
 | Keys | Action |
@@ -924,6 +927,14 @@ clipboard, for a bug report.
 | A very large PDF keeps fewer undo steps | By design: undo copies stay under about 1.5 GB of memory (at least 3 steps) |
 | A binder over 250 MB is not searchable in the Library | Index the individual papers instead (they are found anyway) |
 | "Recover unsaved changes?" appears | Glyphbind did not close normally last time; choose Recover or Discard |
+| The window pauses after each edit | See **Slow to respond** below |
+
+**Slow to respond**: each edit keeps a copy of the document for undo, so on a very large file
+(hundreds of MB) an edit can pause the window briefly; on papers and books it is not noticeable.
+To report a slowdown, start Glyphbind with the environment variable `GLYPHBIND_FRAME_LOG` set to
+a file path (in PowerShell: `$env:GLYPHBIND_FRAME_LOG="$HOME\glyphbind-slow.txt"; glyphbind-app`):
+every moment the window took longer than 50 ms is written there, with the last action named,
+and you can send that file with `glyphbind bench yourfile.pdf` output.
 
 ## 18. Research and power tools
 
@@ -1031,6 +1042,13 @@ record?" and press **Ask**. Glyphbind picks the eight pages of your Library that
 most of its words (not all words need to appear) and gives the model a passage of each. The
 answer cites them as [1], [2] …, and the list under it links each number to its file and page:
 click one to check the source.
+
+**Equation to LaTeX**: **Library → Local AI → ∑ Equation to LaTeX…** (or the command palette),
+then drag a box around an equation on the page. The model (one that reads pictures) returns its
+LaTeX, which you can edit, copy, or copy as display math (`\[ … \]`). On the command line:
+`glyphbind equation-latex paper.pdf --model llava --page 3 --area 0.1,0.4,0.9,0.5` (the area as
+fractions of the page from the top left), or give a picture file instead of the PDF.
+Check the result against the page before using it.
 
 **Compare → click a change**: an added or changed line in the comparison list is outlined on the
 page when you click it.

@@ -8,9 +8,9 @@ use crate::actions;
 use crate::state::{GlyphbindApp, Pending, Tool, ViewMode};
 use crate::theme;
 
-pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
-    let frame = egui::Frame::central_panel(&ctx.style()).fill(theme::canvas(app.dark)).inner_margin(0.0);
-    CentralPanel::default().frame(frame).show(ctx, |ui| {
+pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
+    let frame = egui::Frame::central_panel(&ctx.global_style()).fill(theme::canvas(app.dark)).inner_margin(0.0);
+    CentralPanel::default().frame(frame).show(root, |ui| {
         tab_bar(ui, ctx, app);
         if app.overview.is_none() {
             welcome(ui, ctx, app);
@@ -42,6 +42,7 @@ fn card_sized(ui: &mut Ui, app: &GlyphbindApp, icon: &str, title: &str, sub: &st
         12.0,
         ui.visuals().window_fill,
         Stroke::new(if hovered { 2.0_f32 } else { 1.0 }, if hovered { accent } else { ui.visuals().window_stroke.color }),
+        egui::StrokeKind::Middle,
     );
     painter.text(rect.left_top() + vec2(20.0, 34.0), egui::Align2::LEFT_CENTER, icon, egui::FontId::proportional(28.0), accent);
     painter.text(rect.left_top() + vec2(20.0, 78.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(16.0), ui.visuals().text_color());
@@ -55,7 +56,7 @@ fn card_sized(ui: &mut Ui, app: &GlyphbindApp, icon: &str, title: &str, sub: &st
 /// A row centred in the available width: laid out once to measure it (remembered from the
 /// previous frame under `id`), then indented by half the space left over.
 fn centered_row(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
-    let key = egui::Id::new(("centered_row", id));
+    let key = egui::Id::unique(("centered_row", id));
     let width: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(0.0);
     let avail = ui.available_width();
     let r = ui.horizontal(|ui| {
@@ -161,7 +162,7 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 let col = width.min(ui.available_width());
                 ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width(col);
-                    egui::Frame::none().fill(ui.visuals().faint_bg_color).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                    egui::Frame::NONE.fill(ui.visuals().faint_bg_color).corner_radius(8.0).inner_margin(10.0).show(ui, |ui| {
                         let inner = col - 20.0;
                         ui.set_width(inner);
                         for r in app.settings.recent.iter().take(8) {
@@ -227,7 +228,7 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 
 fn organize_grid(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let Some(overview) = app.overview.clone() else { return };
-    egui::Frame::none().inner_margin(egui::Margin::symmetric(16.0, 10.0)).show(ui, |ui| {
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("{} pages", overview.page_count)).strong());
             ui.label(
@@ -242,7 +243,7 @@ fn organize_grid(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     });
     // Ctrl + wheel over the grid resizes the thumbnails.
     if ui.rect_contains_pointer(ui.max_rect()) {
-        let (zoom, wheel) = ui.input(|i| (i.modifiers.command, i.raw_scroll_delta.y));
+        let (zoom, wheel) = ui.input(|i| (i.modifiers.command, i.zoom_delta()));
         if zoom && wheel != 0.0 {
             app.grid_scale = (app.grid_scale * if wheel > 0.0 { 1.1 } else { 1.0 / 1.1 }).clamp(0.45, 1.6);
         }
@@ -273,7 +274,7 @@ fn tab_bar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let mut switch = None;
     let mut close = None;
     let mut dropped = None;
-    egui::Frame::none().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(6.0, 3.0)).show(ui, |ui| {
+    egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         egui::ScrollArea::horizontal().id_salt("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -293,7 +294,7 @@ fn tab_bar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     // Page thumbnails dragged from the sidebar: copied into this tab.
                     if !active {
                         if resp.dnd_hover_payload::<u32>().is_some() {
-                            ui.painter().rect_stroke(resp.rect.expand(2.0), 4.0, egui::Stroke::new(2.0_f32, crate::theme::accent(app.dark)));
+                            ui.painter().rect_stroke(resp.rect.expand(2.0), 4.0, egui::Stroke::new(2.0_f32, crate::theme::accent(app.dark)), egui::StrokeKind::Middle);
                         }
                         if let Some(p) = resp.dnd_release_payload::<u32>() {
                             dropped = Some((i, *p));
@@ -350,7 +351,11 @@ fn reflow_view(ui: &mut egui::Ui, app: &mut GlyphbindApp) {
     ScrollArea::vertical().id_salt(("reflow", app.selected_page)).auto_shrink(false).show(ui, |ui| {
         let width = ui.available_width().min(size * 40.0);
         let side = ((ui.available_width() - width) / 2.0).max(16.0);
-        egui::Frame::none().inner_margin(egui::Margin { left: side, right: side, top: 12.0, bottom: 40.0 }).show(ui, |ui| {
+        // A centred column (frame margins are whole points up to 127, too small for wide windows).
+        ui.add_space(12.0);
+        ui.horizontal_top(|ui| {
+            ui.add_space(side);
+            ui.vertical(|ui| {
             ui.set_max_width(width);
             let paras = app.reflow.as_ref().map(|r| r.1.clone()).unwrap_or_default();
             if paras.is_empty() {
@@ -366,6 +371,8 @@ fn reflow_view(ui: &mut egui::Ui, app: &mut GlyphbindApp) {
                     go = Some(p);
                 }
             }
+            ui.add_space(40.0);
+            });
         });
     });
     if let Some(p) = go {

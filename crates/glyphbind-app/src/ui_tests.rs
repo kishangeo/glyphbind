@@ -31,9 +31,13 @@ impl Harness {
     }
 
     fn frame_with(&mut self, events: Vec<Event>, modifiers: Modifiers) -> &egui::FullOutput {
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), events, modifiers, ..Default::default() };
+        let events = std::iter::once(Event::ModifiersChanged(modifiers)).chain(events).collect();
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), events, time: Some(self.ctx.input(|i| i.time) + 0.1), ..Default::default() };
         let app = &mut self.app;
-        self.last = Some(self.ctx.run(raw, |ctx| app.frame(ctx)));
+        let mut out = self.ctx.run_ui(raw, |ui| app.frame(ui));
+        // Nothing is drawn here, so the texture updates are dropped on purpose.
+        out.textures_delta.clear();
+        self.last = Some(out);
         self.last.as_ref().unwrap()
     }
 
@@ -173,7 +177,11 @@ fn dragging_selects_text_ctrl_c_copies_and_the_page_does_not_move() {
     assert_eq!(h.app.page_rect.unwrap().1, before, "the page moved when text was selected");
     // Ctrl+C (egui turns it into a Copy event) puts the text on the clipboard.
     let out = h.frame_with(vec![Event::Copy], Modifiers::COMMAND);
-    assert_eq!(out.platform_output.copied_text, "Seifertite forms from cristobalite");
+    let copied: Vec<_> = out.platform_output.commands.iter().filter_map(|c| match c {
+        egui::OutputCommand::CopyText(t) => Some(t.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(copied, ["Seifertite forms from cristobalite"]);
     // A click elsewhere clears the selection (once background rendering has settled,
     // so the page is where the click is aimed).
     h.settle();
@@ -188,7 +196,7 @@ fn right_click_menu_selects_all_text_and_highlights() {
     h.open_paper("b.pdf", &["Seifertite forms from cristobalite", "Stishovite occurs in melt veins"]);
     let (_, img) = h.app.page_rect.unwrap();
     h.right_click(img.center());
-    assert!(h.ctx.is_context_menu_open(), "no menu after right-click");
+    assert!(h.ctx.any_popup_open(), "no menu after right-click");
     h.click_text("Select all text on this page", None);
     assert_eq!(selected(&h.app), "Seifertite forms from cristobalite\nStishovite occurs in melt veins");
     // With a selection the menu offers the text actions: highlight it.
@@ -332,6 +340,26 @@ fn floating_toolbar_highlights_and_ctrl_z_undoes() {
     h.frame_with(vec![Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }], Modifiers::COMMAND);
     h.frame();
     assert_eq!(h.app.annotations.iter().filter(|a| a.subtype == "Highlight").count(), 0, "Ctrl+Z did not undo");
+}
+
+#[test]
+fn edits_reuse_the_render_copy_for_undo_and_undo_stays_exact() {
+    let mut h = Harness::new();
+    h.open_paper("u.pdf", &["Undo me"]);
+    let original = h.app.session.as_ref().unwrap().document.objects.clone();
+    let mut states = vec![original.clone()];
+    for angle in [90, 180, 270] {
+        assert!(h.app.spare.is_some(), "after a render the worker's copy is kept for the next edit");
+        h.app.edit(move |d| glyphbind_core::pages::rotate_pages(d, &[1], angle).map(|_| "Rotated".to_string()));
+        h.settle();
+        states.push(h.app.session.as_ref().unwrap().document.objects.clone());
+    }
+    for want in states.iter().rev().skip(1) {
+        h.app.undo();
+        assert_eq!(&h.app.session.as_ref().unwrap().document.objects, want, "undo restores the exact earlier document");
+        h.settle();
+    }
+    assert_eq!(h.app.session.as_ref().unwrap().document.objects, original);
 }
 
 #[test]
@@ -898,7 +926,7 @@ fn marquee_zoom_split_view_and_new_panel_sections() {
             }
             let at = Pos2::new(SCREEN.x - 120.0, 450.0);
             h.move_to(at);
-            h.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -400.0), modifiers: Modifiers::NONE }], Modifiers::NONE);
+            h.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -400.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE }], Modifiers::NONE);
             h.frame();
             found = h.find_text(section, None).is_some();
         }
@@ -975,7 +1003,7 @@ fn presets_copy_pages_between_tabs_and_preview() {
             break;
         }
         h.move_to(Pos2::new(SCREEN.x - 120.0, 450.0));
-        h.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -300.0), modifiers: Modifiers::NONE }], Modifiers::NONE);
+        h.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -300.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE }], Modifiers::NONE);
         // Let the smooth scroll come to rest before aiming.
         for _ in 0..20 {
             h.frame();
@@ -994,9 +1022,7 @@ fn pointer_colours(out: &egui::FullOutput, at: Pos2) -> Vec<egui::Color32> {
         match s {
             egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, at, out)),
             egui::Shape::LineSegment { points, stroke } if points.iter().all(|p| p.distance(at) < 12.0) => {
-                if let egui::epaint::ColorMode::Solid(c) = stroke.color {
-                    out.push(c);
-                }
+                out.push(stroke.color);
             }
             _ => {}
         }

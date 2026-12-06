@@ -13,7 +13,7 @@ pub mod topbar;
 pub mod viewer;
 pub mod workspace;
 
-use egui::{Color32, Context, Key, KeyboardShortcut, Modifiers, RichText, TopBottomPanel, Ui};
+use egui::{Color32, Context, Key, KeyboardShortcut, Modifiers, RichText, Ui};
 use glyphbind_core::stamp::{Anchor, TextStyle};
 
 use crate::actions;
@@ -55,7 +55,7 @@ pub fn primary(ui: &mut Ui, app: &GlyphbindApp, text: &str) -> egui::Response {
 /// A narrow screen (phones, narrow windows): no tool rail or page sidebar, tool panels take the
 /// whole width, the start screen is one column.
 pub fn compact(ctx: &Context) -> bool {
-    ctx.screen_rect().width() < 700.0
+    ctx.content_rect().width() < 700.0
 }
 
 pub fn wide(ui: &mut Ui, text: &str) -> egui::Response {
@@ -302,8 +302,8 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
     }
 }
 
-pub fn statusbar(ctx: &Context, app: &mut GlyphbindApp) {
-    TopBottomPanel::bottom("status_bar").exact_height(26.0).show(ctx, |ui| {
+pub fn statusbar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
+    egui::Panel::bottom("status_bar").exact_size(26.0).show(root, |ui| {
         ui.horizontal_centered(|ui| {
             // The details on the right first, so a long message is shortened instead of drawn
             // over them.

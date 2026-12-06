@@ -6,11 +6,17 @@ license.workspace = true
 
 [features]
 offline-only = ["glyphbind-core/offline-only"]
+# `glyphbind` as a small program that runs the command line inside glyphbind-app (Windows packages).
+launcher = []
 
 [dependencies]
 glyphbind-core = { path = "../glyphbind-core" }
 clap = { workspace = true }
 serde_json = { workspace = true }
+
+[lib]
+name = "glyphbind_cli"
+path = "src/lib.rs"
 
 [[bin]]
 name = "glyphbind"

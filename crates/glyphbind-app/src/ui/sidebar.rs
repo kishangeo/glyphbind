@@ -1,7 +1,7 @@
 //! Left panel: page thumbnails, bookmarks, attachments, comments and search.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
-use egui::{pos2, vec2, Align2, Color32, Context, FontId, Id, Rect, RichText, ScrollArea, Sense, SidePanel, Stroke, Ui};
+use egui::{pos2, vec2, Align2, Color32, Context, FontId, Id, Rect, RichText, ScrollArea, Sense, Stroke, Ui};
 use glyphbind_core::inspect::PageSummary;
 
 use super::{hint, wide};
@@ -111,7 +111,7 @@ pub fn thumb_cell(
     let tex = snapshot.as_ref().and_then(|snap| app.thumbs.get(snap, page, fit * ppp));
     // Prefer the bitmap's own size: the renderer uses the CropBox, which may be
     // smaller than the MediaBox the overview reports.
-    let img_size = tex.map_or(vec2(w_pt, h_pt) * fit, |t| t.size_vec2() / ppp);
+    let img_size = tex.map_or(vec2(w_pt, h_pt) * fit, |t| t.resolution_vec2() / ppp);
     let img = Rect::from_center_size(pos2(cell.center().x, cell.top() + PAD + th / 2.0), img_size);
 
     let selected = page == app.selected_page || app.selection.contains(&page);
@@ -133,7 +133,7 @@ pub fn thumb_cell(
         }
     }
     let border = if selected { Stroke::new(2.5_f32, accent) } else { Stroke::new(1.0_f32, Color32::from_gray(170)) };
-    painter.rect_stroke(img.expand(1.0), 1.0, border);
+    painter.rect_stroke(img.expand(1.0), 1.0, border, egui::StrokeKind::Middle);
     painter.text(
         pos2(cell.center().x, img.bottom() + LABEL_H / 2.0 + 2.0),
         Align2::CENTER_CENTER,
@@ -168,7 +168,7 @@ fn pages_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let Some(overview) = app.overview.clone() else { return };
     // Keep the selected thumbnail in view when the page changes elsewhere
     // (arrow keys, toolbar). Remembers last frame's selection and visible rows.
-    let follow_id = Id::new("thumb_follow");
+    let follow_id = Id::unique("thumb_follow");
     let (last_sel, first_vis, last_vis) = ui.data(|d| d.get_temp::<(u32, usize, usize)>(follow_id)).unwrap_or((0, 0, 0));
     let sel_row = app.selected_page.saturating_sub(1) as usize;
     let mut scroll = ScrollArea::vertical().id_salt("thumbs").auto_shrink(false);
@@ -432,7 +432,7 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
         };
         // The card's width is what is left minus its own margins and border: asking for all
         // the available width inside the frame made the panel grow a little every frame.
-        let frame = egui::Frame::group(ui.style()).rounding(8.0);
+        let frame = egui::Frame::group(ui.style()).corner_radius(8.0);
         // (A row also puts the usual gap between the indent and the card.)
         let gap = ui.spacing().item_spacing.x;
         let card_w = (ui.available_width() - indent - gap - frame.inner_margin.sum().x - frame.outer_margin.sum().x - 2.0 * frame.stroke.width - 1.0).max(60.0);
@@ -460,7 +460,7 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
                     for s in glyphbind_core::annotations::REVIEW_STATES {
                         if ui.button(s).clicked() {
                             set_state = Some((a.page, a.index, s.to_string(), None));
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                 });
@@ -548,7 +548,7 @@ fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         let mut open = None;
         ScrollArea::vertical().id_salt("folder_hits").max_height(260.0).show(ui, |ui| {
             for h in &app.folder_hits {
-                let resp = egui::Frame::group(ui.style()).rounding(8.0).show(ui, |ui| {
+                let resp = egui::Frame::group(ui.style()).corner_radius(8.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(format!("{} · p.{}", h.file.file_name().unwrap_or_default().to_string_lossy(), h.page)).small().strong());
                     ui.label(RichText::new(&h.snippet).small());
@@ -585,7 +585,7 @@ fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let mut go = None;
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for h in &app.search_hits {
-            let resp = egui::Frame::group(ui.style()).rounding(8.0).show(ui, |ui| {
+            let resp = egui::Frame::group(ui.style()).corner_radius(8.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(format!("Page {}", h.page)).small().strong());
                 ui.label(RichText::new(&h.snippet).small());
@@ -605,14 +605,14 @@ const PHONE_PAGES: &str = "phone_page_panel";
 
 /// Narrow screens: is the page panel (pages, bookmarks, search results…) open over the page?
 pub fn phone_pages(ctx: &Context) -> bool {
-    super::compact(ctx) && ctx.data(|d| d.get_temp(Id::new(PHONE_PAGES))).unwrap_or(false)
+    super::compact(ctx) && ctx.data(|d| d.get_temp(Id::unique(PHONE_PAGES))).unwrap_or(false)
 }
 
 pub fn set_phone_pages(ctx: &Context, open: bool) {
-    ctx.data_mut(|d| d.insert_temp(Id::new(PHONE_PAGES), open));
+    ctx.data_mut(|d| d.insert_temp(Id::unique(PHONE_PAGES), open));
 }
 
-pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     if super::compact(ctx) {
         // No room beside the page: the panel covers it while open, and closes when a page is
         // chosen in it.
@@ -620,7 +620,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
             return;
         }
         let page = app.selected_page;
-        SidePanel::left("page_sidebar_phone").exact_width(ctx.screen_rect().width()).resizable(false).show(ctx, |ui| panel(ui, ctx, app));
+        egui::Panel::left("page_sidebar_phone").exact_size(ctx.content_rect().width()).resizable(false).show(root, |ui| panel(ui, ctx, app));
         if app.selected_page != page || !app.show_left {
             app.show_left = true;
             set_phone_pages(ctx, false);
@@ -633,7 +633,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     }
     // Collapsed: a thin strip on the left edge with a button to open the panel again.
     if !app.show_left {
-        SidePanel::left("page_sidebar_collapsed").exact_width(26.0).resizable(false).show(ctx, |ui| {
+        egui::Panel::left("page_sidebar_collapsed").exact_size(26.0).resizable(false).show(root, |ui| {
             ui.add_space(6.0);
             if ui.add(egui::Button::new(RichText::new("»").size(16.0)).frame(false)).on_hover_text("Show the page panel (thumbnails, bookmarks, comments, search)").clicked() {
                 app.show_left = true;
@@ -641,7 +641,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
         });
         return;
     }
-    SidePanel::left("page_sidebar").resizable(true).default_width(CELL_W + 40.0).min_width(CELL_W + 24.0).show(ctx, |ui| panel(ui, ctx, app));
+    egui::Panel::left("page_sidebar").resizable(true).default_size(CELL_W + 40.0).min_size(CELL_W + 24.0).show(root, |ui| panel(ui, ctx, app));
 }
 
 /// The page panel's tabs and the chosen tab.
@@ -805,7 +805,7 @@ fn thumb_menu(ui: &mut Ui, app: &mut GlyphbindApp, info: &PageSummary) {
         close = true;
     }
     if close {
-        ui.close_menu();
+        ui.close();
     }
 }
 
