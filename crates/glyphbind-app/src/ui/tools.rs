@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use egui::{Context, RichText, ScrollArea, SidePanel, Ui};
+use egui::{Context, RichText, ScrollArea, Ui};
 use glyphbind_core::forms::{set_field_value, FieldKind};
 use glyphbind_core::inspect::update_metadata;
 use glyphbind_core::pages::{self, parse_page_ranges};
@@ -21,19 +21,19 @@ use crate::theme;
 /// brings it back). Remembered per frame in egui's memory, reset when the tool changes.
 const PANEL_HIDDEN: &str = "tool_panel_hidden";
 
-pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     if app.tool == Tool::View || super::sidebar::phone_pages(ctx) {
         return;
     }
     if super::compact(ctx) {
-        let key = egui::Id::new(PANEL_HIDDEN);
+        let key = egui::Id::unique(PANEL_HIDDEN);
         let (hidden, for_tool): (bool, Option<Tool>) = ctx.data(|d| d.get_temp(key)).unwrap_or((false, None));
         let hidden = hidden && for_tool == Some(app.tool);
         if hidden {
             // A button over the page's bottom-right corner opens the panel again.
-            let free = ctx.available_rect();
-            egui::Area::new(egui::Id::new("tool_panel_reopen")).fixed_pos(free.right_bottom() - egui::vec2(16.0, 16.0)).pivot(egui::Align2::RIGHT_BOTTOM).order(egui::Order::Foreground).show(ctx, |ui| {
-                let b = egui::Button::new(RichText::new(format!("{}  {}", app.tool.icon(), app.tool.label())).size(16.0).color(egui::Color32::WHITE)).fill(theme::accent(app.dark)).rounding(22.0).min_size(egui::vec2(0.0, 44.0));
+            let free = root.available_rect_before_wrap();
+            egui::Area::new(egui::Id::unique("tool_panel_reopen")).fixed_pos(free.right_bottom() - egui::vec2(16.0, 16.0)).pivot(egui::Align2::RIGHT_BOTTOM).order(egui::Order::Foreground).show(ctx, |ui| {
+                let b = egui::Button::new(RichText::new(format!("{}  {}", app.tool.icon(), app.tool.label())).size(16.0).color(egui::Color32::WHITE)).fill(theme::accent(app.dark)).corner_radius(22.0).min_size(egui::vec2(0.0, 44.0));
                 if ui.add(b).on_hover_text("Show the tool panel").clicked() {
                     ctx.data_mut(|d| d.insert_temp(key, (false, Some(app.tool))));
                 }
@@ -42,16 +42,23 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
         }
     }
     // Never more than about half the window, whatever a panel's contents ask for.
-    let max_w = (ctx.screen_rect().width() * 0.5).max(320.0);
-    // Narrow screens: the panel covers the page (the close button returns to it).
-    let panel = if super::compact(ctx) {
-        let w = ctx.screen_rect().width();
-        SidePanel::right("tool_panel").resizable(false).exact_width(w)
+    let max_w = (ctx.content_rect().width() * 0.5).max(320.0);
+    // Narrow screens: a sheet along the bottom, so the page stays in sight above it; drag its top
+    // edge to make it taller or shorter.
+    let phone = super::compact(ctx);
+    let panel = if phone {
+        let h = root.available_height();
+        egui::Panel::bottom("tool_sheet").resizable(true).default_size(h * 0.55).min_size(140.0).max_size((h - 120.0).max(160.0))
     } else {
-        SidePanel::right("tool_panel").resizable(true).default_width(320.0).min_width(280.0).max_width(max_w)
+        egui::Panel::right("tool_panel").resizable(true).default_size(320.0).min_size(280.0).max_size(max_w)
     };
     let click_tool = app.click_tool;
-    panel.show(ctx, |ui| {
+    panel.show(root, |ui| {
+        if phone {
+            // The grab handle of the sheet.
+            let top = ui.max_rect().center_top();
+            ui.painter().rect_filled(egui::Rect::from_center_size(top + egui::vec2(0.0, 6.0), egui::vec2(36.0, 4.0)), 2.0, ui.visuals().weak_text_color());
+        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(app.tool.icon()).size(20.0).color(theme::accent(app.dark)));
@@ -64,7 +71,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                 // Narrow screens: slide the panel away to see (and use) the page.
                 if super::compact(ui.ctx()) && ui.button("Show page").on_hover_text("Show the page; the tool stays on").clicked() {
                     let tool = app.tool;
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(PANEL_HIDDEN), (true, Some(tool))));
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(PANEL_HIDDEN), (true, Some(tool))));
                 }
             });
         });
@@ -98,7 +105,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     // chosen: show the page to use it on.
     if super::compact(ctx) && app.click_tool != click_tool && app.click_tool != ClickTool::None {
         let tool = app.tool;
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(PANEL_HIDDEN), (true, Some(tool))));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(PANEL_HIDDEN), (true, Some(tool))));
     }
 }
 
@@ -198,7 +205,7 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
             app.edit(|d| pages::insert_document(d, other, cur).map(|k| format!("Inserted {k} page(s) after page {cur}")));
         });
     }
-    if wide(ui, "⇄ Replace pages with a file…").on_hover_text("Replaces the selected range (first to last selected page)").clicked() {
+    if wide(ui, "↔ Replace pages with a file…").on_hover_text("Replaces the selected range (first to last selected page)").clicked() {
         let (a, b) = (*targets.first().unwrap_or(&1), *targets.last().unwrap_or(&1));
         pick_pdf(app, "Replace the selected pages with", move |app, other| {
             app.edit(|d| pages::replace_pages(d, a, b, other).map(|k| format!("Replaced pages {a}-{b} with {k} page(s)")));
@@ -831,7 +838,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
         });
         use glyphbind_core::media::ImageTurn;
         ui.columns(4, |c| {
-            for (i, (turn, label, tip)) in [(ImageTurn::FlipHorizontal, "⇔", "Flip horizontally"), (ImageTurn::FlipVertical, "⇕", "Flip vertically"), (ImageTurn::CounterClockwise, "⟲", "Rotate counter-clockwise"), (ImageTurn::Clockwise, "⟳", "Rotate clockwise")].into_iter().enumerate() {
+            for (i, (turn, label, tip)) in [(ImageTurn::FlipHorizontal, "⇔", "Flip horizontally"), (ImageTurn::FlipVertical, "↕", "Flip vertically"), (ImageTurn::CounterClockwise, "⟲", "Rotate counter-clockwise"), (ImageTurn::Clockwise, "⟳", "Rotate clockwise")].into_iter().enumerate() {
                 if wide(&mut c[i], label).on_hover_text(tip).clicked() {
                     app.edit(|d| glyphbind_core::media::turn_image(d, page, op, turn).map(|_| format!("{tip}: done")));
                     app.image_sel = None;
@@ -1184,15 +1191,15 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
     ui.columns(2, |c| {
         click_tool_button(&mut c[0], app, ClickTool::Ink, "✒ Pencil");
         click_tool_button(&mut c[1], app, ClickTool::EraseInk, "⌫ Pencil eraser");
-        click_tool_button(&mut c[0], app, ClickTool::Rectangle, "▭ Rectangle");
+        click_tool_button(&mut c[0], app, ClickTool::Rectangle, "□ Rectangle");
         click_tool_button(&mut c[0], app, ClickTool::Ellipse, "○ Ellipse");
-        click_tool_button(&mut c[1], app, ClickTool::Line, "╱ Line");
-        click_tool_button(&mut c[0], app, ClickTool::Arrow, "➚ Arrow");
+        click_tool_button(&mut c[1], app, ClickTool::Line, "⁄ Line");
+        click_tool_button(&mut c[0], app, ClickTool::Arrow, "↗ Arrow");
         click_tool_button(&mut c[1], app, ClickTool::Polygon, "⬟ Polygon");
         click_tool_button(&mut c[0], app, ClickTool::PolyLine, "〰 Polyline");
         click_tool_button(&mut c[1], app, ClickTool::Caret, "^ Insert mark");
         click_tool_button(&mut c[0], app, ClickTool::Cloud, "☁ Cloud");
-        click_tool_button(&mut c[1], app, ClickTool::Callout, "➚ Callout");
+        click_tool_button(&mut c[1], app, ClickTool::Callout, "↗ Callout");
     });
     ui.horizontal(|ui| {
         ui.label("Line width");
@@ -1309,23 +1316,23 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
     ui.add(egui::TextEdit::singleline(&mut app.field_name).hint_text("Field name").desired_width(f32::INFINITY));
     ui.columns(2, |c| {
-        click_tool_button(&mut c[0], app, ClickTool::TextField, "▭ Text field");
+        click_tool_button(&mut c[0], app, ClickTool::TextField, "□ Text field");
         click_tool_button(&mut c[1], app, ClickTool::CheckBox, "☑ Check box");
     });
     ui.columns(2, |c| {
         click_tool_button(&mut c[0], app, ClickTool::DateField, "📅 Date field");
         click_tool_button(&mut c[1], app, ClickTool::ImageField, "🖼 Image field");
     });
-    click_tool_button(ui, app, ClickTool::SignatureField, "✍ Signature field (to sign later)");
+    click_tool_button(ui, app, ClickTool::SignatureField, "✏ Signature field (to sign later)");
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut app.choice_options).hint_text("Options, comma separated").desired_width(170.0));
     });
-    click_tool_button(ui, app, ClickTool::Choice, "▾ Drop-down list");
+    click_tool_button(ui, app, ClickTool::Choice, "⏷ Drop-down list");
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut app.radio_group).hint_text("Group").desired_width(80.0));
         ui.add(egui::TextEdit::singleline(&mut app.radio_value).hint_text("Value").desired_width(80.0));
     });
-    click_tool_button(ui, app, ClickTool::Radio, "◉ Radio button");
+    click_tool_button(ui, app, ClickTool::Radio, "● Radio button");
     ui.add(egui::TextEdit::singleline(&mut app.barcode_text).hint_text("Barcode text (empty = the form's data)").desired_width(f32::INFINITY));
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("barcode_kind").selected_text(glyphbind_core::barcode::Symbology::ALL[app.barcode_kind].label()).show_ui(ui, |ui| {
@@ -1334,13 +1341,13 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         });
     });
-    click_tool_button(ui, app, ClickTool::Barcode, "▦ Barcode field");
+    click_tool_button(ui, app, ClickTool::Barcode, "⊞ Barcode field");
     hint(ui, app, "With no text, the code holds every field's name and value and is redrawn as the form is filled, so returned paper copies can be scanned back.");
 
     if !app.fields.is_empty() {
         ui.checkbox(&mut app.highlight_fields, "Highlight fields").on_hover_text("Tints every form field; required ones are outlined in red");
     }
-    if !app.fields.is_empty() && wide(ui, "🧹 Clear form").on_hover_text("Every field back to its default value, or empty").clicked() {
+    if !app.fields.is_empty() && wide(ui, "✨ Clear form").on_hover_text("Every field back to its default value, or empty").clicked() {
         app.edit(|d| glyphbind_core::forms::clear_form(d).map(|n| format!("Cleared {n} field(s)")));
     }
     field_properties(ui, app);
@@ -1864,7 +1871,7 @@ fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 let n = doc.get_pages().len() as u32;
                 let mut out = String::new();
                 for p in 1..=n {
-                    out.push_str(&format!("──── Page {p} ────\n"));
+                    out.push_str(&format!("———— Page {p} ————\n"));
                     out.push_str(&glyphbind_core::inspect::extract_page_text(&doc, p));
                     out.push('\n');
                 }
@@ -2040,7 +2047,7 @@ fn export_pptx(ctx: &Context, app: &mut GlyphbindApp) {
 fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
     hint(ui, app, "Redaction deletes the text and images under the marked areas from the file itself — it cannot be recovered from the saved PDF. Vector drawings stay under the box.");
     section(ui, "Mark");
-    click_tool_button(ui, app, ClickTool::Redact, "⬚ Mark an area");
+    click_tool_button(ui, app, ClickTool::Redact, "▢ Mark an area");
     click_tool_button(ui, app, ClickTool::SelectText, "🔡 Select text, then “Mark for redaction”");
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut app.search_query).hint_text("Word or phrase").desired_width(150.0));
@@ -2229,7 +2236,7 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if let Some((i, tex)) = &app.visual_shown {
             hint(ui, app, &format!("Page {}: changes in red", app.visual[*i].0));
             let w = ui.available_width();
-            let size = tex.size_vec2() * (w / tex.size_vec2().x);
+            let size = tex.resolution_vec2() * (w / tex.resolution_vec2().x);
             ui.image((tex.id(), size));
         }
     }
@@ -2517,7 +2524,7 @@ fn reference_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             }
         });
         let cited = w.cite(style);
-        egui::Frame::none().fill(ui.visuals().faint_bg_color).rounding(6.0).inner_margin(8.0).show(ui, |ui| {
+        egui::Frame::NONE.fill(ui.visuals().faint_bg_color).corner_radius(6.0).inner_margin(8.0).show(ui, |ui| {
             ui.add(egui::Label::new(cited.clone()).wrap().selectable(true));
         });
         ui.horizontal_wrapped(|ui| {
@@ -2844,7 +2851,7 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
                 ui.ctx().copy_text(digitize_csv(&x, &y, &p[4..], ("x", "y")));
                 app.status_message = format!("Copied {} point(s) as CSV", p.len() - 4);
             }
-            if ui.add_enabled(n > 0, egui::Button::new("↶ Undo point")).clicked() {
+            if ui.add_enabled(n > 0, egui::Button::new("↺ Undo point")).clicked() {
                 app.digitize_pts.pop();
             }
             if ui.add_enabled(n > 0, egui::Button::new("Clear")).clicked() {
@@ -2863,7 +2870,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         let ok = parse_length(&app.calib_text).is_some();
         ui.add(egui::TextEdit::singleline(&mut app.calib_text).desired_width(80.0).text_color_opt((!ok).then_some(theme::DANGER))).on_hover_text("Length written on the scale bar, e.g. 50 µm, 0.5 mm, 200 nm");
         let on = app.click_tool == ClickTool::Calibrate;
-        if ui.add_enabled(ok, egui::SelectableLabel::new(on, "📐 Calibrate")).on_hover_text("Then drag along the scale bar on the page").clicked() {
+        if ui.add_enabled(ok, egui::Button::selectable(on, "📐 Calibrate")).on_hover_text("Then drag along the scale bar on the page").clicked() {
             app.click_tool = if on { ClickTool::None } else { ClickTool::Calibrate };
         }
     });
@@ -3102,7 +3109,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let mut trust_now = None;
     let mut view = None;
     for (si, s) in app.sig_status.iter().enumerate() {
-        egui::Frame::group(ui.style()).rounding(8.0).show(ui, |ui| {
+        egui::Frame::group(ui.style()).corner_radius(8.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let ok = s.ok();
             ui.colored_label(if ok { theme::OK } else { theme::DANGER }, if ok { "✔ Valid signature" } else { "✖ Signature not valid" });
@@ -3185,7 +3192,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     if !empty.is_empty() {
         section(ui, "Empty signature fields");
         for n in empty {
-            if wide(ui, &format!("✍ Sign \"{n}\"")).on_hover_text("Signs with your digital ID in this field").clicked() {
+            if wide(ui, &format!("✏ Sign \"{n}\"")).on_hover_text("Signs with your digital ID in this field").clicked() {
                 app.sig_field = Some(n);
                 actions::sign_digitally(app, 1, None);
             }
@@ -3415,7 +3422,7 @@ fn profile_picker(ui: &mut Ui, app: &mut GlyphbindApp, id: &str) -> Vec<(String,
     } else {
         app.profile_index = app.profile_index.min(profiles.len() - 1);
         if let Some(i) = profiles.iter().position(|p| p.0.contains("FOGRA39")) {
-            if app.profile_index == 0 && i != 0 && !ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("profile_picked")).unwrap_or(false)) {
+            if app.profile_index == 0 && i != 0 && !ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::unique("profile_picked")).unwrap_or(false)) {
                 app.profile_index = i;
             }
         }
@@ -3423,7 +3430,7 @@ fn profile_picker(ui: &mut Ui, app: &mut GlyphbindApp, id: &str) -> Vec<(String,
             for (i, p) in profiles.iter().enumerate() {
                 if ui.selectable_label(i == app.profile_index, &p.0).clicked() {
                     app.profile_index = i;
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("profile_picked"), true));
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("profile_picked"), true));
                 }
             }
         });
@@ -3446,7 +3453,7 @@ fn chosen_profile(app: &mut GlyphbindApp, profiles: &[(String, std::path::PathBu
 
 fn production(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     use glyphbind_core::pixels::{ink_coverage, separation, Plate};
-    if wide(ui, "◐ Convert document to grayscale").on_hover_text("Text, drawings and images become shades of gray (e.g. for black-only printing)").clicked() {
+    if wide(ui, "◑ Convert document to grayscale").on_hover_text("Text, drawings and images become shades of gray (e.g. for black-only printing)").clicked() {
         app.edit(|d| glyphbind_core::colour::convert_to_grayscale(d).map(|r| format!("Converted to grayscale: {} content stream(s), {} image(s), {} gradient(s)", r.streams, r.images, r.gradients)));
     }
     egui::CollapsingHeader::new(RichText::new("Set page boxes").strong()).id_salt("page_boxes").show(ui, |ui| {
@@ -3540,7 +3547,7 @@ fn production(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new(RichText::new("Fix hairlines").strong()).show(ui, |ui| {
         hint(ui, app, "Lines thinner than this (and zero-width lines, which print as thin as the device can) may vanish on a press; they are thickened to it.");
         ui.add(egui::Slider::new(&mut app.hairline_min, 0.1..=1.0).suffix(" pt").text("Thinnest line"));
-        if wide(ui, "━ Fix hairlines").clicked() {
+        if wide(ui, "— Fix hairlines").clicked() {
             let min = app.hairline_min;
             app.edit(|d| glyphbind_core::production::fix_hairlines(d, min).map(|n| if n == 0 { format!("No line is thinner than {min:.2} pt") } else { format!("Thickened {n} line width(s) to {min:.2} pt") }));
         }
@@ -3593,7 +3600,7 @@ fn production(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         ui.end_row();
     });
     let w = ui.available_width();
-    let size = tex.size_vec2() * (w / tex.size_vec2().x);
+    let size = tex.resolution_vec2() * (w / tex.resolution_vec2().x);
     ui.image((tex.id(), size));
     super::more::production(ui, app);
 }
@@ -3759,7 +3766,7 @@ fn badge(ui: &mut Ui, sev: Severity) {
         Severity::Warning => ("WARN", theme::WARN),
         Severity::Error => ("FAIL", theme::DANGER),
     };
-    egui::Frame::none().fill(color.gamma_multiply(0.18)).rounding(4.0).inner_margin(egui::Margin::symmetric(5.0, 1.0)).show(ui, |ui| {
+    egui::Frame::NONE.fill(color.gamma_multiply(0.18)).corner_radius(4.0).inner_margin(egui::Margin::symmetric(5, 1)).show(ui, |ui| {
         ui.label(RichText::new(text).small().strong().color(color));
     });
 }
@@ -4125,7 +4132,7 @@ fn spelling(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
     let mut action: Option<(usize, u8, String)> = None; // (result, 0 = go / 1 = correct / 2 = add / 3 = ignore, text)
     for (i, m) in app.spell_results.iter().enumerate().take(200) {
-        egui::Frame::group(ui.style()).rounding(6.0).show(ui, |ui| {
+        egui::Frame::group(ui.style()).corner_radius(6.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let place = match &m.place {
@@ -4296,7 +4303,7 @@ fn policies_section(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
         let mut act: Option<(Policy, bool)> = None; // (policy, true = apply / false = delete)
         for p in &policies {
-            egui::Frame::group(ui.style()).rounding(6.0).show(ui, |ui| {
+            egui::Frame::group(ui.style()).corner_radius(6.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&p.name).strong());
@@ -4395,7 +4402,7 @@ fn preflight_profiles(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
     let Some(mut edit) = app.profile_edit.take() else { return };
     let mut keep = true;
-    egui::Frame::group(ui.style()).rounding(6.0).show(ui, |ui| {
+    egui::Frame::group(ui.style()).corner_radius(6.0).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label("Name");
             ui.text_edit_singleline(&mut edit.name);
@@ -4560,7 +4567,7 @@ fn tags_panel(ui: &mut Ui, app: &mut GlyphbindApp) {
             });
         });
         let on = app.click_tool == ClickTool::ReadingOrder;
-        if ui.selectable_label(on, "▭ Draw boxes in reading order").on_hover_text("Each box's content becomes one tag of that type, after the existing ones (Artifact: decoration screen readers skip)").clicked() {
+        if ui.selectable_label(on, "□ Draw boxes in reading order").on_hover_text("Each box's content becomes one tag of that type, after the existing ones (Artifact: decoration screen readers skip)").clicked() {
             app.click_tool = if on { ClickTool::None } else { ClickTool::ReadingOrder };
         }
         let Some(s) = &app.session else { return };

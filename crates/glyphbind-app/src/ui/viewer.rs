@@ -52,7 +52,7 @@ fn banner(ui: &mut Ui, app: &mut GlyphbindApp) {
     if app.click_tool == ClickTool::None {
         return;
     }
-    egui::Frame::none().fill(theme::accent(app.dark)).inner_margin(egui::Margin::symmetric(12.0, 6.0)).show(ui, |ui| {
+    egui::Frame::NONE.fill(theme::accent(app.dark)).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("✚  {}", app.click_tool.prompt())).color(Color32::WHITE).strong());
@@ -132,7 +132,7 @@ pub fn signature_bar(ui: &mut Ui, app: &GlyphbindApp) {
         let why = app.sig_status.iter().filter(|s| !s.ok()).filter_map(|s| s.problem.clone().or_else(|| Some("changes were made after signing".to_string()))).next().unwrap_or_default();
         (theme::DANGER, format!("⚠ Signature problem: {why}"))
     };
-    egui::Frame::none().fill(fill.gamma_multiply(0.85)).inner_margin(egui::Margin::symmetric(12.0, 5.0)).show(ui, |ui| {
+    egui::Frame::NONE.fill(fill.gamma_multiply(0.85)).inner_margin(egui::Margin::symmetric(12, 5)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(text).color(Color32::WHITE).strong());
     });
@@ -315,7 +315,7 @@ fn selection_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
     let chars = sel.lines.iter().map(|l| l.text.chars().count()).sum::<usize>();
     let anchor = ui.max_rect().center_top() + vec2(0.0, 10.0);
     let mut action = None;
-    egui::Area::new(Id::new("selection_toolbar")).order(egui::Order::Foreground).fixed_pos(anchor).pivot(Align2::CENTER_TOP).show(ui.ctx(), |ui| {
+    egui::Area::new(Id::unique("selection_toolbar")).order(egui::Order::Foreground).fixed_pos(anchor).pivot(Align2::CENTER_TOP).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{chars} chars")).small().color(theme::muted(app.dark)));
@@ -329,7 +329,7 @@ fn selection_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
                     ("🔍", SelAction::Search, "Find this text in the document"),
                     ("📖", SelAction::LookUp, "Look up the word (Wiktionary, in your browser)"),
                     ("M↓", SelAction::CopyMarkdown, "Copy as Markdown (a quote with its source)"),
-                    ("❝", SelAction::Cite, "Copy the quote with a citation (author, year, page)"),
+                    ("“", SelAction::Cite, "Copy the quote with a citation (author, year, page)"),
                     ("📚", SelAction::SearchLibrary, "Find this text in your Library of PDFs"),
                     ("⬛", SelAction::Redact, "Mark for redaction"),
                 ] {
@@ -385,17 +385,17 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
         ] {
             if ui.button(label).clicked() {
                 sel_action = Some(a);
-                ui.close_menu();
+                ui.close();
             }
         }
         if ui.button("M↓  Copy with formatting (Markdown)").clicked() {
             sel_action = Some(SelAction::CopyMarkdown);
-            ui.close_menu();
+            ui.close();
         }
         if ui.button("✏  Edit text…").clicked() {
             app.replace_open = true;
             app.settings.selection_toolbar = Some(true);
-            ui.close_menu();
+            ui.close();
         }
         if ui.button("📤  Export selection as…").clicked() {
             let text = app.text_selection.as_ref().map(|s| s.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("
@@ -406,33 +406,33 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
                     Err(e) => format!("⚠ {e}"),
                 };
             }
-            ui.close_menu();
+            ui.close();
         }
         if ui.button("🔖  Add bookmark").clicked() {
             let title: String = app.text_selection.as_ref().map(|s| s.lines.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ")).unwrap_or_default().chars().take(80).collect();
             app.edit(|d| glyphbind_core::outline::add_bookmark(d, &title, page).map(|_| format!("Added bookmark \"{title}\"")));
-            ui.close_menu();
+            ui.close();
         }
         if ui.button("🔗  Create link…").on_hover_text("Then drag over the area the link covers").clicked() {
             app.click_tool = ClickTool::Link;
-            ui.close_menu();
+            ui.close();
         }
         let word: String = app.text_selection.as_ref().and_then(|s| s.lines.first()).and_then(|l| l.text.split_whitespace().next()).unwrap_or("").chars().filter(|c| c.is_alphanumeric() || *c == '-').take(30).collect();
         if !word.is_empty() && ui.button(format!("📖  Look up \"{word}\"")).clicked() {
             sel_action = Some(SelAction::LookUp);
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
     } else {
         if ui.button("🔖  Add bookmark").clicked() {
             let title = format!("Page {}", app.page_label(page));
             app.edit(|d| glyphbind_core::outline::add_bookmark(d, &title, page).map(|_| format!("Added bookmark \"{title}\"")));
-            ui.close_menu();
+            ui.close();
         }
         for (label, t) in [("🔤  Add text", ClickTool::AddText), ("🖼  Add image…", ClickTool::Image)] {
             if ui.button(label).clicked() {
                 app.click_tool = t;
-                ui.close_menu();
+                ui.close();
             }
         }
         ui.separator();
@@ -440,42 +440,42 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
     if ui.button("🔡  Select all text on this page").clicked() {
         let lines = glyphbind_core::text::reading_lines(&app.glyphs(page));
         app.text_selection = (!lines.is_empty()).then_some(TextSelection { page, lines });
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("📄  Copy all text on this page").clicked() {
         if let Some(s) = &app.session {
             ui.ctx().copy_text(glyphbind_core::text::page_text(&s.document, page));
             app.status_message = format!("Copied the text of page {page}.");
         }
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("📝  Add a sticky note here").clicked() {
         let author = app.author.clone();
         app.edit(|d| ann::add_note(d, page, at.0, at.1, "", &author).map(|_| format!("Added a note on page {page} — type it in the Comment panel")));
-        ui.close_menu();
+        ui.close();
     }
     ui.separator();
     if ui.button("➕  Zoom in").clicked() {
         zoom_by(app, super::ZOOM_STEP);
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("➖  Zoom out").clicked() {
         zoom_by(app, 1.0 / super::ZOOM_STEP);
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("↔  Fit width").clicked() {
         app.fit_width = true;
         app.fit_page = false;
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("↻  Rotate this page").clicked() {
         app.edit(|d| glyphbind_core::pages::rotate_page(d, page, 90).map(|_| format!("Rotated page {page}")));
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("📏  Measure").clicked() {
         app.tool = crate::state::Tool::Measure;
         app.click_tool = ClickTool::Measure;
-        ui.close_menu();
+        ui.close();
     }
     let night = crate::render_worker::NIGHT.load(std::sync::atomic::Ordering::Relaxed);
     if ui.button(if night { "🌙  Night reading ✔" } else { "🌙  Night reading" }).clicked() {
@@ -484,20 +484,20 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
         app.strip.reset();
         app.settings.night = !night;
         app.settings.save();
-        ui.close_menu();
+        ui.close();
     }
     ui.separator();
     if ui.button("🖶  Print…").clicked() {
         crate::actions::print(app, ui.ctx());
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("🔍  Find").clicked() {
         super::commands::run(ui.ctx(), app, "find");
-        ui.close_menu();
+        ui.close();
     }
     if ui.button("🔬  Document properties…").clicked() {
         app.tool = crate::state::Tool::Inspect;
-        ui.close_menu();
+        ui.close();
     }
     ui.separator();
     let mut floating = app.settings.selection_toolbar.unwrap_or(true);
@@ -602,7 +602,7 @@ pub fn mark_stroke(light: bool) -> Color32 {
 fn draw_pointer(ctx: &egui::Context, page: u32, img: Rect, at: Pos2, ibeam: bool) {
     let light = light_at(page, frac(img, at));
     let (ink, halo) = if light { (Color32::from_rgb(10, 10, 10), Color32::from_rgba_unmultiplied(255, 255, 255, 210)) } else { (Color32::WHITE, Color32::from_rgba_unmultiplied(0, 0, 0, 210)) };
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("glyphbind_pointer")));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("glyphbind_pointer")));
     let segs: Vec<[Pos2; 2]> = if ibeam {
         let (h, s) = (9.0, 3.5);
         vec![
@@ -637,11 +637,11 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
             for b in boxes {
                 if let Some(sr) = user_rect(app, page, b, img) {
                     ui.painter().rect_filled(sr, 0.0, Color32::from_rgba_unmultiplied(220, 38, 38, 50));
-                    ui.painter().rect_stroke(sr, 0.0, red);
+                    ui.painter().rect_stroke(sr, 0.0, red, egui::StrokeKind::Middle);
                 }
             }
             if other {
-                ui.painter().rect_stroke(img.shrink(2.0), 0.0, red);
+                ui.painter().rect_stroke(img.shrink(2.0), 0.0, red, egui::StrokeKind::Middle);
             }
         }
     }
@@ -650,7 +650,7 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
         if p == page {
             if let Some(sr) = user_rect(app, page, r, img) {
                 let c = Color32::from_rgb(124, 58, 237);
-                ui.painter().rect_stroke(sr, 0.0, Stroke::new(1.5_f32, c));
+                ui.painter().rect_stroke(sr, 0.0, Stroke::new(1.5_f32, c), egui::StrokeKind::Middle);
                 ui.painter().text(sr.left_top() + vec2(4.0, 2.0), egui::Align2::LEFT_TOP, format!("{}", i + 1), FontId::proportional(14.0), c);
             }
         }
@@ -700,7 +700,7 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
     if let Some((p, b, at)) = app.cite_flash {
         if p == page && at.elapsed().as_secs_f32() < 3.0 {
             if let Some(r) = user_rect(app, page, [b[0] - 3.0, b[1] - 3.0, b[2] + 3.0, b[3] + 3.0], img) {
-                ui.painter().rect_stroke(r, 3.0, Stroke::new(2.5_f32, theme::accent(app.dark)));
+                ui.painter().rect_stroke(r, 3.0, Stroke::new(2.5_f32, theme::accent(app.dark)), egui::StrokeKind::Middle);
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
             }
         }
@@ -730,7 +730,7 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
     for (p, r) in &app.redaction_marks {
         if *p == page {
             if let Some(sr) = user_rect(app, page, *r, img) {
-                painter.rect(sr, 0.0, Color32::from_rgba_unmultiplied(220, 38, 38, 50), Stroke::new(1.5_f32, theme::DANGER));
+                painter.rect(sr, 0.0, Color32::from_rgba_unmultiplied(220, 38, 38, 50), Stroke::new(1.5_f32, theme::DANGER), egui::StrokeKind::Middle);
             }
         }
     }
@@ -741,7 +741,7 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
             if let Some(sr) = user_rect(app, page, r, img) {
                 painter.rect_filled(sr, 0.0, Color32::from_rgba_unmultiplied(80, 130, 255, 45));
                 if required {
-                    painter.rect_stroke(sr, 0.0, Stroke::new(1.5_f32, Color32::from_rgb(220, 38, 38)));
+                    painter.rect_stroke(sr, 0.0, Stroke::new(1.5_f32, Color32::from_rgb(220, 38, 38)), egui::StrokeKind::Middle);
                 }
             }
         }
@@ -757,7 +757,7 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
                 _ => Color32::BLACK,
             };
             if let Some(sr) = user_rect(app, page, r, img) {
-                painter.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, c));
+                painter.rect_stroke(sr, 0.0, Stroke::new(1.0_f32, c), egui::StrokeKind::Middle);
                 painter.text(sr.left_top() + vec2(3.0, 2.0), egui::Align2::LEFT_TOP, name.trim_end_matches("Box"), FontId::proportional(10.0), c);
             }
         }
@@ -770,7 +770,7 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
             let to = |pt: (f64, f64)| glyphbind_core::stamp::page_user_to_frac(doc, page, pt.0, pt.1).ok().map(|f| screen(img, f));
             if let (Some(a), Some(e)) = (to(b.start), to(b.end)) {
                 let col = Color32::from_rgb(16, 185, 129);
-                painter.rect_stroke(Rect::from_two_pos(a, e).expand2(vec2(3.0, 6.0)), 2.0, Stroke::new(2.0_f32, col));
+                painter.rect_stroke(Rect::from_two_pos(a, e).expand2(vec2(3.0, 6.0)), 2.0, Stroke::new(2.0_f32, col), egui::StrokeKind::Middle);
                 let galley = painter.layout_no_wrap(text.clone(), FontId::proportional(12.0), Color32::WHITE);
                 let r = Rect::from_min_size(pos2(a.x.min(e.x), a.y.min(e.y) - 10.0 - galley.size().y), galley.size() + vec2(8.0, 4.0));
                 painter.rect_filled(r, 3.0, col);
@@ -801,7 +801,7 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
     }
     if let Some(r) = image_handle(app, page, img) {
         let accent = theme::accent(app.dark);
-        painter.rect_stroke(r, 0.0, Stroke::new(2.0_f32, accent));
+        painter.rect_stroke(r, 0.0, Stroke::new(2.0_f32, accent), egui::StrokeKind::Middle);
         painter.rect_filled(Rect::from_center_size(r.right_bottom(), vec2(10.0, 10.0)), 2.0, accent);
     }
     if app.poly_page == page && !app.poly_points.is_empty() {
@@ -845,21 +845,21 @@ fn drag_preview(ui: &Ui, app: &GlyphbindApp, img: Rect, from: Frac, to: Pos2) {
             painter.rect_filled(Rect::from_two_pos(a, b), 0.0, c.gamma_multiply(0.35));
         }
         ClickTool::Redact => {
-            painter.rect(Rect::from_two_pos(a, b), 0.0, Color32::from_rgba_unmultiplied(220, 38, 38, 50), Stroke::new(1.5_f32, theme::DANGER));
+            painter.rect(Rect::from_two_pos(a, b), 0.0, Color32::from_rgba_unmultiplied(220, 38, 38, 50), Stroke::new(1.5_f32, theme::DANGER), egui::StrokeKind::Middle);
         }
         ClickTool::Rectangle => {
-            painter.rect_stroke(Rect::from_two_pos(a, b), 0.0, Stroke::new(2.0_f32, c));
+            painter.rect_stroke(Rect::from_two_pos(a, b), 0.0, Stroke::new(2.0_f32, c), egui::StrokeKind::Middle);
         }
         ClickTool::SelectText | ClickTool::None => {} // the live selection is the preview
         ClickTool::SelectImage => {
             let Some(r) = image_handle(app, from_page(app), img) else { return };
             let preview = if a.distance(r.right_bottom()) < 14.0 { Rect::from_two_pos(r.left_top(), b) } else { r.translate(b - a) };
-            painter.rect_stroke(preview, 0.0, Stroke::new(2.0_f32, accent));
+            painter.rect_stroke(preview, 0.0, Stroke::new(2.0_f32, accent), egui::StrokeKind::Middle);
         }
         _ => {
             let page = from_page(app);
             let light = light_at(page, frac(img, a));
-            painter.rect(Rect::from_two_pos(a, b), 0.0, mark_fill(light).gamma_multiply(0.5), Stroke::new(1.5_f32, mark_stroke(light)));
+            painter.rect(Rect::from_two_pos(a, b), 0.0, mark_fill(light).gamma_multiply(0.5), Stroke::new(1.5_f32, mark_stroke(light)), egui::StrokeKind::Middle);
         }
     }
 }
@@ -874,7 +874,7 @@ fn loupe_window(ctx: &egui::Context, app: &mut GlyphbindApp) {
         return;
     }
     let mut open = true;
-    egui::Window::new("Loupe").open(&mut open).resizable(false).default_pos(pos2(ctx.screen_rect().right() - 340.0, 120.0)).show(ctx, |ui| {
+    egui::Window::new("Loupe").open(&mut open).resizable(false).default_pos(pos2(ctx.content_rect().right() - 340.0, 120.0)).show(ctx, |ui| {
         ui.add(egui::Slider::new(&mut app.loupe_mag, 2.0..=10.0).suffix(" ×").text("of the page view"));
         match &app.loupe_img {
             Some((w, h, rgb)) => {
@@ -900,14 +900,14 @@ fn loupe_window(ctx: &egui::Context, app: &mut GlyphbindApp) {
 /// there (Acrobat's Pan & Zoom window).
 fn pan_zoom_window(ctx: &egui::Context, app: &mut GlyphbindApp, texture: egui::TextureId, aspect: f32) {
     let mut open = app.show_pan_zoom;
-    egui::Window::new("Pan & Zoom").open(&mut open).resizable(false).default_pos(pos2(ctx.screen_rect().right() - 220.0, ctx.screen_rect().bottom() - 320.0)).show(ctx, |ui| {
+    egui::Window::new("Pan & Zoom").open(&mut open).resizable(false).default_pos(pos2(ctx.content_rect().right() - 220.0, ctx.content_rect().bottom() - 320.0)).show(ctx, |ui| {
         let size = vec2(180.0, 180.0 * aspect);
         let resp = ui.add(egui::Image::new((texture, size)).sense(Sense::click_and_drag()));
         let (off, vis, content) = app.view_scroll;
         if content.x > 0.0 && content.y > 0.0 {
             let r = resp.rect;
             let view = Rect::from_min_size(r.min + vec2(off.x / content.x * r.width(), off.y / content.y * r.height()), vec2((vis.x / content.x).min(1.0) * r.width(), (vis.y / content.y).min(1.0) * r.height()));
-            ui.painter().rect_stroke(view, 0.0, Stroke::new(2.0_f32, Color32::from_rgb(220, 38, 38)));
+            ui.painter().rect_stroke(view, 0.0, Stroke::new(2.0_f32, Color32::from_rgb(220, 38, 38)), egui::StrokeKind::Middle);
             if let (true, Some(p)) = (resp.clicked() || resp.dragged(), resp.interact_pointer_pos()) {
                 let f = (p - r.min) / r.size();
                 app.pan_to = Some(vec2(f.x * content.x - vis.x / 2.0, f.y * content.y - vis.y / 2.0).max(vec2(0.0, 0.0)));
@@ -1029,6 +1029,10 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
     match app.click_tool {
         ClickTool::Snapshot => {
             app.snapshot_req = Some((page, from, to));
+        }
+        ClickTool::Equation => {
+            app.equation_req = Some((page, from, to));
+            app.click_tool = ClickTool::None;
         }
         ClickTool::Grains => count_grains(app, page, from, to, rect),
         ClickTool::PlotCurves => {
@@ -1238,7 +1242,7 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
 /// "Back" after following a citation.
 fn cite_back_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
     let Some(back) = app.cite_back else { return };
-    egui::Frame::none().fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(10.0, 4.0)).show(ui, |ui| {
+    egui::Frame::NONE.fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             if ui.button(format!("↩ Back to page {back}")).on_hover_text("Return to where you clicked the citation").clicked() {
@@ -1295,7 +1299,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     };
     // Bitmap pixels -> PDF points -> logical screen points. While a sharper or newer
     // render is in flight, the current bitmap is stretched to the target size.
-    let size = tex.texture.size_vec2() / tex.px_per_pt * app.zoom;
+    let size = tex.texture.resolution_vec2() / tex.px_per_pt * app.zoom;
     app.view_size = ui.available_size();
     // Marquee zoom: scroll so the dragged box's corner is at the top-left.
     if let Some((p, (fx, fy))) = app.zoom_to.take() {
@@ -1325,8 +1329,8 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     let out = area.show(ui, |ui| {
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
-            egui::Frame::none()
-                .shadow(egui::epaint::Shadow { offset: vec2(0.0, 3.0), blur: 14.0, spread: 0.0, color: Color32::from_black_alpha(70) })
+            egui::Frame::NONE
+                .shadow(egui::epaint::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(70) })
                 .show(ui, |ui| {
                     let shown = ui.add(egui::Image::new((texture_id, size)).sense(Sense::click_and_drag()));
                     let img = shown.rect;
@@ -1341,7 +1345,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.add_space(20.0);
         });
     });
-    app.view_scroll = (out.state.offset, out.inner_rect.size(), out.content_size);
+    app.view_scroll = (out.state.clamped_offset(), out.inner_rect.size(), out.content_size);
     if app.show_pan_zoom {
         pan_zoom_window(ui.ctx(), app, texture_id, size.y / size.x.max(1.0));
     }
@@ -1354,6 +1358,9 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
     if let Some(r) = app.snapshot_req.take() {
         crate::actions::snapshot(app, ui.ctx(), r);
+    }
+    if let Some(r) = app.equation_req.take() {
+        crate::actions::equation_latex(app, ui.ctx(), r);
     }
     if let Some(r) = app.loupe_req.take() {
         crate::actions::loupe(app, ui.ctx(), r);
@@ -1555,8 +1562,12 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     let total = y;
 
     // Scroll to the page chosen elsewhere (toolbar, sidebar, keys).
-    let seen_id = Id::new("continuous_page");
+    let seen_id = Id::unique("continuous_page");
     let seen = ui.data(|d| d.get_temp::<u32>(seen_id));
+    // Last frame's zoom and the spot in the middle of the view: (zoom, page, fraction down it,
+    // document).
+    let anchor_id = Id::unique("continuous_zoom_anchor");
+    let zoom_anchor = ui.data(|d| d.get_temp::<(f32, u32, f32, u64)>(anchor_id));
     let mut area = ScrollArea::vertical().id_salt("continuous").auto_shrink(false);
     if app.scroll_by != 0.0 {
         // Vim j / k / Ctrl+D / Ctrl+U.
@@ -1567,6 +1578,9 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         area = area.vertical_scroll_offset(app.cont_offset + speed * app.zoom * dt);
         ui.ctx().request_repaint();
+    } else if let Some(offset) = zoom_anchor.filter(|a| a.3 == app.doc_serial && (a.0 - app.zoom).abs() > 1e-4 && a.1 <= n).map(|(_, p, f, _)| tops[p as usize - 1] + f * shown_size(app, p).1 * app.zoom - ui.available_height() / 2.0) {
+        // The zoom changed (preset, fit, Ctrl+wheel): keep the spot in the middle of the view.
+        area = area.vertical_scroll_offset(offset.max(0.0));
     } else if seen != Some(app.selected_page) {
         area = area.vertical_scroll_offset(tops[app.selected_page as usize - 1] - GAP);
     }
@@ -1600,7 +1614,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
                 }
             }
             overlays(ui, app, p, rect);
-            let resp = ui.interact(rect, Id::new(("page_input", p)), Sense::click_and_drag());
+            let resp = ui.interact(rect, Id::unique(("page_input", p)), Sense::click_and_drag());
             page_input(ui, app, p, &resp, rect, &mut clicked_at, &mut drag_done);
             let mid = viewport.center().y;
             if y0 <= mid && mid <= y0 + h + GAP && visible_page.is_none() {
@@ -1608,11 +1622,17 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
             }
         }
     });
-    if app.auto_scroll.is_some() && (out.state.offset.y - app.cont_offset).abs() < 0.01 && app.cont_offset > 0.0 {
+    if app.auto_scroll.is_some() && (out.state.clamped_offset().y - app.cont_offset).abs() < 0.01 && app.cont_offset > 0.0 {
         app.auto_scroll = None; // reached the end
         app.status_message = "Reached the end of the document.".into();
     }
-    app.cont_offset = out.state.offset.y;
+    app.cont_offset = out.state.clamped_offset().y;
+    let mid = app.cont_offset + out.inner_rect.height() / 2.0;
+    if let Some(p) = (1..=n).rev().find(|p| tops[*p as usize - 1] <= mid) {
+        let h = (shown_size(app, p).1 * app.zoom).max(1.0);
+        let f = ((mid - tops[p as usize - 1]) / h).clamp(0.0, 1.0);
+        ui.data_mut(|d| d.insert_temp(anchor_id, (app.zoom, p, f, app.doc_serial)));
+    }
     scroll_markers(ui, app, out.inner_rect, &tops, total);
     if let Some((page, f)) = clicked_at {
         commit_click(app, page, f);
@@ -1622,6 +1642,9 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     }
     if let Some(r) = app.snapshot_req.take() {
         crate::actions::snapshot(app, ui.ctx(), r);
+    }
+    if let Some(r) = app.equation_req.take() {
+        crate::actions::equation_latex(app, ui.ctx(), r);
     }
     if let Some(r) = app.loupe_req.take() {
         crate::actions::loupe(app, ui.ctx(), r);

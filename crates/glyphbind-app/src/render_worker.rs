@@ -17,7 +17,7 @@ use lopdf::Document;
 /// Builds [`RenderSnapshot`]s off the UI thread after each edit.
 pub struct SnapshotWorker {
     jobs: Sender<(u64, Document)>,
-    done: Receiver<(u64, Result<RenderSnapshot, String>)>,
+    done: Receiver<(u64, Result<RenderSnapshot, String>, Document)>,
     generation: u64,
     pending: bool,
 }
@@ -34,9 +34,14 @@ impl SnapshotWorker {
                     if let Some(newer) = job_rx.try_iter().last() {
                         job = newer;
                     }
-                    let (generation, doc) = job;
-                    let result = RenderSnapshot::from_owned(doc).map_err(|e| e.to_string());
-                    if done_tx.send((generation, result)).is_err() {
+                    let (generation, mut doc) = job;
+                    let mut bytes = Vec::new();
+                    let result = match doc.save_to(&mut bytes) {
+                        Ok(()) => RenderSnapshot::from_bytes(bytes).map_err(|e| e.to_string()),
+                        Err(e) => Err(e.to_string()),
+                    };
+                    // The copy goes back too: the next edit uses it for undo instead of copying again.
+                    if done_tx.send((generation, result, doc)).is_err() {
                         return;
                     }
                     ctx.request_repaint();
@@ -63,12 +68,13 @@ impl SnapshotWorker {
         self.pending
     }
 
-    /// Returns the snapshot for the latest request once it is ready. Call once per frame.
-    pub fn poll(&mut self) -> Option<Result<RenderSnapshot, String>> {
+    /// Returns the snapshot for the latest request once it is ready, with the document copy it
+    /// was made from (still equal to the open document). Call once per frame.
+    pub fn poll(&mut self) -> Option<(Result<RenderSnapshot, String>, Document)> {
         let mut latest = None;
-        while let Ok((generation, result)) = self.done.try_recv() {
+        while let Ok((generation, result, doc)) = self.done.try_recv() {
             if generation == self.generation {
-                latest = Some(result);
+                latest = Some((result, doc));
                 self.pending = false;
             }
         }
@@ -247,7 +253,7 @@ pub fn brightness_in(page: u32, r: [f32; 4]) -> Option<f32> {
 
 /// A 1/4-size-or-smaller grayscale copy of a shown page.
 fn remember_luma(page: u32, image: &ColorImage) {
-    let [w, h] = image.size;
+    let [w, h] = image.resolution();
     if w == 0 || h == 0 {
         return;
     }
@@ -256,7 +262,7 @@ fn remember_luma(page: u32, image: &ColorImage) {
     let mut v = Vec::with_capacity(sw * sh);
     for y in (0..h).step_by(step) {
         for x in (0..w).step_by(step) {
-            let c = image.pixels[y * w + x];
+            let c = image.pixels()[y * w + x];
             // Transparent page areas show the white paper behind.
             let a = c.a() as u32;
             let l = (c.r() as u32 * 299 + c.g() as u32 * 587 + c.b() as u32 * 114) / 1000 + (255 - a);
@@ -305,7 +311,7 @@ fn shown_image(img: &RenderedPage, follow: bool, page: u32) -> ColorImage {
             for y in y0..y1 {
                 for x in x0..x1 {
                     let i = (y * w + x) * 4;
-                    image.pixels[y * w + x] = egui::Color32::from_rgba_premultiplied(img.rgba[i], img.rgba[i + 1], img.rgba[i + 2], img.rgba[i + 3]);
+                    image.pixels_mut()[y * w + x] = egui::Color32::from_rgba_premultiplied(img.rgba[i], img.rgba[i + 1], img.rgba[i + 2], img.rgba[i + 3]);
                 }
             }
         }
@@ -529,8 +535,8 @@ mod picture_tests {
         PICTURE_AREAS.lock().unwrap().insert(9_999, vec![[0.5, 0.0, 1.0, 1.0]]);
         let shown = shown_image(&img, true, 9_999);
         NIGHT.store(false, std::sync::atomic::Ordering::Relaxed);
-        assert!(shown.pixels[0].r() < 60, "paper went dark");
-        assert_eq!((shown.pixels[3].r(), shown.pixels[3].g()), (200, 20), "the picture kept its colour");
+        assert!(shown.pixels()[0].r() < 60, "paper went dark");
+        assert_eq!((shown.pixels()[3].r(), shown.pixels()[3].g()), (200, 20), "the picture kept its colour");
     }
 }
 
@@ -543,11 +549,11 @@ mod tests {
         let img = RenderedPage { width: 2, height: 1, rgba: vec![0, 0, 0, 255, 255, 255, 255, 255], scale: 1.0 };
         let sepia = recolour(&img, false, 1);
         let (_, fg, bg) = SCHEMES[1];
-        assert_eq!(&sepia.pixels[0].to_array()[..3], &fg);
-        assert_eq!(&sepia.pixels[1].to_array()[..3], &bg);
+        assert_eq!(&sepia.pixels()[0].to_array()[..3], &fg);
+        assert_eq!(&sepia.pixels()[1].to_array()[..3], &bg);
         let night = recolour(&img, true, 1);
-        assert!(night.pixels[0].r() > 200, "night reading wins over a scheme");
-        assert_eq!(recolour(&img, false, 0).pixels[1].r(), 255);
+        assert!(night.pixels()[0].r() > 200, "night reading wins over a scheme");
+        assert_eq!(recolour(&img, false, 0).pixels()[1].r(), 255);
     }
     use lopdf::{dictionary, Document, Object, Stream};
     use std::time::{Duration, Instant};
@@ -596,7 +602,9 @@ mod tests {
         assert!(w.is_pending());
         let mut got = None;
         eventually(|| { got = w.poll(); got.is_some() });
-        assert_eq!(got.unwrap().unwrap().page_count(), 4);
+        let (snap, back) = got.unwrap();
+        assert_eq!(snap.unwrap().page_count(), 4);
+        assert_eq!(back.objects, doc(4).objects, "the copy comes back unchanged (it becomes the next undo step)");
         assert!(!w.is_pending());
         assert!(w.poll().is_none(), "older results are dropped, not delivered later");
 
@@ -620,7 +628,7 @@ mod tests {
         }
         eventually(|| { w.poll(&ctx); w.pending.is_empty() });
         for p in 1..=3 {
-            assert_eq!(w.get(&s, p, 0.5).expect("thumbnail ready").size(), [50, 100]);
+            assert_eq!(w.get(&s, p, 0.5).expect("thumbnail ready").resolution(), [50, 100]);
         }
 
         // An out-of-range page fails once and is not re-queued every frame.
@@ -636,7 +644,7 @@ mod tests {
         let s2 = snap(1);
         w.get(&s2, 1, 1.0);
         eventually(|| { w.poll(&ctx); w.pending.is_empty() });
-        assert_eq!(w.get(&s2, 1, 1.0).unwrap().size(), [100, 200]);
+        assert_eq!(w.get(&s2, 1, 1.0).unwrap().resolution(), [100, 200]);
     }
 
     #[test]
@@ -649,7 +657,7 @@ mod tests {
         assert!(w.current.is_none() && w.is_pending(), "first call only queues");
         eventually(|| { w.update(&ctx, &s, 1, 1.0); w.current.is_some() });
         assert!(!w.is_pending());
-        assert_eq!(w.current.as_ref().unwrap().texture.size(), [100, 200]);
+        assert_eq!(w.current.as_ref().unwrap().texture.resolution(), [100, 200]);
 
         // A small zoom change reuses the bitmap; a big one re-renders.
         w.update(&ctx, &s, 1, 1.05);

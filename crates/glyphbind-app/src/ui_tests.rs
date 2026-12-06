@@ -23,7 +23,9 @@ impl Harness {
         static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
-        let app = GlyphbindApp::with_context(&ctx, crate::settings::Settings::default());
+        let mut app = GlyphbindApp::with_context(&ctx, crate::settings::Settings::default());
+        // The tests click on single pages (continuous scrolling, the default, has its own tests).
+        app.view_mode = crate::state::ViewMode::Rendered;
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!("glyphbind-uitest-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
@@ -31,9 +33,13 @@ impl Harness {
     }
 
     fn frame_with(&mut self, events: Vec<Event>, modifiers: Modifiers) -> &egui::FullOutput {
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), events, modifiers, ..Default::default() };
+        let events = std::iter::once(Event::ModifiersChanged(modifiers)).chain(events).collect();
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), events, time: Some(self.ctx.input(|i| i.time) + 0.1), ..Default::default() };
         let app = &mut self.app;
-        self.last = Some(self.ctx.run(raw, |ctx| app.frame(ctx)));
+        let mut out = self.ctx.run_ui(raw, |ui| app.frame(ui));
+        // Nothing is drawn here, so the texture updates are dropped on purpose.
+        out.textures_delta.clear();
+        self.last = Some(out);
         self.last.as_ref().unwrap()
     }
 
@@ -173,7 +179,11 @@ fn dragging_selects_text_ctrl_c_copies_and_the_page_does_not_move() {
     assert_eq!(h.app.page_rect.unwrap().1, before, "the page moved when text was selected");
     // Ctrl+C (egui turns it into a Copy event) puts the text on the clipboard.
     let out = h.frame_with(vec![Event::Copy], Modifiers::COMMAND);
-    assert_eq!(out.platform_output.copied_text, "Seifertite forms from cristobalite");
+    let copied: Vec<_> = out.platform_output.commands.iter().filter_map(|c| match c {
+        egui::OutputCommand::CopyText(t) => Some(t.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(copied, ["Seifertite forms from cristobalite"]);
     // A click elsewhere clears the selection (once background rendering has settled,
     // so the page is where the click is aimed).
     h.settle();
@@ -188,7 +198,7 @@ fn right_click_menu_selects_all_text_and_highlights() {
     h.open_paper("b.pdf", &["Seifertite forms from cristobalite", "Stishovite occurs in melt veins"]);
     let (_, img) = h.app.page_rect.unwrap();
     h.right_click(img.center());
-    assert!(h.ctx.is_context_menu_open(), "no menu after right-click");
+    assert!(h.ctx.any_popup_open(), "no menu after right-click");
     h.click_text("Select all text on this page", None);
     assert_eq!(selected(&h.app), "Seifertite forms from cristobalite\nStishovite occurs in melt veins");
     // With a selection the menu offers the text actions: highlight it.
@@ -335,6 +345,53 @@ fn floating_toolbar_highlights_and_ctrl_z_undoes() {
 }
 
 #[test]
+fn edits_reuse_the_render_copy_for_undo_and_undo_stays_exact() {
+    let mut h = Harness::new();
+    h.open_paper("u.pdf", &["Undo me"]);
+    let original = h.app.session.as_ref().unwrap().document.objects.clone();
+    let mut states = vec![original.clone()];
+    for angle in [90, 180, 270] {
+        assert!(h.app.spare.is_some(), "after a render the worker's copy is kept for the next edit");
+        h.app.edit(move |d| glyphbind_core::pages::rotate_pages(d, &[1], angle).map(|_| "Rotated".to_string()));
+        h.settle();
+        states.push(h.app.session.as_ref().unwrap().document.objects.clone());
+    }
+    for want in states.iter().rev().skip(1) {
+        h.app.undo();
+        assert_eq!(&h.app.session.as_ref().unwrap().document.objects, want, "undo restores the exact earlier document");
+        h.settle();
+    }
+    assert_eq!(h.app.session.as_ref().unwrap().document.objects, original);
+}
+
+#[test]
+fn every_icon_has_a_glyph() {
+    let mut h = Harness::new();
+    h.frame();
+    let font = egui::FontId::proportional(14.0);
+    let mut icons: Vec<String> = Tool::ALL.iter().map(|t| t.icon().to_string()).collect();
+    // The toolbar, the phone tabs and the panels.
+    icons.extend(["🗐", "🔍", "💾", "⟲", "⟳", "⏴", "⏵", "☀", "🌙", "🖊", "☰", "📘"].map(String::from));
+    let mut missing: Vec<String> = icons.into_iter().filter(|i| !h.ctx.fonts_mut(|f| f.has_glyphs(&font, i))).collect();
+    // Every symbol in the strings of the interface code (button labels and the like).
+    let sources = [include_str!("ui/tools.rs"), include_str!("ui/topbar.rs"), include_str!("ui/rail.rs"), include_str!("ui/sidebar.rs"), include_str!("ui/more.rs"), include_str!("ui/mod.rs"), include_str!("ui/viewer.rs"), include_str!("ui/workspace.rs"), include_str!("ui/commands.rs"), include_str!("ui/dialogs.rs"), include_str!("state.rs")];
+    for src in sources {
+        for line in src.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            for (i, part) in line.split('"').enumerate() {
+                if i % 2 == 1 {
+                    for c in part.chars().filter(|c| !c.is_alphanumeric() && !c.is_ascii() && !c.is_whitespace()) {
+                        if !h.ctx.fonts_mut(|f| f.has_glyph(&font, c)) && !missing.contains(&c.to_string()) {
+                            missing.push(c.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "drawn as empty boxes: {missing:?}");
+}
+
+#[test]
 fn page_keys_and_escape() {
     let mut h = Harness::new();
     let path = h.open_paper("g.pdf", &["Page one"]);
@@ -422,7 +479,61 @@ fn reflow_turns_off_when_chosen_again() {
     assert_eq!(h.app.view_mode, crate::state::ViewMode::Text);
     h.frame();
     crate::ui::commands::run(&ctx, &mut h.app, "view_text");
-    assert_eq!(h.app.view_mode, crate::state::ViewMode::Rendered);
+    assert_eq!(h.app.view_mode, crate::state::ViewMode::Continuous, "back to the default, continuous scrolling");
+    crate::ui::commands::run(&ctx, &mut h.app, "view_continuous");
+    assert_eq!(h.app.view_mode, crate::state::ViewMode::Rendered, "continuous chosen again: single pages");
+}
+
+#[test]
+fn continuous_by_default_and_zoom_keeps_the_page() {
+    let fresh = GlyphbindApp::with_context(&egui::Context::default(), crate::settings::Settings::default());
+    assert_eq!(fresh.view_mode, crate::state::ViewMode::Continuous, "continuous scrolling is the default");
+    let single = GlyphbindApp::with_context(&egui::Context::default(), crate::settings::Settings { single_page: true, ..Default::default() });
+    assert_eq!(single.view_mode, crate::state::ViewMode::Rendered, "single pages when that was the last choice");
+    let mut h = Harness::new();
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    let mut doc = glyphbind_core::pages::blank_document(595.0, 842.0);
+    for p in 1..12 {
+        glyphbind_core::pages::insert_blank_page(&mut doc, p, 595.0, 842.0).unwrap();
+    }
+    let path = h.dir.join("zoom.pdf");
+    doc.save(&path).unwrap();
+    h.app.open_path(path);
+    for _ in 0..10 {
+        h.frame();
+    }
+    h.app.select_page(6);
+    for _ in 0..5 {
+        h.frame();
+    }
+    assert_eq!(h.app.selected_page, 6);
+    // The presets of the zoom list, as in the report: fit width, fit page, 50 %, 75 %, 125 %.
+    let presets: [(bool, bool, f32); 5] = [(true, false, 1.0), (false, true, 1.0), (false, false, 0.5), (false, false, 0.75), (false, false, 1.25)];
+    for (fw, fp, z) in presets {
+        h.app.fit_width = fw;
+        h.app.fit_page = fp;
+        h.app.zoom = z;
+        for _ in 0..5 {
+            h.frame();
+        }
+        assert_eq!(h.app.selected_page, 6, "zoom {z} (fit width {fw}, fit page {fp}) moved away from page 6");
+    }
+}
+
+#[test]
+fn opening_an_open_file_again_shows_its_tab() {
+    let mut h = Harness::new();
+    let path = h.open_paper("same.pdf", &["Same file"]);
+    let tabs = h.app.tabs.len();
+    h.app.open_path(path.clone());
+    // The same file written another way: through `..`, and on Windows in upper case (Linux
+    // names are case-sensitive, so SAME.PDF would be another file there).
+    let name = if cfg!(windows) { "SAME.PDF" } else { "same.pdf" };
+    let other = path.parent().unwrap().join("..").join(path.parent().unwrap().file_name().unwrap()).join(name);
+    h.app.open_path(other);
+    h.frame();
+    assert_eq!(h.app.tabs.len(), tabs, "no second tab for the same file");
+    assert!(h.app.status_message.contains("already open"), "{}", h.app.status_message);
 }
 
 #[test]
@@ -898,7 +1009,7 @@ fn marquee_zoom_split_view_and_new_panel_sections() {
             }
             let at = Pos2::new(SCREEN.x - 120.0, 450.0);
             h.move_to(at);
-            h.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -400.0), modifiers: Modifiers::NONE }], Modifiers::NONE);
+            h.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -400.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE }], Modifiers::NONE);
             h.frame();
             found = h.find_text(section, None).is_some();
         }
@@ -975,7 +1086,7 @@ fn presets_copy_pages_between_tabs_and_preview() {
             break;
         }
         h.move_to(Pos2::new(SCREEN.x - 120.0, 450.0));
-        h.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -300.0), modifiers: Modifiers::NONE }], Modifiers::NONE);
+        h.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -300.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: Modifiers::NONE }], Modifiers::NONE);
         // Let the smooth scroll come to rest before aiming.
         for _ in 0..20 {
             h.frame();
@@ -994,9 +1105,7 @@ fn pointer_colours(out: &egui::FullOutput, at: Pos2) -> Vec<egui::Color32> {
         match s {
             egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, at, out)),
             egui::Shape::LineSegment { points, stroke } if points.iter().all(|p| p.distance(at) < 12.0) => {
-                if let egui::epaint::ColorMode::Solid(c) = stroke.color {
-                    out.push(c);
-                }
+                out.push(stroke.color);
             }
             _ => {}
         }

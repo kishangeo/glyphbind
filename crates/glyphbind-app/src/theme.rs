@@ -1,6 +1,6 @@
 //! Light and dark visual themes. Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
-use egui::{Color32, FontFamily, FontId, Rounding, Stroke, TextStyle, Visuals};
+use egui::{Color32, FontFamily, FontId, CornerRadius, Stroke, TextStyle, Visuals};
 
 pub const ACCENT: Color32 = Color32::from_rgb(79, 70, 229); // indigo-600
 pub const ACCENT_DARK: Color32 = Color32::from_rgb(129, 140, 248); // indigo-400
@@ -28,7 +28,7 @@ const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 /// Installs the interface font once.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("Inter".into(), egui::FontData::from_static(INTER));
+    fonts.font_data.insert("Inter".into(), std::sync::Arc::new(egui::FontData::from_static(INTER)));
     if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
         list.insert(0, "Inter".into());
     }
@@ -48,19 +48,19 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     v.extreme_bg_color = if dark { Color32::from_rgb(26, 27, 32) } else { Color32::WHITE };
     v.faint_bg_color = faint;
     v.window_stroke = Stroke::new(1.0_f32, border);
-    v.window_rounding = Rounding::same(10.0);
-    v.menu_rounding = Rounding::same(8.0);
-    v.window_shadow.blur = 24.0;
-    v.popup_shadow.blur = 12.0;
+    v.window_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.window_shadow.blur = 24;
+    v.popup_shadow.blur = 12;
     v.selection.bg_fill = accent.gamma_multiply(if dark { 0.45 } else { 0.22 });
     v.selection.stroke = Stroke::new(1.5_f32, accent);
     v.hyperlink_color = accent;
     v.override_text_color = Some(text);
     v.slider_trailing_fill = true;
 
-    let r = Rounding::same(6.0);
+    let r = CornerRadius::same(6);
     for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-        w.rounding = r;
+        w.corner_radius = r;
     }
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, border);
     v.widgets.inactive.bg_fill = faint;
@@ -75,12 +75,12 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     v.widgets.active.bg_stroke = Stroke::new(1.0_f32, accent);
     ctx.set_visuals(v);
 
-    ctx.style_mut(|s| {
+    ctx.global_style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(10.0, 5.0);
         s.spacing.interact_size.y = 26.0;
-        s.spacing.menu_margin = egui::Margin::same(8.0);
-        s.spacing.window_margin = egui::Margin::same(14.0);
+        s.spacing.menu_margin = egui::Margin::same(8);
+        s.spacing.window_margin = egui::Margin::same(14);
         s.text_styles = [
             (TextStyle::Heading, FontId::new(19.0, FontFamily::Proportional)),
             (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
@@ -110,7 +110,7 @@ const ICON_PNG: &[u8] = include_bytes!("../../../assets/logo/glyphbind-icon-256.
 
 /// The logo as a texture, created once.
 pub fn logo(ctx: &egui::Context) -> egui::TextureHandle {
-    let id = egui::Id::new("glyphbind_logo");
+    let id = egui::Id::unique("glyphbind_logo");
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return t;
     }

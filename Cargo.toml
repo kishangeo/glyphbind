@@ -31,8 +31,8 @@ aes = "0.8"
 cbc = "0.1"
 tiff = "0.11"
 qrcode = { version = "0.14", default-features = false }
-eframe = "0.29"
-egui = "0.29"
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "links", "wayland", "x11", "glow"] }
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] } # the icons in the interface are emoji (0.38 made these fonts optional)
 rfd = "0.15"
 hayro = "0.9"
 getrandom = "0.4"

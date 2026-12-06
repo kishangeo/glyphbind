@@ -1,11 +1,11 @@
 //! The vertical tool rail on the far left. Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
-use egui::{Context, Sense, SidePanel, TopBottomPanel, Ui};
+use egui::{Context, Sense, Ui};
 
 use crate::state::{ClickTool, GlyphbindApp, Tool};
 use crate::theme;
 
-pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     // Narrow screens: the tools are in the Tools menu instead.
     if super::compact(ctx) {
         return;
@@ -13,8 +13,8 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     // The rail is RAIL_W wide with a 4 px margin: everything in it fits in RAIL_W - 8, so no
     // widget can make the panel's contents wider than its painted background.
     const RAIL_W: f32 = 86.0;
-    let frame = egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(4.0, 4.0));
-    SidePanel::left("tool_rail").exact_width(RAIL_W).resizable(false).frame(frame).show(ctx, |ui| {
+    let frame = egui::Frame::side_top_panel(&ctx.global_style()).inner_margin(egui::Margin::symmetric(4, 4));
+    egui::Panel::left("tool_rail").exact_size(RAIL_W).resizable(false).frame(frame).show(root, |ui| {
         egui::ScrollArea::vertical().scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
         let inner = RAIL_W - 8.0;
         ui.set_width(inner);
@@ -77,12 +77,12 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
 
 /// Narrow screens: a bar along the bottom with the page list, the tools used most and the rest,
 /// in place of the rail.
-pub fn bottom_bar(ctx: &Context, app: &mut GlyphbindApp) {
+pub fn bottom_bar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     if !super::compact(ctx) || app.session.is_none() {
         return;
     }
-    let frame = egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(0.0, 2.0));
-    TopBottomPanel::bottom("phone_tabs").exact_height(56.0).frame(frame).show(ctx, |ui| {
+    let frame = egui::Frame::side_top_panel(&ctx.global_style()).inner_margin(egui::Margin::symmetric(0, 2));
+    egui::Panel::bottom("phone_tabs").exact_size(56.0).frame(frame).show(root, |ui| {
         let w = ui.available_width() / 5.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -98,18 +98,14 @@ pub fn bottom_bar(ctx: &Context, app: &mut GlyphbindApp) {
             }
             let others = !pages && !matches!(app.tool, Tool::View | Tool::Comment | Tool::Edit | Tool::Forms);
             let resp = tab(ui, app, w, if others { app.tool.icon() } else { "☰" }, if others { app.tool.rail_label() } else { "Tools" }, others);
-            let id = ui.make_persistent_id("all_tools");
-            if resp.clicked() {
-                ui.memory_mut(|m| m.toggle_popup(id));
-            }
-            egui::popup::popup_above_or_below_widget(ui, id, &resp, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+            egui::Popup::from_toggle_button_response(&resp).align(egui::RectAlign::TOP_START).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 ui.set_width(260.0);
                 egui::Grid::new("all_tools_grid").num_columns(2).spacing([6.0, 6.0]).show(ui, |ui| {
                     for (i, tool) in Tool::ALL.into_iter().filter(|t| *t != Tool::View && t.here()).enumerate() {
                         let b = egui::Button::new(format!("{}  {}", tool.icon(), tool.rail_label())).min_size(egui::vec2(124.0, 40.0)).selected(app.tool == tool);
                         if ui.add(b).clicked() {
                             open(ctx, app, tool);
-                            ui.memory_mut(|m| m.close_popup());
+                            ui.close();
                         }
                         if i % 2 == 1 {
                             ui.end_row();

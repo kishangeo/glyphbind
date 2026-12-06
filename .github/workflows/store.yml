@@ -35,7 +35,8 @@ jobs:
         with:
           key: store-${{ matrix.arch }}
       - name: Build
-        run: cargo build --release --locked --target $env:TARGET -p glyphbind-app -p glyphbind-cli
+        # glyphbind.exe is the small launcher: the command line runs inside glyphbind-app.exe.
+        run: cargo build --release --locked --target $env:TARGET -p glyphbind-app -p glyphbind-cli --features glyphbind-cli/launcher
       - name: MSIX with the Store identity
         shell: pwsh
         run: |

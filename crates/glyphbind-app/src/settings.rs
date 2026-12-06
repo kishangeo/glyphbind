@@ -21,6 +21,8 @@ pub struct Settings {
     pub library_root: Option<PathBuf>,
     /// Night reading (inverted page colours).
     pub night: bool,
+    /// One page at a time instead of continuous scrolling (the default), as last chosen.
+    pub single_page: bool,
     /// Page colour scheme (index into render_worker::SCHEMES; 0 = the document's own).
     #[serde(default)]
     pub page_colours: u8,

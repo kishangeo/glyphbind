@@ -35,22 +35,38 @@ pub(crate) fn startup_mark(what: &str) {
 }
 
 impl eframe::App for GlyphbindApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if n < 3 {
             startup_mark(&format!("frame {n} start"));
         }
-        self.frame(ctx);
+        let t = std::time::Instant::now();
+        self.frame(ui);
         if n < 3 {
             startup_mark(&format!("frame {n} end"));
+        }
+        slow_frame(t.elapsed(), &self.status_message);
+    }
+}
+
+/// With GLYPHBIND_FRAME_LOG=file set, appends every frame slower than 50 ms (time and the
+/// status line, which names the last action) to that file, for "the app feels slow" reports.
+fn slow_frame(took: std::time::Duration, status: &str) {
+    static LOG: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    let Some(path) = LOG.get_or_init(|| std::env::var_os("GLYPHBIND_FRAME_LOG").map(Into::into)) else { return };
+    if took.as_millis() >= 50 {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{:6} ms  {status}", took.as_millis());
         }
     }
 }
 
 impl GlyphbindApp {
     /// One frame of the whole interface (also driven headless by the interface tests).
-    pub fn frame(&mut self, ctx: &egui::Context) {
+    pub fn frame(&mut self, root: &mut egui::Ui) {
+        let ctx = &root.ctx().clone();
         if self.applied_dark != Some(self.dark) {
             theme::apply(ctx, self.dark);
             self.applied_dark = Some(self.dark);
@@ -64,10 +80,15 @@ impl GlyphbindApp {
         #[cfg(feature = "demo")]
         demo::apply(self, ctx);
         texsync::poll(self);
+        if std::mem::take(&mut self.raise_window) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         // Autosave: copy unsaved edits for crash recovery every couple of minutes.
         if self.is_dirty() && self.edits != self.autosaved_edits && self.last_autosave.elapsed() >= recovery::INTERVAL {
-            if let Some(s) = &self.session {
-                recovery::write(s.document.clone(), s.path.clone());
+            let path = self.session.as_ref().and_then(|s| s.path.clone());
+            if let Some(doc) = self.take_copy() {
+                recovery::write(doc, path);
             }
             self.autosaved_edits = self.edits;
             self.last_autosave = std::time::Instant::now();
@@ -94,20 +115,20 @@ impl GlyphbindApp {
         }
 
         // Drop a PDF anywhere on the window to open it.
-        let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if let Some(path) = dropped.into_iter().find(|p| p.extension().is_some_and(|e| ["pdf", "xps", "oxps"].iter().any(|x| e.eq_ignore_ascii_case(x)))) {
             actions::request(self, ctx, Pending::OpenPath(path));
         }
 
         let title = format!("{}{} — Glyphbind", if self.is_dirty() { "● " } else { "" }, if self.session.is_some() { self.file_name() } else { "Welcome".into() });
-        if ctx.data(|d| d.get_temp::<String>(egui::Id::new("title"))) != Some(title.clone()) {
+        if ctx.data(|d| d.get_temp::<String>(egui::Id::unique("title"))) != Some(title.clone()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new("title"), title));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("title"), title));
         }
 
         // Full-screen mode takes the whole window and the keyboard.
         if self.presenting.is_some() {
-            ui::present::show(ctx, self);
+            ui::present::show(ctx, root, self);
             return;
         }
         // The palette takes the keyboard while it is open.
@@ -119,29 +140,30 @@ impl GlyphbindApp {
         // Android draws the app under the status bar and the navigation bar / taskbar: keep the
         // app between them.
         let (top, bottom) = system_bar_gaps(ctx);
-        let fill = egui::Frame::none().fill(ctx.style().visuals.panel_fill);
+        let fill = egui::Frame::NONE.fill(ctx.global_style().visuals.panel_fill);
         if top > 0.0 {
-            egui::TopBottomPanel::top("system_status_bar").exact_height(top).frame(fill).show_separator_line(false).show(ctx, |_| {});
+            egui::Panel::top("system_status_bar").exact_size(top).frame(fill).show_separator_line(false).show(root, |_| {});
         }
         if bottom > 0.0 {
-            egui::TopBottomPanel::bottom("system_navigation_bar").exact_height(bottom).frame(fill).show_separator_line(false).show(ctx, |_| {});
+            egui::Panel::bottom("system_navigation_bar").exact_size(bottom).frame(fill).show_separator_line(false).show(root, |_| {});
         }
-        ui::topbar::show(ctx, self);
-        ui::rail::bottom_bar(ctx, self);
-        ui::statusbar(ctx, self);
-        ui::rail::show(ctx, self);
+        ui::topbar::show(ctx, root, self);
+        ui::rail::bottom_bar(ctx, root, self);
+        ui::statusbar(ctx, root, self);
+        ui::rail::show(ctx, root, self);
         if self.session.is_some() {
-            ui::sidebar::show(ctx, self);
-            ui::tools::show(ctx, self);
-            ui::more::split_view(ctx, self);
+            ui::sidebar::show(ctx, root, self);
+            ui::tools::show(ctx, root, self);
+            ui::more::split_view(ctx, root, self);
             ui::more::preview_window(ctx, self);
         }
-        ui::workspace::show(ctx, self);
+        ui::workspace::show(ctx, root, self);
         ui::dialogs::show(ctx, self);
         update::dialog(ctx, self);
         ui::commands::customize_window(ctx, self);
         ui::grains::window(ctx, self);
         ui::compare::window(ctx, self);
+        ui::more::latex_window(ctx, self);
         #[cfg(target_os = "android")]
         android::tick(ctx, self);
     }
@@ -186,6 +208,14 @@ pub fn desktop_main() -> eframe::Result<()> {
                 return Ok(());
             }
         }
+        // One window: files opened while Glyphbind is already open (a double-click in Explorer,
+        // Open with) become tabs there, and a file already open just shows its tab.
+        if !args.iter().any(|a| a.to_string_lossy().starts_with("--")) && texsync::window_open() {
+            let files: Vec<std::path::PathBuf> = args.iter().map(|a| std::path::absolute(a).unwrap_or_else(|_| a.into())).collect();
+            if texsync::hand_over_files(&files) {
+                return Ok(());
+            }
+        }
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -208,6 +238,7 @@ pub fn run_with(options: eframe::NativeOptions, args: Vec<std::ffi::OsString>) -
         Box::new(|cc| {
             startup_mark("window and OpenGL ready");
             let mut app = GlyphbindApp::new(cc);
+            texsync::claim_window(cc.egui_ctx.clone());
             startup_mark("app state ready");
             // `glyphbind-app file.pdf` (also how "Open with" passes the file).
             // Every file given opens in its own tab (Explorer passes several when many are opened).

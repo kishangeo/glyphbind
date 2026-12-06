@@ -311,7 +311,7 @@ pub fn batch(ui: &mut Ui, app: &mut GlyphbindApp) {
 }
 
 /// View → Split view: a second view of the document beside the first, at its own page.
-pub fn split_view(ctx: &egui::Context, app: &mut GlyphbindApp) {
+pub fn split_view(ctx: &egui::Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     let Some(mut page) = app.split_page else { return };
     if super::compact(ctx) {
         return;
@@ -322,7 +322,7 @@ pub fn split_view(ctx: &egui::Context, app: &mut GlyphbindApp) {
         page = (app.selected_page as i64 + off).clamp(1, total as i64) as u32;
     }
     let mut close = false;
-    egui::SidePanel::right("split_view").resizable(true).default_width(420.0).show(ctx, |ui| {
+    egui::Panel::right("split_view").resizable(true).default_size(420.0).show(root, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Second view").strong());
             if ui.small_button("◀").clicked() && page > 1 {
@@ -347,7 +347,7 @@ pub fn split_view(ctx: &egui::Context, app: &mut GlyphbindApp) {
             let px = (w * ppp / 612.0).clamp(0.5, 4.0);
             egui::ScrollArea::vertical().show(ui, |ui| match app.split_strip.get(&snap, page, px) {
                 Some(t) => {
-                    let s = t.size_vec2();
+                    let s = t.resolution_vec2();
                     ui.image((t.id(), egui::vec2(w, w * s.y / s.x.max(1.0))));
                 }
                 None => {
@@ -361,12 +361,12 @@ pub fn split_view(ctx: &egui::Context, app: &mut GlyphbindApp) {
 
 /// File menu: printing odd / even pages, in grayscale, or an area.
 pub fn print_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
-    ui.menu_button("🖨  Print with options", |ui| {
+    ui.menu_button("🖶  Print with options", |ui| {
         let Some(d) = doc(app) else { return };
         let n = d.get_pages().len() as u32;
         for (label, odd) in [("Odd pages only", true), ("Even pages only", false)] {
             if ui.button(label).clicked() {
-                ui.close_menu();
+                ui.close();
                 let pages: Vec<u32> = (1..=n).filter(|p| (p % 2 == 1) == odd).collect();
                 match glyphbind_core::pages::extract_pages(&d, &pages) {
                     Ok(x) => crate::actions::print_document(app, x, label),
@@ -375,7 +375,7 @@ pub fn print_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         }
         if ui.button("In grayscale").clicked() {
-            ui.close_menu();
+            ui.close();
             let mut g = d.clone();
             match glyphbind_core::colour::convert_to_grayscale(&mut g) {
                 Ok(_) => crate::actions::print_document(app, g, "grayscale"),
@@ -383,7 +383,7 @@ pub fn print_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         }
         if ui.button("An area (drag over it)").clicked() {
-            ui.close_menu();
+            ui.close();
             app.click_tool = crate::state::ClickTool::PrintArea;
         }
     });
@@ -392,7 +392,7 @@ pub fn print_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
 /// File menu: other files to PDF, repair, rename from the title.
 pub fn file_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
     if ui.button("📄  Create PDF from Markdown, SVG, e-mail, EPUB or CBZ…").clicked() {
-        ui.close_menu();
+        ui.close();
         pick(app, "File to convert", &["md", "markdown", "svg", "eml", "epub", "cbz", "html", "htm"], |app, input| {
             let out = std::env::temp_dir().join(format!("glyphbind-convert-{}.pdf", std::process::id()));
             match glyphbind_core::convertin::file_to_pdf(&input, &out).and_then(|_| lopdf::Document::load(&out).map_err(Into::into)) {
@@ -402,8 +402,8 @@ pub fn file_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
             let _ = std::fs::remove_file(&out);
         });
     }
-    if ui.button("🩹  Open and repair a damaged PDF…").clicked() {
-        ui.close_menu();
+    if ui.button("🔧  Open and repair a damaged PDF…").clicked() {
+        ui.close();
         pick(app, "Damaged PDF", &["pdf"], |app, input| match std::fs::read(&input).map_err(Into::into).and_then(|b| glyphbind_core::edittools::repair(&b)) {
             Ok((d, repaired)) => new_tab(app, Ok(d), if repaired { "Repaired" } else { "It was readable" }),
             Err(e) => app.status_message = format!("⚠ {e}"),
@@ -411,7 +411,7 @@ pub fn file_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
     let path = app.session.as_ref().and_then(|s| s.path.clone());
     if ui.add_enabled(path.is_some() && !app.is_dirty(), egui::Button::new("🏷  Rename the file from its title")).on_disabled_hover_text("Save the file first").clicked() {
-        ui.close_menu();
+        ui.close();
         if let (Some(p), Some(s)) = (path, app.session.as_ref()) {
             match glyphbind_core::edittools::suggested_name(&s.document) {
                 Some(n) => {
@@ -606,7 +606,7 @@ pub fn signature_vault(ui: &mut Ui, app: &mut GlyphbindApp) {
         for f in &files {
             let name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             ui.horizontal(|ui| {
-                if ui.button(format!("✍ {name}")).on_hover_text("Click, then click on the page to place it").clicked() {
+                if ui.button(format!("✏ {name}")).on_hover_text("Click, then click on the page to place it").clicked() {
                     if let Ok(data) = std::fs::read(f) {
                         app.stamp_image = Some((name.clone(), data));
                         app.click_tool = crate::state::ClickTool::ImageStamp;
@@ -638,7 +638,7 @@ pub fn signature_vault(ui: &mut Ui, app: &mut GlyphbindApp) {
         let (resp, painter) = ui.allocate_painter(egui::vec2(ui.available_width().min(320.0), 90.0), egui::Sense::drag());
         let r = resp.rect;
         painter.rect_filled(r, 4.0, egui::Color32::WHITE);
-        painter.rect_stroke(r, 4.0, egui::Stroke::new(1.0_f32, egui::Color32::GRAY));
+        painter.rect_stroke(r, 4.0, egui::Stroke::new(1.0_f32, egui::Color32::GRAY), egui::StrokeKind::Middle);
         if resp.drag_started() {
             app.vault_strokes.push(Vec::new());
         }
@@ -756,7 +756,7 @@ pub fn preview_window(ctx: &egui::Context, app: &mut GlyphbindApp) {
     let mut open = true;
     egui::Window::new(format!("Preview: {what}")).open(&mut open).resizable(true).default_width(520.0).show(ctx, |ui| {
         ui.add(egui::Slider::new(&mut split, 0.0..=1.0).show_value(false).text("before ← → after"));
-        let s = before.size_vec2();
+        let s = before.resolution_vec2();
         let w = ui.available_width().min(700.0);
         let size = egui::vec2(w, w * s.y / s.x.max(1.0));
         let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -772,7 +772,7 @@ pub fn preview_window(ctx: &egui::Context, app: &mut GlyphbindApp) {
 
 /// File menu: reading sessions (the open tabs, where each was left, under a name).
 pub fn sessions_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
-    ui.menu_button("🗂  Reading sessions", |ui| {
+    ui.menu_button("📁  Reading sessions", |ui| {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut app.session_name).hint_text("e.g. Thesis ch. 3").desired_width(150.0));
             let tabs = app.session_snapshot();
@@ -783,7 +783,7 @@ pub fn sessions_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
                 app.settings.save();
                 app.status_message = format!("Saved session \"{name}\" ({} file(s))", tabs.len());
                 app.session_name.clear();
-                ui.close_menu();
+                ui.close();
             }
         });
         let list = app.settings.sessions.clone();
@@ -797,7 +797,7 @@ pub fn sessions_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
 ")).clicked() {
                     let missing = app.restore_session(&tabs);
                     app.status_message = if missing.is_empty() { format!("Opened session \"{name}\"") } else { format!("⚠ Opened \"{name}\"; not found: {}", missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")) };
-                    ui.close_menu();
+                    ui.close();
                 }
                 if ui.small_button("🗑").clicked() {
                     remove = Some(name.clone());
@@ -812,7 +812,43 @@ pub fn sessions_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
 }
 
 
-fn local_ai(app: &GlyphbindApp) -> Option<glyphbind_core::ai::LocalAi> {
+/// Equation to LaTeX: the next box dragged on the page goes to the local AI.
+pub fn start_equation(app: &mut GlyphbindApp) {
+    if app.session.is_none() {
+        app.status_message = "Open a PDF first, then drag around an equation".into();
+    } else if local_ai(app).is_none() {
+        app.status_message = "Equation to LaTeX needs a local model: turn it on in Library → Local AI".into();
+    } else {
+        app.click_tool = crate::state::ClickTool::Equation;
+        app.status_message = crate::state::ClickTool::Equation.prompt().into();
+    }
+}
+
+/// The LaTeX of the last equation read, to edit and copy.
+pub fn latex_window(ctx: &egui::Context, app: &mut GlyphbindApp) {
+    let Some(mut text) = app.latex.clone() else { return };
+    let mut open = true;
+    egui::Window::new("Equation as LaTeX").open(&mut open).default_width(460.0).show(ctx, |ui| {
+        ui.label(RichText::new("Written by the local model: check it against the page.").small());
+        ui.add(egui::TextEdit::multiline(&mut text).code_editor().desired_rows(3).desired_width(f32::INFINITY));
+        ui.horizontal(|ui| {
+            if ui.button("📋 Copy").clicked() {
+                ui.ctx().copy_text(text.clone());
+                app.status_message = "Copied the LaTeX".into();
+            }
+            if ui.button("📋 Copy as display math").on_hover_text("Wrapped in \\[ … \\]").clicked() {
+                ui.ctx().copy_text(format!("\\[ {text} \\]"));
+                app.status_message = "Copied the LaTeX".into();
+            }
+            if ui.button("∑ Another equation").clicked() {
+                start_equation(app);
+            }
+        });
+    });
+    app.latex = open.then_some(text);
+}
+
+pub fn local_ai(app: &GlyphbindApp) -> Option<glyphbind_core::ai::LocalAi> {
     let endpoint = app.settings.ai_endpoint.clone()?;
     Some(glyphbind_core::ai::LocalAi { endpoint, model: app.settings.ai_model.clone().unwrap_or_else(|| "llava".into()) })
 }
@@ -850,6 +886,9 @@ pub fn ai_panel(ui: &mut Ui, ctx: &egui::Context, app: &mut GlyphbindApp) {
                 let ai = ai.clone();
                 app.spawn_job(ctx, "Summarising (local AI)", move || crate::state::JobResult::AiText(ai.summarise(&d).map_err(|e| e.to_string())));
             }
+        }
+        if ui.button("∑ Equation to LaTeX…").on_hover_text("Drag a box around an equation on the page; a model that reads pictures (llava, qwen2.5vl) writes it as LaTeX").clicked() {
+            start_equation(app);
         }
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut app.ai_question).hint_text("Ask your library").desired_width(200.0));

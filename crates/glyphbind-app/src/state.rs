@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-use glyphbind_core::accessibility::{audit_accessibility, AccessibilityCheck};
 use glyphbind_core::annotations::{list_annotations, AnnotationInfo};
 use glyphbind_core::error::GlyphbindError;
 use glyphbind_core::forms::{list_fields, FormField};
@@ -249,6 +248,8 @@ pub enum ClickTool {
     PlotCurves,
     /// Line up an overlay: a feature on the overlay, the same underneath, then a second pair.
     AlignOverlay,
+    /// Drag around an equation to have the local AI write it as LaTeX.
+    Equation,
 }
 
 impl ClickTool {
@@ -289,6 +290,7 @@ impl ClickTool {
             ClickTool::Digitize => "Click two x-axis ticks, two y-axis ticks, then the data points",
             ClickTool::Grains => "Drag over the micrograph to count its grains",
             ClickTool::PlotCurves => "Drag a box around the plot's data area",
+            ClickTool::Equation => "Drag a box around the equation",
             ClickTool::AlignOverlay => "Click a feature on the overlay, then the same feature underneath; then a second pair",
             ClickTool::Loupe => "Click a spot to magnify it; the loupe window shows it rendered sharp",
             ClickTool::Article => "Drag a box around each part of the article, in reading order, then Finish",
@@ -477,6 +479,8 @@ pub enum JobResult {
     Revocation(Vec<(glyphbind_core::sign::Revocation, bool)>),
     /// Text from the local AI (a summary or an answer).
     AiText(Result<String, String>),
+    /// An equation as LaTeX (local AI).
+    Latex(Result<String, String>),
     /// Alt-text drafts for Figure tags.
     AltDrafts(Result<Vec<(lopdf::ObjectId, String)>, String>),
     /// The loupe's sharp picture (RGB), or why it failed.
@@ -597,7 +601,6 @@ pub struct GlyphbindApp {
     pub page_text_preview: String,
     pub editable_meta: DocumentMetadata,
     pub preflight_issues: Vec<PreflightIssue>,
-    pub accessibility_checks: Vec<AccessibilityCheck>,
     pub bookmarks: Vec<BookmarkEntry>,
     pub attachments: Vec<Attachment>,
     pub annotations: Vec<AnnotationInfo>,
@@ -791,6 +794,9 @@ pub struct GlyphbindApp {
     pub highlight_fields: bool,
     /// Snapshot tool: an area waiting to be rendered and copied (page, from, to).
     pub snapshot_req: Option<(u32, (f64, f64), (f64, f64))>,
+    /// An equation area to turn into LaTeX, and the LaTeX it became (shown in a small window).
+    pub equation_req: Option<(u32, (f64, f64), (f64, f64))>,
+    pub latex: Option<String>,
     /// View → Grid: lines every `grid_mm` millimetres, and the pointer's position on the page.
     pub show_grid: bool,
     /// Bookmarks panel → Destinations: name for a new one.
@@ -827,6 +833,8 @@ pub struct GlyphbindApp {
     /// Auto-reload / forward search: last check, the file's (time, size) and a newer one
     /// waiting to settle; the SyncTeX data of the open PDF.
     pub tex_poll: std::time::Instant,
+    /// Another launch handed this window a file: bring it to the front (next frame).
+    pub raise_window: bool,
     /// Redactions applied this session, for the audit report.
     pub redaction_log: Vec<glyphbind_core::review::RedactionEntry>,
     /// Before / after preview: (what, before, after, wipe position).
@@ -992,6 +1000,11 @@ pub struct GlyphbindApp {
     /// Render-ready copy of the document; `None` while `snapshots` rebuilds it after an edit.
     pub render: Option<Arc<RenderSnapshot>>,
     pub snapshots: SnapshotWorker,
+    /// A copy of the open document handed back by `snapshots`, tagged with the
+    /// (`doc_serial`, `edit_gen`) it matches: the next edit's undo copy, so an edit copies the
+    /// document once (for the snapshot) instead of twice.
+    // ponytail: keeps one extra copy in memory; share streams via Arc (copy-on-write) to drop it.
+    pub spare: Option<((u64, u64), Document)>,
     pub render_error: Option<String>,
     /// Main page view, rendered on a background thread.
     pub page_view: PageWorker,
@@ -1019,7 +1032,7 @@ impl GlyphbindApp {
     pub fn with_context(egui_ctx: &egui::Context, settings: crate::settings::Settings) -> Self {
         crate::theme::install_fonts(egui_ctx);
         crate::startup_mark("fonts installed");
-        let dark = settings.dark.unwrap_or(egui_ctx.style().visuals.dark_mode);
+        let dark = settings.dark.unwrap_or(egui_ctx.global_style().visuals.dark_mode);
         crate::render_worker::NIGHT.store(settings.night, std::sync::atomic::Ordering::Relaxed);
         crate::render_worker::SCHEME.store(settings.page_colours, std::sync::atomic::Ordering::Relaxed);
         glyphbind_core::net::set_offline(settings.offline);
@@ -1057,7 +1070,6 @@ impl GlyphbindApp {
             page_text_preview: String::new(),
             editable_meta: DocumentMetadata::default(),
             preflight_issues: Vec::new(),
-            accessibility_checks: Vec::new(),
             bookmarks: Vec::new(),
             attachments: Vec::new(),
             annotations: Vec::new(),
@@ -1068,7 +1080,7 @@ impl GlyphbindApp {
             show_left: true,
             dark,
             applied_dark: None,
-            view_mode: ViewMode::Rendered,
+            view_mode: if settings.single_page { ViewMode::Rendered } else { ViewMode::Continuous },
             zoom: 1.0,
             fit_width: true,
             fit_page: false,
@@ -1201,6 +1213,8 @@ impl GlyphbindApp {
             pending_file: None,
             highlight_fields: false,
             snapshot_req: None,
+            equation_req: None,
+            latex: None,
             show_grid: false,
             new_dest: String::new(),
             grid_cut: (2, 1),
@@ -1220,6 +1234,7 @@ impl GlyphbindApp {
             split_strip: ThumbWorker::with_night(egui_ctx.clone(), true),
             zoom_to: None,
             tex_poll: std::time::Instant::now(),
+            raise_window: false,
             redaction_log: Vec::new(),
             preview: None,
             vault_name: String::new(),
@@ -1365,6 +1380,7 @@ impl GlyphbindApp {
             status_message: if cfg!(target_os = "android") { "Ready: open a PDF or start a new one.".into() } else { "Ready — open a PDF, drop one on the window, or combine files.".into() },
             render: None,
             snapshots: SnapshotWorker::new(egui_ctx.clone()),
+            spare: None,
             render_error: None,
             page_view: PageWorker::new(egui_ctx.clone()),
             thumbs: ThumbWorker::new(egui_ctx.clone()),
@@ -1409,6 +1425,7 @@ impl GlyphbindApp {
     }
 
     pub fn refresh_caches(&mut self) {
+        self.spare = None;
         if let Some(session) = &self.session {
             let doc = &session.document;
             let ov = session.overview();
@@ -1421,7 +1438,6 @@ impl GlyphbindApp {
                 Some(p) => glyphbind_core::preflight::run_profile(doc, &p),
                 None => run_preflight(doc),
             };
-            self.accessibility_checks = audit_accessibility(doc);
             self.bookmarks = list_bookmarks(doc);
             self.attachments = list_attachments(doc);
             self.annotations = list_annotations(doc);
@@ -1440,8 +1456,6 @@ impl GlyphbindApp {
             };
             self.overview = Some(ov);
             self.page_input = self.selected_page.to_string();
-            // Re-snapshot (off the UI thread) so the page view shows unsaved edits.
-            // ponytail: the clone itself still runs here (a memcpy of every object, a few ms for papers); share the document via Arc + copy-on-write if huge scans make edits hitch.
             self.edit_gen += 1;
             self.text_selection = None;
             self.render = None;
@@ -1453,7 +1467,11 @@ impl GlyphbindApp {
             if let Ok(mut m) = crate::render_worker::PICTURE_AREAS.lock() {
                 m.clear();
             }
-            self.snapshots.request(session.document.clone());
+            // Re-snapshot (off the UI thread) so the page view shows unsaved edits; the copy runs
+            // here, on several threads (0.27 s for a 750 MB binder, 25 ms for a 47 MB book).
+            if let Some(s) = self.session.as_mut() {
+                self.snapshots.request(glyphbind_core::fast_clone(&mut s.document));
+            }
         } else {
             self.render = None;
             self.render_error = None;
@@ -1463,7 +1481,6 @@ impl GlyphbindApp {
             self.overview = None;
             self.selection.clear();
             self.preflight_issues.clear();
-            self.accessibility_checks.clear();
             self.full_check.clear();
             self.tag_sel = None;
             self.bookmarks.clear();
@@ -1517,17 +1534,30 @@ impl GlyphbindApp {
 
     /// Installs a finished snapshot, if one arrived. Call once per frame.
     pub fn poll_snapshot(&mut self) {
-        match self.snapshots.poll() {
-            Some(Ok(snap)) => self.render = Some(Arc::new(snap)),
-            Some(Err(e)) => self.render_error = Some(e),
-            None => {}
+        let Some((result, doc)) = self.snapshots.poll() else { return };
+        match result {
+            Ok(snap) => self.render = Some(Arc::new(snap)),
+            Err(e) => self.render_error = Some(e),
+        }
+        self.spare = Some(((self.doc_serial, self.edit_gen), doc));
+    }
+
+    /// A copy of the open document: the spare from the snapshot worker when it still matches,
+    /// else a fresh one.
+    pub fn take_copy(&mut self) -> Option<Document> {
+        let key = (self.doc_serial, self.edit_gen);
+        let spare = self.spare.take();
+        let session = self.session.as_mut()?;
+        match spare {
+            Some((k, d)) if k == key && d.max_id == session.document.max_id && d.objects.len() == session.document.objects.len() => Some(d),
+            _ => Some(glyphbind_core::fast_clone(&mut session.document)),
         }
     }
 
     /// Applies an edit with undo support. On error the document is left untouched.
     pub fn edit(&mut self, f: impl FnOnce(&mut Document) -> Result<String, GlyphbindError>) {
+        let Some(before) = self.take_copy() else { return };
         let Some(session) = &mut self.session else { return };
-        let before = session.document.clone();
         match f(&mut session.document) {
             Ok(mut msg) => {
                 if !self.sig_status.is_empty() {
@@ -1742,10 +1772,13 @@ impl GlyphbindApp {
 
     /// The tab already showing `path`, if it is open.
     pub fn tab_with(&self, path: &std::path::Path) -> Option<usize> {
-        if self.session.as_ref().and_then(|s| s.path.as_deref()) == Some(path) {
+        // The same file however the path is written (letter case, `..`, a short name).
+        let real = std::fs::canonicalize(path).ok();
+        let same = |p: Option<&std::path::Path>| p.is_some_and(|p| p == path || (real.is_some() && std::fs::canonicalize(p).ok() == real));
+        if same(self.session.as_ref().and_then(|s| s.path.as_deref())) {
             return Some(self.active_tab);
         }
-        self.tabs.iter().position(|t| t.as_ref().is_some_and(|t| t.session.path.as_deref() == Some(path)))
+        self.tabs.iter().position(|t| t.as_ref().is_some_and(|t| same(t.session.path.as_deref())))
     }
 
     /// Replaces the window's document (used for a new tab).
@@ -1853,6 +1886,7 @@ impl GlyphbindApp {
             self.settings.remember(crate::settings::Recent { path, page: self.selected_page, zoom: self.zoom, fit_width: self.fit_width, fit_page: self.fit_page });
         }
         self.settings.dark = Some(self.dark);
+        self.settings.single_page = self.view_mode == ViewMode::Rendered;
         self.settings.night = crate::render_worker::NIGHT.load(std::sync::atomic::Ordering::Relaxed);
         self.settings.author = Some(self.author.clone());
         self.settings.ocr_lang = Some(self.ocr_lang.clone());
@@ -1876,7 +1910,7 @@ impl GlyphbindApp {
         }
         if let Some(i) = self.tab_with(&path) {
             self.switch_tab(i);
-            self.status_message = format!("{} is already open.", crate::actions::display_name(&path));
+            self.status_message = format!("{} is already open.", self.file_name());
             return;
         }
         match DocumentSession::open(&path) {
@@ -2064,6 +2098,13 @@ impl GlyphbindApp {
                     self.loupe_tex = None;
                 }
                 JobResult::Loupe(Err(e)) => self.status_message = format!("⚠ Loupe: {e}"),
+                JobResult::Latex(r) => match r {
+                    Ok(t) => {
+                        self.status_message = "The equation as LaTeX: see the LaTeX window".into();
+                        self.latex = Some(t);
+                    }
+                    Err(e) => self.status_message = format!("⚠ {e}"),
+                },
                 JobResult::AiText(r) => match r {
                     Ok(t) => self.ai_answer = Some(t),
                     Err(e) => self.status_message = format!("⚠ {e}"),
