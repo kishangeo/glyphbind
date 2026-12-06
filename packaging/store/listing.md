@@ -72,6 +72,8 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.1: the built-in user manual (F1) describes the new research tools below.
+
 Version 0.3.0, for research work:
 - Grain sizes of a folder of micrographs: the scale is read from the microscope's data (Zeiss, FEI / Thermo Fisher, Tescan) or the scale bar, the data bar is left out, and you get count, mean, median, D10, D90 and area per cent for each image and overall, saved as CSV.
 - Response to reviewers: paste the decision letter, or use the comments in the PDF, and get a numbered point-by-point response letter as Word or text.
