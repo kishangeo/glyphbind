@@ -23,7 +23,9 @@ impl Harness {
         static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
-        let app = GlyphbindApp::with_context(&ctx, crate::settings::Settings::default());
+        let mut app = GlyphbindApp::with_context(&ctx, crate::settings::Settings::default());
+        // The tests click on single pages (continuous scrolling, the default, has its own tests).
+        app.view_mode = crate::state::ViewMode::Rendered;
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!("glyphbind-uitest-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
@@ -477,7 +479,59 @@ fn reflow_turns_off_when_chosen_again() {
     assert_eq!(h.app.view_mode, crate::state::ViewMode::Text);
     h.frame();
     crate::ui::commands::run(&ctx, &mut h.app, "view_text");
-    assert_eq!(h.app.view_mode, crate::state::ViewMode::Rendered);
+    assert_eq!(h.app.view_mode, crate::state::ViewMode::Continuous, "back to the default, continuous scrolling");
+    crate::ui::commands::run(&ctx, &mut h.app, "view_continuous");
+    assert_eq!(h.app.view_mode, crate::state::ViewMode::Rendered, "continuous chosen again: single pages");
+}
+
+#[test]
+fn continuous_by_default_and_zoom_keeps_the_page() {
+    let fresh = GlyphbindApp::with_context(&egui::Context::default(), crate::settings::Settings::default());
+    assert_eq!(fresh.view_mode, crate::state::ViewMode::Continuous, "continuous scrolling is the default");
+    let single = GlyphbindApp::with_context(&egui::Context::default(), crate::settings::Settings { single_page: true, ..Default::default() });
+    assert_eq!(single.view_mode, crate::state::ViewMode::Rendered, "single pages when that was the last choice");
+    let mut h = Harness::new();
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    let mut doc = glyphbind_core::pages::blank_document(595.0, 842.0);
+    for p in 1..12 {
+        glyphbind_core::pages::insert_blank_page(&mut doc, p, 595.0, 842.0).unwrap();
+    }
+    let path = h.dir.join("zoom.pdf");
+    doc.save(&path).unwrap();
+    h.app.open_path(path);
+    for _ in 0..10 {
+        h.frame();
+    }
+    h.app.select_page(6);
+    for _ in 0..5 {
+        h.frame();
+    }
+    assert_eq!(h.app.selected_page, 6);
+    // The presets of the zoom list, as in the report: fit width, fit page, 50 %, 75 %, 125 %.
+    let presets: [(bool, bool, f32); 5] = [(true, false, 1.0), (false, true, 1.0), (false, false, 0.5), (false, false, 0.75), (false, false, 1.25)];
+    for (fw, fp, z) in presets {
+        h.app.fit_width = fw;
+        h.app.fit_page = fp;
+        h.app.zoom = z;
+        for _ in 0..5 {
+            h.frame();
+        }
+        assert_eq!(h.app.selected_page, 6, "zoom {z} (fit width {fw}, fit page {fp}) moved away from page 6");
+    }
+}
+
+#[test]
+fn opening_an_open_file_again_shows_its_tab() {
+    let mut h = Harness::new();
+    let path = h.open_paper("same.pdf", &["Same file"]);
+    let tabs = h.app.tabs.len();
+    h.app.open_path(path.clone());
+    // The same file written another way: upper-case name, and through `..`.
+    let other = path.parent().unwrap().join("..").join(path.parent().unwrap().file_name().unwrap()).join("SAME.PDF");
+    h.app.open_path(other);
+    h.frame();
+    assert_eq!(h.app.tabs.len(), tabs, "no second tab for the same file");
+    assert!(h.app.status_message.contains("already open"), "{}", h.app.status_message);
 }
 
 #[test]

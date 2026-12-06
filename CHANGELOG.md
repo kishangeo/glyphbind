@@ -12,6 +12,9 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 - `GLYPHBIND_FRAME_LOG=file`: writes every moment the window took longer than 50 ms, with the last action, for slowness reports.
 - Equation to LaTeX (Local AI): drag a box around an equation to get its LaTeX; also `glyphbind equation-latex`.
 - The interface library is updated (egui 0.38): smoother scrolling and text, current accessibility support.
+- One window: a PDF opened from Explorer while Glyphbind is open becomes a tab in that window (which comes to the front) instead of a second window, and a file that is already open just shows its tab, however its path is written.
+- Continuous scrolling is the default view; Glyphbind remembers if you switch to single pages.
+- Changing the zoom in continuous scrolling (the zoom list, fit width or page, Ctrl+wheel, + and −) stays on the page you are reading; it used to jump to another page.
 - Phones and narrow windows: tools open as a sheet along the bottom with the page still in sight (drag its edge to resize); the menus fold into one ☰ menu so the file's name fits; icons that drew as empty boxes on some screens now use symbols the bundled fonts have.
 - Windows: `glyphbind.exe` is now a small launcher for the command line inside `glyphbind-app.exe`, so the PDF engine ships once: the installed program is 35 MB smaller and the download about 13 MB smaller.
 

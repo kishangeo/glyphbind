@@ -1564,6 +1564,10 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     // Scroll to the page chosen elsewhere (toolbar, sidebar, keys).
     let seen_id = Id::unique("continuous_page");
     let seen = ui.data(|d| d.get_temp::<u32>(seen_id));
+    // Last frame's zoom and the spot in the middle of the view: (zoom, page, fraction down it,
+    // document).
+    let anchor_id = Id::unique("continuous_zoom_anchor");
+    let zoom_anchor = ui.data(|d| d.get_temp::<(f32, u32, f32, u64)>(anchor_id));
     let mut area = ScrollArea::vertical().id_salt("continuous").auto_shrink(false);
     if app.scroll_by != 0.0 {
         // Vim j / k / Ctrl+D / Ctrl+U.
@@ -1574,6 +1578,9 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         area = area.vertical_scroll_offset(app.cont_offset + speed * app.zoom * dt);
         ui.ctx().request_repaint();
+    } else if let Some(offset) = zoom_anchor.filter(|a| a.3 == app.doc_serial && (a.0 - app.zoom).abs() > 1e-4 && a.1 <= n).map(|(_, p, f, _)| tops[p as usize - 1] + f * shown_size(app, p).1 * app.zoom - ui.available_height() / 2.0) {
+        // The zoom changed (preset, fit, Ctrl+wheel): keep the spot in the middle of the view.
+        area = area.vertical_scroll_offset(offset.max(0.0));
     } else if seen != Some(app.selected_page) {
         area = area.vertical_scroll_offset(tops[app.selected_page as usize - 1] - GAP);
     }
@@ -1620,6 +1627,12 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         app.status_message = "Reached the end of the document.".into();
     }
     app.cont_offset = out.state.clamped_offset().y;
+    let mid = app.cont_offset + out.inner_rect.height() / 2.0;
+    if let Some(p) = (1..=n).rev().find(|p| tops[*p as usize - 1] <= mid) {
+        let h = (shown_size(app, p).1 * app.zoom).max(1.0);
+        let f = ((mid - tops[p as usize - 1]) / h).clamp(0.0, 1.0);
+        ui.data_mut(|d| d.insert_temp(anchor_id, (app.zoom, p, f, app.doc_serial)));
+    }
     scroll_markers(ui, app, out.inner_rect, &tops, total);
     if let Some((page, f)) = clicked_at {
         commit_click(app, page, f);

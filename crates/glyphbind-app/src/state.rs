@@ -833,6 +833,8 @@ pub struct GlyphbindApp {
     /// Auto-reload / forward search: last check, the file's (time, size) and a newer one
     /// waiting to settle; the SyncTeX data of the open PDF.
     pub tex_poll: std::time::Instant,
+    /// Another launch handed this window a file: bring it to the front (next frame).
+    pub raise_window: bool,
     /// Redactions applied this session, for the audit report.
     pub redaction_log: Vec<glyphbind_core::review::RedactionEntry>,
     /// Before / after preview: (what, before, after, wipe position).
@@ -1078,7 +1080,7 @@ impl GlyphbindApp {
             show_left: true,
             dark,
             applied_dark: None,
-            view_mode: ViewMode::Rendered,
+            view_mode: if settings.single_page { ViewMode::Rendered } else { ViewMode::Continuous },
             zoom: 1.0,
             fit_width: true,
             fit_page: false,
@@ -1232,6 +1234,7 @@ impl GlyphbindApp {
             split_strip: ThumbWorker::with_night(egui_ctx.clone(), true),
             zoom_to: None,
             tex_poll: std::time::Instant::now(),
+            raise_window: false,
             redaction_log: Vec::new(),
             preview: None,
             vault_name: String::new(),
@@ -1769,10 +1772,13 @@ impl GlyphbindApp {
 
     /// The tab already showing `path`, if it is open.
     pub fn tab_with(&self, path: &std::path::Path) -> Option<usize> {
-        if self.session.as_ref().and_then(|s| s.path.as_deref()) == Some(path) {
+        // The same file however the path is written (letter case, `..`, a short name).
+        let real = std::fs::canonicalize(path).ok();
+        let same = |p: Option<&std::path::Path>| p.is_some_and(|p| p == path || (real.is_some() && std::fs::canonicalize(p).ok() == real));
+        if same(self.session.as_ref().and_then(|s| s.path.as_deref())) {
             return Some(self.active_tab);
         }
-        self.tabs.iter().position(|t| t.as_ref().is_some_and(|t| t.session.path.as_deref() == Some(path)))
+        self.tabs.iter().position(|t| t.as_ref().is_some_and(|t| same(t.session.path.as_deref())))
     }
 
     /// Replaces the window's document (used for a new tab).
@@ -1880,6 +1886,7 @@ impl GlyphbindApp {
             self.settings.remember(crate::settings::Recent { path, page: self.selected_page, zoom: self.zoom, fit_width: self.fit_width, fit_page: self.fit_page });
         }
         self.settings.dark = Some(self.dark);
+        self.settings.single_page = self.view_mode == ViewMode::Rendered;
         self.settings.night = crate::render_worker::NIGHT.load(std::sync::atomic::Ordering::Relaxed);
         self.settings.author = Some(self.author.clone());
         self.settings.ocr_lang = Some(self.ocr_lang.clone());
@@ -1903,7 +1910,7 @@ impl GlyphbindApp {
         }
         if let Some(i) = self.tab_with(&path) {
             self.switch_tab(i);
-            self.status_message = format!("{} is already open.", crate::actions::display_name(&path));
+            self.status_message = format!("{} is already open.", self.file_name());
             return;
         }
         match DocumentSession::open(&path) {

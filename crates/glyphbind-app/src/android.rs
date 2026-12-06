@@ -271,7 +271,7 @@ fn name_of(path: &Path) -> String {
 /// saved copies back to where they came from.
 pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
     // Text copied in this frame goes to Android's clipboard (egui has none of its own there).
-    let copied = ctx.output(|o| o.copied_text.clone());
+    let copied: String = ctx.output(|o| o.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.as_str()) } else { None }).collect::<Vec<_>>().join("\n"));
     if !copied.is_empty() {
         java(|env, class| {
             let t = env.new_string(&copied)?;

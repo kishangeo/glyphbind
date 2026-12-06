@@ -345,7 +345,7 @@ fn reflow_view(ui: &mut egui::Ui, app: &mut GlyphbindApp) {
             go = Some(app.selected_page + 1);
         }
         if ui.button("✖ Back to page view").clicked() {
-            app.view_mode = crate::state::ViewMode::Rendered;
+            app.view_mode = crate::state::ViewMode::Continuous;
         }
     });
     ScrollArea::vertical().id_salt(("reflow", app.selected_page)).auto_shrink(false).show(ui, |ui| {

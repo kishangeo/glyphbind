@@ -24,6 +24,44 @@ pub fn parse_forward(args: &[std::ffi::OsString]) -> Option<(PathBuf, u32)> {
     Some((PathBuf::from(a), args.get(i + 2)?.to_string_lossy().parse().ok()?))
 }
 
+/// Held (locked) while a Glyphbind window is open, so a second `glyphbind-app file.pdf` (a
+/// double-click in Explorer) knows at once to hand the file to that window as a tab instead of
+/// opening a window of its own.
+fn window_lock() -> PathBuf {
+    std::env::temp_dir().join("glyphbind-window.lock")
+}
+
+/// True when another Glyphbind window is open (it holds the lock).
+pub fn window_open() -> bool {
+    std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(window_lock()).is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
+/// Marks this window as the one that takes files from later launches, and wakes it when a
+/// request arrives (an idle window draws no frames, so it would not look otherwise).
+pub fn claim_window(ctx: egui::Context) {
+    static LOCK: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+    let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(window_lock()) else { return };
+    if f.try_lock().is_err() {
+        return; // another window has it
+    }
+    let _ = LOCK.set(f);
+    let _ = std::thread::Builder::new().name("hand-over".into()).spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(250));
+        if request_file().exists() {
+            ctx.request_repaint();
+        }
+    });
+}
+
+/// Hands files from this launch to the open window (each opens there as a tab, or shows its
+/// tab if it is already open); true when the window took them all.
+pub fn hand_over_files(files: &[PathBuf]) -> bool {
+    if files.is_empty() {
+        return hand_over(Path::new(""), Path::new(PAGE_REQUEST), 0);
+    }
+    files.iter().all(|f| hand_over(f, Path::new(PAGE_REQUEST), 0))
+}
+
 /// In a hand-over request, in place of the .tex file: "just go to this page" (deep links).
 pub const PAGE_REQUEST: &str = "#page";
 
@@ -48,7 +86,7 @@ pub fn hand_over(pdf: &Path, tex: &Path, line: u32) -> bool {
     false
 }
 
-/// Once a second: a waiting forward-search request, and whether the open file changed on
+/// Once a second (sooner when [`claim_window`] wakes it): a waiting request from another launch, and whether the open file changed on
 /// disk (reloaded once it has stopped changing, if there are no unsaved edits).
 pub fn poll(app: &mut GlyphbindApp) {
     if app.tex_poll.elapsed() < Duration::from_millis(900) {
@@ -59,7 +97,11 @@ pub fn poll(app: &mut GlyphbindApp) {
         let _ = std::fs::remove_file(request_file());
         let mut l = text.lines();
         if let (Some(pdf), Some(tex), Some(line)) = (l.next(), l.next(), l.next().and_then(|n| n.trim().parse().ok())) {
-            app.open_path(PathBuf::from(pdf));
+            if !pdf.is_empty() {
+                app.open_path(PathBuf::from(pdf));
+            }
+            // Bring this window to the front, where the file is now shown.
+            app.raise_window = true;
             if tex == PAGE_REQUEST {
                 if app.session.is_some() && line >= 1 && line <= app.page_count() {
                     app.select_page(line);

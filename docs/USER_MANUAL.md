@@ -72,12 +72,15 @@ Hover over any button to see its name.
 - Every open document has a tab above the page. Click a tab to switch; **×** closes it.
 - Ctrl+Tab / Ctrl+Shift+Tab move between tabs; Ctrl+W closes the current tab.
 - Each tab keeps its own page, zoom, undo history, measurements and search results.
-- Opening a file that is already open switches to its tab.
+- Opening a file that is already open switches to its tab, also when it is opened again from
+  Explorer, Open with or a link.
+- One window holds every document: a PDF double-clicked in Explorer while Glyphbind is open
+  opens as a tab in that window, which comes to the front.
 - Closing a tab or quitting asks about every tab with unsaved changes.
 
 ## 2. Reading
 
-**Layers** (◫ tab in the left panel): documents with layers (optional content) list them here.
+**Layers** (▣ tab in the left panel): documents with layers (optional content) list them here.
 Untick a layer to hide it; this is saved as how the document opens. **Flatten layers** keeps
 what is shown as ordinary content and removes hidden layers' content.
 
@@ -98,7 +101,9 @@ Backspace, Page Up or a right-click. Home and End go to the first and last page;
 Pages play the transitions set for them (Organize → Page transitions) and move on by
 themselves when a page has a time set.
 
-- **View** menu: Single page, Continuous scroll, Two pages, Text layer only.
+- **View** menu: Single page, Continuous scroll (the default), Two pages, Text layer only.
+  Glyphbind remembers whether you last used single pages or continuous scrolling. Changing the
+  zoom keeps the part of the page you are reading in the middle of the window.
 - Zoom: Ctrl++ / Ctrl+-, Ctrl+mouse wheel, the zoom box on the toolbar, Fit width,
   Fit page (Ctrl+0), Actual size (Ctrl+1).
 - Pages: ← / → or Page Up / Page Down, Home / End, or type a number in the page box.

@@ -80,6 +80,10 @@ impl GlyphbindApp {
         #[cfg(feature = "demo")]
         demo::apply(self, ctx);
         texsync::poll(self);
+        if std::mem::take(&mut self.raise_window) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         // Autosave: copy unsaved edits for crash recovery every couple of minutes.
         if self.is_dirty() && self.edits != self.autosaved_edits && self.last_autosave.elapsed() >= recovery::INTERVAL {
             let path = self.session.as_ref().and_then(|s| s.path.clone());
@@ -204,6 +208,14 @@ pub fn desktop_main() -> eframe::Result<()> {
                 return Ok(());
             }
         }
+        // One window: files opened while Glyphbind is already open (a double-click in Explorer,
+        // Open with) become tabs there, and a file already open just shows its tab.
+        if !args.iter().any(|a| a.to_string_lossy().starts_with("--")) && texsync::window_open() {
+            let files: Vec<std::path::PathBuf> = args.iter().map(|a| std::path::absolute(a).unwrap_or_else(|_| a.into())).collect();
+            if texsync::hand_over_files(&files) {
+                return Ok(());
+            }
+        }
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -226,6 +238,7 @@ pub fn run_with(options: eframe::NativeOptions, args: Vec<std::ffi::OsString>) -
         Box::new(|cc| {
             startup_mark("window and OpenGL ready");
             let mut app = GlyphbindApp::new(cc);
+            texsync::claim_window(cc.egui_ctx.clone());
             startup_mark("app state ready");
             // `glyphbind-app file.pdf` (also how "Open with" passes the file).
             // Every file given opens in its own tab (Explorer passes several when many are opened).
