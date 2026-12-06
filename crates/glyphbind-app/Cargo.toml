@@ -31,6 +31,9 @@ serde_json = { workspace = true }
 # (`glyphbind-app --cli`, run by the small `glyphbind` launcher on Windows) is desktop only.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = { workspace = true }
+# Screen readers. Desktop only: eframe 0.38 allows it on Android only with GameActivity, and
+# the Android app uses NativeActivity.
+eframe = { workspace = true, features = ["accesskit"] }
 glyphbind-cli = { path = "../glyphbind-cli" }
 
 # Android: the system's document screens, through the Java activity (see src/android.rs).
