@@ -91,6 +91,21 @@ enum Commands {
         #[arg(long)]
         no_ocr: bool,
     },
+    /// Benchmark: open, render (150 dpi) and text times per page on your PDFs (median of
+    /// --repeat runs), peak memory, and the accuracy of grain sizes and plot reading on synthetic
+    /// inputs with known values. Prints CSV
+    Bench {
+        /// PDFs to time (none: only the accuracy checks)
+        pdfs: Vec<PathBuf>,
+        #[arg(long, default_value_t = 3)]
+        repeat: usize,
+        /// Pages timed per file at most
+        #[arg(long, default_value_t = 20)]
+        pages: u32,
+        /// Leave out the accuracy checks
+        #[arg(long)]
+        no_accuracy: bool,
+    },
     /// Compare papers with a local AI model (Ollama): one row per PDF, one column per question;
     /// each value with the page it is from ("?" when it is not found there). Prints CSV
     ComparePapers {
@@ -1104,6 +1119,29 @@ fn run(cli: Cli) -> Res {
                 }
             }
             println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Commands::Bench { pdfs, repeat, pages, no_accuracy } => {
+            use glyphbind_core::bench;
+            println!("# Glyphbind {} on {} {}, {} threads", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH, std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+            let pdfs = expand(&pdfs);
+            if !pdfs.is_empty() {
+                let mut rows = Vec::new();
+                for f in &pdfs {
+                    match bench::bench_file(f, repeat, pages) {
+                        Ok(r) => rows.push(r),
+                        Err(e) => eprintln!("{}: {e}", f.display()),
+                    }
+                }
+                print!("{}", bench::files_csv(&rows));
+            }
+            if !no_accuracy {
+                println!();
+                print!("{}", bench::accuracy_csv(&bench::accuracy()?));
+            }
+            if let Some(mb) = bench::peak_memory_mb() {
+                println!("{}# peak memory: {mb:.0} MB", if no_accuracy && pdfs.is_empty() { "" } else { "
+" });
+            }
         }
         Commands::ComparePapers { pdfs, columns, model, endpoint, markdown } => {
             use glyphbind_core::compare;

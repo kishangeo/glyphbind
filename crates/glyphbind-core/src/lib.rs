@@ -8,6 +8,7 @@ pub mod acrotools;
 pub mod annotations;
 pub mod articles;
 pub mod barcode;
+pub mod bench;
 pub mod batch;
 pub mod certsec;
 pub mod citations;

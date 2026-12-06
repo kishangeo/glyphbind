@@ -857,6 +857,12 @@ glyphbind diff old.pdf new.pdf
 glyphbind ltv signed.pdf signed_LTV.pdf
 ```
 
+**Benchmark**: `glyphbind bench papers\*.pdf > bench.csv` times opening, rendering at 150 dpi and
+reading the text of each PDF (the median of three runs; `--repeat`, `--pages`), then checks the
+accuracy of grain sizes and plot reading on generated test inputs whose true values are known,
+and prints the peak memory. The first line names the version, system and number of threads, so
+the numbers can be reported and repeated.
+
 Set the environment variable `GLYPHBIND_OFFLINE=1` to keep the command line off the internet.
 
 ## 15. Keyboard shortcuts
