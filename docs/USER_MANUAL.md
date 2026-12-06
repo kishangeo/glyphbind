@@ -207,6 +207,8 @@ box over the image. Every grain inside becomes an area measurement with its equi
 diameter, so the table, summary, histogram and CSV above cover them. Grains cut by the box edge
 are left out, because their size is unknown. Calibrate the scale first for real units.
 
+### 4.1 Grain sizes of a folder
+
 **Grain sizes of a folder** (Measure → Count grains → **📁 Grain sizes of a folder…**, or Ctrl+K
 and type *grain*) measures every micrograph in a folder at once: TIFF, PNG, JPEG or BMP files,
 straight from the microscope. Press **📁 Choose folder…**. Each image's scale is read from the
@@ -231,11 +233,15 @@ area per cent). Grains that touch each other are counted as one: if the preview 
 joined, move the threshold. The same is available from the command line:
 `glyphbind grains FOLDER --lighter --grains-csv grains.csv` prints the summary as CSV.
 
+### 4.2 Digitize a plot
+
 **Digitize a plot** (Measure → 📈 Digitize a plot) reads data back out of a published graph.
 Type the values of two ticks on the x axis and two on the y axis (tick *log* for a logarithmic
 axis), press **📈 Click ticks and points**, click those four ticks on the plot in the order x1,
 x2, y1, y2, then click the data points. **📋 Copy CSV** gives x,y for every point; **↶ Undo
 point** and **Clear** correct mistakes. Zoom in first for accuracy.
+
+### 4.3 Read all curves (vector plots)
 
 **Read all curves (vector plots)**: most plots in recent papers are drawn as lines, not
 pictures. Press **〰 Read all curves** and drag a box around the plot's data area (inside the
@@ -350,18 +356,6 @@ LaTeX; entries with a DOI are filled in from Crossref (unless offline mode is on
 keep their printed text. Command line: `glyphbind review-report ms.pdf`,
 `glyphbind check-refs ms.pdf --online`, `glyphbind refs-bibtex ms.pdf --online`.
 
-**Response to reviewers** (Comment tool → ✉ Response to reviewers) is for the other side: your
-own paper came back with reviews. Paste the decision letter into the box. Each heading such as
-*Reviewer #1*, *Referee B* or *Editor's comments* starts a reviewer, and their numbered or
-bulleted points (or, without numbers, their paragraphs) become separate comments; the greeting
-before the first heading is left out. If the reviewers commented the PDF itself instead, leave
-the box empty: each comment author becomes a reviewer, with the comments in page order and their
-line numbers. **💾 Save as Word…** writes the response letter: a heading per reviewer, each
-comment quoted and numbered (E.1 for the editor, R1.1, R1.2 for Reviewer 1, …) with the place
-it refers to (L42–45, p. 7), then *Response* and *Changes* lines to fill in. **📋 Copy as text**
-gives the same as plain text. Command line: `glyphbind response-letter letter.txt --docx
-response.docx` (or a commented .pdf instead of the letter).
-
 **Articles** (Bookmarks panel → Articles): an article is a chain of boxes, column to column and
 page to page, that readers follow in order. Click a part to go to it, 🗑 to delete an article,
 or type a title and **Draw a new article…**: drag a box around each part in reading order,
@@ -409,6 +403,20 @@ your own image) and replies. The side panel's comment tab lists all comments.
   Tick **Keep notes in a folder** and choose a folder (an Obsidian vault, for example): each
   time you save a PDF, its highlights and notes are written to `<folder>/<file name>.md`,
   with a link back to the PDF, so your notes stay up to date by themselves.
+
+### 5.4 Response to reviewers
+
+**Response to reviewers** (Comment tool → ✉ Response to reviewers) is for the other side: your
+own paper came back with reviews. Paste the decision letter into the box. Each heading such as
+*Reviewer #1*, *Referee B* or *Editor's comments* starts a reviewer, and their numbered or
+bulleted points (or, without numbers, their paragraphs) become separate comments; the greeting
+before the first heading is left out. If the reviewers commented the PDF itself instead, leave
+the box empty: each comment author becomes a reviewer, with the comments in page order and their
+line numbers. **💾 Save as Word…** writes the response letter: a heading per reviewer, each
+comment quoted and numbered (E.1 for the editor, R1.1, R1.2 for Reviewer 1, …) with the place
+it refers to (L42–45, p. 7), then *Response* and *Changes* lines to fill in. **📋 Copy as text**
+gives the same as plain text. Command line: `glyphbind response-letter letter.txt --docx
+response.docx` (or a commented .pdf instead of the letter).
 
 ## 6. Scans and OCR
 
@@ -617,12 +625,17 @@ The **Library** tool keeps a full-text index of a folder and all its subfolders.
    cited file) for a spreadsheet or a network program such as Gephi. Only references printed
    with a DOI count, so older papers contribute less.
 
+### 9.1 Zotero and keeping the index current
+
 The index is brought up to date by itself the first time you open the Library in a session
 (only new and changed files are read). If Zotero is installed, **Zotero's PDFs** indexes the
 PDFs attached in your Zotero library (`Zotero/storage`).
 
 Files over 250 MB are indexed by name and checksum only (reading them needs more memory
 than most PCs have free). Scanned PDFs need OCR before their text can be found.
+
+With Zotero running, **➕ Zotero** in the reference panel (chapter 11, Inspect) adds a paper to the
+collection open in Zotero.
 
 ## 10. Export
 
@@ -1013,21 +1026,6 @@ most of its words (not all words need to appear) and gives the model a passage o
 answer cites them as [1], [2] …, and the list under it links each number to its file and page:
 click one to check the source.
 
-**Compare papers**: search your Library first (for example *ringwoodite shock veins*); the
-papers found, up to 20, become the rows of a table. Type the columns you want, separated by
-semicolons, such as *Sample; Method; Pressure (GPa); Temperature; Phases found; Main result*
-(Glyphbind remembers them), and press **📊 Compare the papers found**. For each paper, the model
-gets its first page and the pages that best match the columns, and answers each column with the
-page it took the value from. Glyphbind then checks every value against that page: all its
-numbers must be printed there (as whole numbers: 200 does not match 2000), or, for words, most
-of them. A value that is not found is moved to a page that has it, if any; otherwise it is
-marked ⚠. The table fills in paper by paper; click the page under a value to open the paper
-there. **💾 Save CSV…** gives each value and its page (with ? after an unchecked page);
-**💾 Save Markdown…** writes a table whose values link to their pages with glyphbind:// links,
-which open the PDF at that page from Obsidian or another Markdown editor. A text model such as
-llama3.1 or qwen2.5 works better here than a picture model. Command line: `glyphbind
-compare-papers *.pdf --model llama3.1 --columns "Sample; Pressure (GPa)" --markdown table.md`.
-
 **Compare → click a change**: an added or changed line in the comparison list is outlined on the
 page when you click it.
 
@@ -1057,6 +1055,23 @@ links know where it is.
 **Organize** shows every page as a grid: the **Size** slider (or Ctrl + mouse wheel) makes the
 thumbnails smaller to see 40 or more pages at once. Point at a page for rotate (⟲ ⟳) and
 delete (🗑) buttons; they act on all the selected pages when the page is one of them.
+
+### 18.12 Compare papers (local AI)
+
+**Compare papers**: search your Library first (for example *ringwoodite shock veins*); the
+papers found, up to 20, become the rows of a table. Type the columns you want, separated by
+semicolons, such as *Sample; Method; Pressure (GPa); Temperature; Phases found; Main result*
+(Glyphbind remembers them), and press **📊 Compare the papers found**. For each paper, the model
+gets its first page and the pages that best match the columns, and answers each column with the
+page it took the value from. Glyphbind then checks every value against that page: all its
+numbers must be printed there (as whole numbers: 200 does not match 2000), or, for words, most
+of them. A value that is not found is moved to a page that has it, if any; otherwise it is
+marked ⚠. The table fills in paper by paper; click the page under a value to open the paper
+there. **💾 Save CSV…** gives each value and its page (with ? after an unchecked page);
+**💾 Save Markdown…** writes a table whose values link to their pages with glyphbind:// links,
+which open the PDF at that page from Obsidian or another Markdown editor. A text model such as
+llama3.1 or qwen2.5 works better here than a picture model. Command line: `glyphbind
+compare-papers *.pdf --model llama3.1 --columns "Sample; Pressure (GPa)" --markdown table.md`.
 
 ## 19. Installing Glyphbind
 
