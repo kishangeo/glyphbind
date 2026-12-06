@@ -526,8 +526,10 @@ fn opening_an_open_file_again_shows_its_tab() {
     let path = h.open_paper("same.pdf", &["Same file"]);
     let tabs = h.app.tabs.len();
     h.app.open_path(path.clone());
-    // The same file written another way: upper-case name, and through `..`.
-    let other = path.parent().unwrap().join("..").join(path.parent().unwrap().file_name().unwrap()).join("SAME.PDF");
+    // The same file written another way: through `..`, and on Windows in upper case (Linux
+    // names are case-sensitive, so SAME.PDF would be another file there).
+    let name = if cfg!(windows) { "SAME.PDF" } else { "same.pdf" };
+    let other = path.parent().unwrap().join("..").join(path.parent().unwrap().file_name().unwrap()).join(name);
     h.app.open_path(other);
     h.frame();
     assert_eq!(h.app.tabs.len(), tabs, "no second tab for the same file");
