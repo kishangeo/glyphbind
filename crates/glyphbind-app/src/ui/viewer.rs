@@ -61,6 +61,7 @@ fn banner(ui: &mut Ui, app: &mut GlyphbindApp) {
                 if ui.add(white("Done (Esc)")).on_hover_text("Stop using this tool").clicked() {
                     app.click_tool = ClickTool::None;
                     app.ink_strokes.clear();
+                    app.poly_points.clear();
                 }
                 if matches!(app.click_tool, ClickTool::Polygon | ClickTool::PolyLine | ClickTool::Cloud | ClickTool::MeasureArea) && !app.poly_points.is_empty() {
                     if ui.add(white("Clear")).on_hover_text("Clear the points or strokes drawn so far").clicked() {
@@ -95,15 +96,15 @@ fn banner(ui: &mut Ui, app: &mut GlyphbindApp) {
 }
 
 fn finish_polygon(app: &mut GlyphbindApp) {
-    let pts = std::mem::take(&mut app.poly_points);
     let (page, closed) = (app.poly_page, app.click_tool == ClickTool::Polygon);
     if app.click_tool == ClickTool::MeasureArea {
         let Some(doc) = app.session.as_ref().map(|s| &s.document) else { return };
-        let user: Vec<(f64, f64)> = pts.iter().filter_map(|p| glyphbind_core::stamp::page_frac_to_user(doc, page, p.0, p.1).ok()).collect();
+        let user: Vec<(f64, f64)> = app.poly_points.iter().filter_map(|p| glyphbind_core::stamp::page_frac_to_user(doc, page, p.0, p.1).ok()).collect();
         if user.len() < 3 {
             app.status_message = "Click at least three points around the outline.".into();
-            return;
+            return; // keep the points so far
         }
+        let pts = std::mem::take(&mut app.poly_points);
         use glyphbind_core::measure as ms;
         let m = crate::state::Measurement { page, points: pts, area: true, size_pt: ms::polygon_area(&user), perimeter_pt: ms::path_length(&user, true) };
         let (v, unit, _) = app.measured(&m);
@@ -111,6 +112,7 @@ fn finish_polygon(app: &mut GlyphbindApp) {
         app.measurements.push(m);
         return;
     }
+    let pts = std::mem::take(&mut app.poly_points);
     let (color, width, author, text) = (app.markup_color, app.ink_width, app.author.clone(), app.note_text.clone());
     if app.click_tool == ClickTool::Cloud {
         app.edit(|d| ann::add_cloud(d, page, &pts, color, width, &text, &author).map(|_| format!("Added a cloud on page {page}")));
@@ -1461,6 +1463,52 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
         let f = frac(img, p);
         if crate::texsync::inverse_search(app, page, f.0, f.1) {
             return;
+        }
+    }
+    // Outlines (area, polygon, polyline, cloud): a rubber band to the pointer; clicking the
+    // first point, double-clicking or Enter closes it; Backspace takes back the last point.
+    if matches!(tool, ClickTool::Polygon | ClickTool::PolyLine | ClickTool::Cloud | ClickTool::MeasureArea) {
+        let mine = app.poly_page == page && !app.poly_points.is_empty();
+        let closes = tool != ClickTool::PolyLine;
+        let first = app.poly_points.first().map(|f| screen(img, *f));
+        let hover = ui.ctx().pointer_hover_pos().filter(|p| img.contains(*p));
+        let n = app.poly_points.len();
+        let on_first = |p: Pos2| closes && n >= 3 && first.is_some_and(|f| f.distance(p) <= 10.0);
+        if mine {
+            if let (Some(h), Some(last)) = (hover, app.poly_points.last().map(|f| screen(img, *f))) {
+                let painter = ui.painter_at(img);
+                let c = rgb(app.markup_color);
+                painter.line_segment([last, h], Stroke::new(1.5_f32, c.gamma_multiply(0.7)));
+                if on_first(h) {
+                    painter.circle_stroke(first.unwrap(), 8.0, Stroke::new(2.0_f32, theme::accent(app.dark)));
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                } else if closes && app.poly_points.len() >= 2 {
+                    painter.add(egui::Shape::dashed_line(&[h, first.unwrap()], Stroke::new(1.0_f32, c.gamma_multiply(0.5)), 6.0, 4.0));
+                }
+            }
+            let (enter, back) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Backspace)));
+            if !ui.ctx().text_edit_focused() {
+                if enter {
+                    finish_polygon(app);
+                    return;
+                }
+                if back {
+                    app.poly_points.pop();
+                }
+            }
+        }
+        if shown.double_clicked() {
+            // The first click of the pair already set the last point.
+            if mine {
+                finish_polygon(app);
+            }
+            return;
+        }
+        if let (true, Some(p)) = (shown.clicked(), shown.interact_pointer_pos()) {
+            if mine && on_first(p) {
+                finish_polygon(app);
+                return;
+            }
         }
     }
     if tool.is_click() {

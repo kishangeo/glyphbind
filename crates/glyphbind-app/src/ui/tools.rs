@@ -780,6 +780,7 @@ fn click_tool_button(ui: &mut Ui, app: &mut GlyphbindApp, tool: ClickTool, label
     }
     if resp.clicked() {
         app.click_tool = if on { ClickTool::None } else { tool };
+        app.poly_points.clear(); // a new tool starts a new outline
         app.tool = if app.tool == Tool::Organize { Tool::View } else { app.tool };
     }
 }

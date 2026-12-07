@@ -592,6 +592,50 @@ fn holding_space_drags_the_page_like_the_hand() {
 }
 
 #[test]
+fn area_outline_closes_on_the_first_point_double_click_or_enter() {
+    let mut h = Harness::new();
+    h.open_paper("area.pdf", &["Olivine to ringwoodite"]);
+    let press = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    h.app.click_tool = ClickTool::MeasureArea;
+    h.frame();
+    let img = h.app.page_rect.unwrap().1;
+    let at = |fx: f32, fy: f32| img.min + img.size() * Vec2::new(fx, fy);
+    let outline = |h: &mut Harness| {
+        for (x, y) in [(0.2, 0.2), (0.6, 0.2), (0.6, 0.5)] {
+            h.click(at(x, y));
+        }
+        assert_eq!(h.app.poly_points.len(), 3);
+    };
+    // Clicking the first point again closes it and gives the area at once.
+    outline(&mut h);
+    h.click(at(0.2, 0.2) + Vec2::new(4.0, -3.0));
+    assert_eq!(h.app.measurements.len(), 1, "{}", h.app.status_message);
+    assert_eq!(h.app.measurements[0].points.len(), 3);
+    assert!(h.app.poly_points.is_empty() && h.app.status_message.starts_with("Area #1"), "{}", h.app.status_message);
+    // The next click starts a new outline, not joined to the old one.
+    // Enter closes it.
+    outline(&mut h);
+    h.frame_with(vec![press(egui::Key::Enter)], Modifiers::NONE);
+    assert_eq!(h.app.measurements.len(), 2);
+    // A double-click sets the last point and closes it.
+    outline(&mut h);
+    let p = at(0.2, 0.5);
+    h.move_to(p);
+    for pressed in [true, false, true, false] {
+        h.button(p, PointerButton::Primary, pressed);
+    }
+    h.frame();
+    assert_eq!(h.app.measurements.len(), 3);
+    assert_eq!(h.app.measurements[2].points.len(), 4, "the double-click added one point, not two");
+    // Backspace takes back a point; Esc drops an unfinished outline.
+    outline(&mut h);
+    h.frame_with(vec![press(egui::Key::Backspace)], Modifiers::NONE);
+    assert_eq!(h.app.poly_points.len(), 2);
+    h.frame_with(vec![press(egui::Key::Escape)], Modifiers::NONE);
+    assert!(h.app.poly_points.is_empty());
+}
+
+#[test]
 fn opening_an_open_file_again_shows_its_tab() {
     let mut h = Harness::new();
     let path = h.open_paper("same.pdf", &["Same file"]);

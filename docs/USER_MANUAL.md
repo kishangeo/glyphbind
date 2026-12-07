@@ -190,8 +190,11 @@ Open the **Measure** tool (rail, or 📏 on the toolbar).
    press **📐 Calibrate** and drag along the scale bar from end to end. Zoom in first; hold
    **Shift** to keep the line straight.
 3. **Length**: drag across a feature.
-4. **Area**: click around an outline, then press **Finish**. Areas also give the perimeter and
-   the equivalent-circle diameter.
+4. **Area**: click around an outline, then close it: click the first point again (a ring shows
+   when you are on it), double-click the last point, press **Enter**, or press **✔ Finish**. The
+   area appears on the page at once, and your next click starts a new outline. **Backspace** takes
+   back the last point; **Esc** drops an unfinished outline. Areas also give the perimeter and
+   the equivalent-circle diameter. Polygons, polylines and clouds close the same way.
 
 Every page has its own scale (images often differ in magnification); **Use on all pages**
 applies one scale everywhere. Without a scale, values are millimetres on the page.

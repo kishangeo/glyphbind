@@ -288,6 +288,7 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
         app.drag_from = None;
         app.selection.clear();
         app.ink_strokes.clear();
+        app.poly_points.clear();
         app.auto_scroll = None;
         app.measure = None;
         app.text_selection = None;

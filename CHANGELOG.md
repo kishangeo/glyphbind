@@ -7,6 +7,7 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 
 ## Unreleased
 - Hold Space and drag to move the page (the hand tool for a moment, whatever tool is chosen), as in Acrobat.
+- Area measurement (and polygons, polylines, clouds): close the outline by clicking its first point, double-clicking, or pressing Enter, and see the area at once; Backspace takes back a point. An unfinished outline is dropped when the tool is closed, so it no longer joins on to the next one.
 
 ## 0.3.3 - 2026-12-07
 - Hand tool (✋ on the toolbar, View → Reading tools, Ctrl+K "hand"): drag the page to move it after zooming in, in continuous scrolling as well as single pages.
