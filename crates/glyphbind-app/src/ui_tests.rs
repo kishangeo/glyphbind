@@ -567,6 +567,31 @@ fn zoomed_in_pages_scroll_sideways_and_the_hand_drags_them() {
 }
 
 #[test]
+fn holding_space_drags_the_page_like_the_hand() {
+    let mut h = Harness::new();
+    h.open_paper("space.pdf", &["Olivine to ringwoodite", "Shock veins"]);
+    h.app.fit_width = false;
+    h.app.zoom = 4.0;
+    for _ in 0..6 {
+        h.frame();
+    }
+    let key = |pressed| Event::Key { key: egui::Key::Space, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    let before = h.app.view_scroll.0;
+    h.frame_with(vec![key(true)], Modifiers::NONE);
+    h.drag(Pos2::new(500.0, 450.0), Pos2::new(380.0, 350.0));
+    h.frame_with(vec![key(false)], Modifiers::NONE);
+    h.frame();
+    let after = h.app.view_scroll.0;
+    assert!(after.x - before.x > 60.0 && after.y - before.y > 50.0, "Space + drag moved the view from {before:?} to {after:?}");
+    assert!(h.app.text_selection.is_none(), "Space + drag selected text");
+    assert_eq!(h.app.click_tool, ClickTool::None, "the tool chosen is kept");
+    // Space let go: dragging selects text again instead of moving the page.
+    h.drag(Pos2::new(500.0, 450.0), Pos2::new(380.0, 350.0));
+    h.frame();
+    assert_eq!(h.app.view_scroll.0, after, "the page moved without Space");
+}
+
+#[test]
 fn opening_an_open_file_again_shows_its_tab() {
     let mut h = Harness::new();
     let path = h.open_paper("same.pdf", &["Same file"]);

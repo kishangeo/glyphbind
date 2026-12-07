@@ -109,7 +109,9 @@ themselves when a page has a time set.
 - Zoomed in past the window's width, a scroll bar along the bottom moves the page left and
   right, in every view. The **hand** (✋ on the toolbar, View → Reading tools → Hand, or Ctrl+K
   "hand") moves the page in any direction as you drag it; click ✋ again to go back to
-  selecting text. Continuous scrolling stays on while the hand is chosen.
+  selecting text. Continuous scrolling stays on while the hand is chosen. Or hold **Space**
+  and drag, whatever tool is chosen: let go of Space and the tool is back (not while typing
+  in a text box).
 - Pages: ← / → or Page Up / Page Down, Home / End, or type a number in the page box.
 - **Night reading** (View menu or right-click on a page): light text on dark pages. Images are
   inverted too. Glyphbind remembers the choice.

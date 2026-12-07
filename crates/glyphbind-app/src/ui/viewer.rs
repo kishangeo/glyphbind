@@ -1396,8 +1396,11 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
     }
     let at = if app.menu_at.0 == page { app.menu_at.1 } else { (0.5, 0.5) };
     shown.context_menu(|ui| page_menu(ui, app, page, at));
-    // Hand: dragging moves the view; the scroll areas apply `hand_pan` next frame.
-    if app.click_tool == ClickTool::Hand {
+    // Hand: dragging moves the view; the scroll areas apply `hand_pan` next frame. Holding
+    // Space gives the hand for a moment whatever tool is chosen (as in Acrobat), unless a text
+    // field has the keyboard.
+    let space = ui.input(|i| i.key_down(egui::Key::Space)) && !ui.ctx().text_edit_focused();
+    if app.click_tool == ClickTool::Hand || space {
         if shown.dragged() {
             app.hand_pan += shown.drag_delta();
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
