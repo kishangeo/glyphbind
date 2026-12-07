@@ -553,6 +553,16 @@ fn zoomed_in_pages_scroll_sideways_and_the_hand_drags_them() {
         assert!(after.x - before.x > 60.0 && after.y - before.y > 50.0, "{mode:?}: hand moved the view from {before:?} to {after:?}");
         assert!(h.app.text_selection.is_none(), "the hand selected text");
         assert_eq!(h.app.view_mode, mode);
+        if mode == crate::state::ViewMode::Continuous {
+            // Zooming in from fit width stayed in the middle sideways: drag to the right end
+            // and compare.
+            for _ in 0..4 {
+                h.drag(Pos2::new(900.0, 450.0), Pos2::new(300.0, 450.0));
+            }
+            h.frame();
+            let end = offset(&h).x;
+            assert!((before.x - end / 2.0).abs() < end * 0.1, "zoomed to {} of 0..{end}, not the middle", before.x);
+        }
     }
 }
 

@@ -1318,6 +1318,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
 
     let mut clicked_at = None;
     let mut drag_done = None;
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid(); // always-visible scroll bars
     let mut area = ScrollArea::both().auto_shrink(false);
     if app.hand_pan != egui::Vec2::ZERO {
         app.pan_to = Some((app.view_scroll.0 - std::mem::take(&mut app.hand_pan)).max(egui::Vec2::ZERO));
@@ -1585,6 +1586,9 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     let zoom_anchor = ui.data(|d| d.get_temp::<(f32, u32, f32, u64)>(anchor_id));
     // Both ways: zoomed past the window's width, the sides of the page are reached with the
     // bottom scroll bar (or the hand tool).
+    // Scroll bars always shown (not egui's floating ones, which fade out): the bottom one tells
+    // that the page is wider than the window.
+    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let mut area = ScrollArea::both().id_salt("continuous").auto_shrink(false);
     let view_w = ui.available_width();
     if app.hand_pan != egui::Vec2::ZERO {
@@ -1602,7 +1606,10 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     } else if let Some((offset, old_zoom)) = zoom_anchor.filter(|a| a.3 == app.doc_serial && (a.0 - app.zoom).abs() > 1e-4 && a.1 <= n).map(|(z, p, f, _)| (tops[p as usize - 1] + f * shown_size(app, p).1 * app.zoom - ui.available_height() / 2.0, z)) {
         // The zoom changed (preset, fit, Ctrl+wheel): keep the spot in the middle of the view,
         // up and down and sideways.
-        let x = (app.cont_offset_x + view_w / 2.0) * app.zoom / old_zoom.max(1e-4) - view_w / 2.0;
+        // The middle of the view as a fraction of the content's width, then and now.
+        let old_w = view_w.max(widest * old_zoom / app.zoom + 2.0 * GAP);
+        let new_w = view_w.max(widest + 2.0 * GAP);
+        let x = (app.cont_offset_x + view_w / 2.0) / old_w * new_w - view_w / 2.0;
         area = area.scroll_offset(vec2(x.max(0.0), offset.max(0.0)));
     } else if seen != Some(app.selected_page) {
         area = area.vertical_scroll_offset(tops[app.selected_page as usize - 1] - GAP);
