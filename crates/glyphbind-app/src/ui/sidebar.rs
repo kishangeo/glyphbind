@@ -196,14 +196,12 @@ fn pages_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 /// Named destinations: places links and other documents can point to by name.
 fn destinations(ui: &mut Ui, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new("Destinations").id_salt("dests").show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut app.new_dest).hint_text("New destination name").desired_width(ui.available_width() - 40.0));
-            if ui.button("➕").on_hover_text(format!("A destination at page {}", app.selected_page)).clicked() {
-                let (name, page) = (app.new_dest.trim().to_string(), app.selected_page);
-                app.edit(|d| glyphbind_core::outline::add_destination(d, &name, page).map(|_| format!("Destination \"{name}\" → page {page}")));
-                app.new_dest.clear();
-            }
-        });
+        let tip = format!("A destination at page {}", app.selected_page);
+        if text_and_button(ui, &mut app.new_dest, "New destination name", "➕", &tip).1 {
+            let (name, page) = (app.new_dest.trim().to_string(), app.selected_page);
+            app.edit(|d| glyphbind_core::outline::add_destination(d, &name, page).map(|_| format!("Destination \"{name}\" → page {page}")));
+            app.new_dest.clear();
+        }
         let list = app.session.as_ref().map(|s| glyphbind_core::outline::list_destinations(&s.document)).unwrap_or_default();
         let (mut go, mut remove) = (None, None);
         for (name, page) in &list {
@@ -266,17 +264,14 @@ fn articles(ui: &mut Ui, app: &mut GlyphbindApp) {
 fn bookmarks_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
     destinations(ui, app);
     articles(ui, app);
-    ui.horizontal(|ui| {
-        let resp = ui.add(egui::TextEdit::singleline(&mut app.new_bookmark).hint_text("New bookmark title").desired_width(ui.available_width() - 40.0));
-        let go = ui.button("➕").on_hover_text(format!("Bookmark page {}", app.selected_page)).clicked()
-            || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-        if go {
-            let title = if app.new_bookmark.trim().is_empty() { format!("Page {}", app.selected_page) } else { app.new_bookmark.trim().to_string() };
-            let page = app.selected_page;
-            app.edit(|d| glyphbind_core::outline::add_bookmark(d, &title, page).map(|_| format!("Added bookmark \"{title}\"")));
-            app.new_bookmark.clear();
-        }
-    });
+    let tip = format!("Bookmark page {}", app.selected_page);
+    let (resp, clicked) = text_and_button(ui, &mut app.new_bookmark, "New bookmark title", "➕", &tip);
+    if clicked || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+        let title = if app.new_bookmark.trim().is_empty() { format!("Page {}", app.selected_page) } else { app.new_bookmark.trim().to_string() };
+        let page = app.selected_page;
+        app.edit(|d| glyphbind_core::outline::add_bookmark(d, &title, page).map(|_| format!("Added bookmark \"{title}\"")));
+        app.new_bookmark.clear();
+    }
     ui.separator();
     if app.bookmarks.is_empty() {
         hint(ui, app, "This document has no bookmarks. Type a title above to bookmark the current page.");
@@ -519,18 +514,28 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
 }
 
+/// A one-line text box with a button after it, filling the row exactly: the button is laid out
+/// first (from the right) and the box takes what is left. Sizing the box as "the row minus a
+/// guess at the button" overflowed by a few points, and the side panel grew every frame.
+/// Returns (the box, whether the button was clicked).
+pub fn text_and_button(ui: &mut Ui, text: &mut String, hint: &str, button: &str, tip: &str) -> (egui::Response, bool) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let clicked = ui.button(button).on_hover_text(tip).clicked();
+        let resp = ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(ui.available_width()));
+        (resp, clicked)
+    })
+    .inner
+}
+
 fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
-    ui.horizontal(|ui| {
-        let resp = ui.add(egui::TextEdit::singleline(&mut app.search_query).hint_text("Search text…").desired_width(ui.available_width() - 40.0));
-        if app.focus_search {
-            resp.request_focus();
-            app.focus_search = false;
-        }
-        let go = ui.button("🔍").on_hover_text("Search").clicked() || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-        if go {
-            app.start_search(ctx);
-        }
-    });
+    let (resp, clicked) = text_and_button(ui, &mut app.search_query, "Search text…", "🔍", "Search");
+    if app.focus_search {
+        resp.request_focus();
+        app.focus_search = false;
+    }
+    if clicked || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+        app.start_search(ctx);
+    }
     ui.horizontal_wrapped(|ui| {
         let o = &mut app.search_opts;
         ui.checkbox(&mut o.whole_words, "Whole words");
@@ -648,7 +653,9 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
         });
         return;
     }
-    egui::Panel::left("page_sidebar").resizable(true).default_size(CELL_W + 40.0).min_size(CELL_W + 24.0).show(root, |ui| panel(ui, ctx, app));
+    // At most 40 % of the window: whatever is in it, the page stays in view.
+    let max_w = (ctx.content_rect().width() * 0.4).max(CELL_W + 24.0);
+    egui::Panel::left("page_sidebar").resizable(true).default_size(CELL_W + 40.0).min_size(CELL_W + 24.0).max_size(max_w).show(root, |ui| panel(ui, ctx, app));
 }
 
 /// The page panel's tabs and the chosen tab.

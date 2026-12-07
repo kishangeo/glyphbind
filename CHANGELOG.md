@@ -7,6 +7,8 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 
 ## Unreleased
 - The blue tool banner cuts a long prompt short (…, full text on hover) instead of running it into the Done button in a narrow window.
+- Side panels keep their width: the Bookmarks, Search and named-destination panels no longer widen by themselves every frame and push the page aside (since 0.3.2), and the page and split panels can no longer be dragged wider than part of the window.
+- Files opened together in Explorer (or while Glyphbind is minimized, busy or still starting) all open as tabs in one window instead of some opening windows of their own. The window now answers from the moment it starts, each launch leaves its own request, and the window comes to the front even from minimized.
 
 ## 0.3.4 - 2026-12-07
 - Hold Space and drag to move the page (the hand tool for a moment, whatever tool is chosen), as in Acrobat.

@@ -592,6 +592,37 @@ fn holding_space_drags_the_page_like_the_hand() {
 }
 
 #[test]
+fn side_panels_keep_their_width() {
+    // The Search tab's box + button asked for a little more than the panel had, and the
+    // panel grew every frame until it covered the window.
+    let mut h = Harness::new();
+    h.open_paper("panel.pdf", &["Olivine to ringwoodite"]);
+    h.app.view_mode = crate::state::ViewMode::Rendered;
+    h.app.show_left = true;
+    use crate::state::LeftTab::*;
+    // Every page-panel tab, then every tool panel (with the Search tab open on the left).
+    let mut cases: Vec<(String, Box<dyn Fn(&mut GlyphbindApp)>)> = Vec::new();
+    for tab in [Pages, Bookmarks, Attachments, Layers, Comments, Search] {
+        cases.push((format!("{tab:?} tab"), Box::new(move |a: &mut GlyphbindApp| a.left_tab = tab)));
+    }
+    for tool in Tool::ALL {
+        cases.push((format!("{tool:?} tool"), Box::new(move |a: &mut GlyphbindApp| a.tool = tool)));
+    }
+    for (name, set) in cases {
+        set(&mut h.app);
+        for _ in 0..8 {
+            h.frame();
+        }
+        let Some((_, before)) = h.app.page_rect else { continue }; // Organize shows a grid, not the page
+        for i in 0..120 {
+            h.move_to(Pos2::new(700.0 + (i % 40) as f32, 400.0));
+        }
+        let after = h.app.page_rect.unwrap().1;
+       assert!((after.left() - before.left()).abs() < 0.5 && (after.width() - before.width()).abs() < 0.5, "{name}: a side panel grew and moved the page from {before:?} to {after:?}");
+    }
+}
+
+#[test]
 fn organize_pages_stay_put_under_the_pointer() {
     let mut h = Harness::new();
     h.open_paper("grid.pdf", &["One"]);

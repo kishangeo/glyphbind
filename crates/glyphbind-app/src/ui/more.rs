@@ -322,7 +322,8 @@ pub fn split_view(ctx: &egui::Context, root: &mut egui::Ui, app: &mut GlyphbindA
         page = (app.selected_page as i64 + off).clamp(1, total as i64) as u32;
     }
     let mut close = false;
-    egui::Panel::right("split_view").resizable(true).default_size(420.0).show(root, |ui| {
+    let max_w = (root.ctx().content_rect().width() * 0.5).max(300.0);
+    egui::Panel::right("split_view").resizable(true).default_size(420.0).max_size(max_w).show(root, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Second view").strong());
             if ui.small_button("◀").clicked() && page > 1 {

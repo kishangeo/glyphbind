@@ -194,8 +194,9 @@ fn system_bar_gaps(ctx: &egui::Context) -> (f32, f32) {
 /// open, else opens a window with the files on the command line.
 pub fn desktop_main() -> eframe::Result<()> {
     startup_mark("main");
-    // Forward search into a window that is already open: hand it over and stop.
-    {
+    // One window: the first launch takes the lock at once; while another window holds it,
+    // this launch hands its request to that window and stops.
+    if !texsync::claim() {
         let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
         if let (Some((tex, line)), Some(pdf)) = (texsync::parse_forward(&args), args.iter().find(|a| a.to_string_lossy().to_lowercase().ends_with(".pdf"))) {
             if texsync::hand_over(std::path::Path::new(pdf), &tex, line) {
@@ -208,9 +209,10 @@ pub fn desktop_main() -> eframe::Result<()> {
                 return Ok(());
             }
         }
-        // One window: files opened while Glyphbind is already open (a double-click in Explorer,
-        // Open with) become tabs there, and a file already open just shows its tab.
-        if !args.iter().any(|a| a.to_string_lossy().starts_with("--")) && texsync::window_open() {
+        // Files opened while Glyphbind is already open (a double-click in Explorer, Open with,
+        // several at once) become tabs there, and a file already open just shows its tab.
+        // If the window does not answer, this launch opens a window of its own.
+        if !args.iter().any(|a| a.to_string_lossy().starts_with("--")) {
             let files: Vec<std::path::PathBuf> = args.iter().map(|a| std::path::absolute(a).unwrap_or_else(|_| a.into())).collect();
             if texsync::hand_over_files(&files) {
                 return Ok(());
@@ -238,7 +240,7 @@ pub fn run_with(options: eframe::NativeOptions, args: Vec<std::ffi::OsString>) -
         Box::new(|cc| {
             startup_mark("window and OpenGL ready");
             let mut app = GlyphbindApp::new(cc);
-            texsync::claim_window(cc.egui_ctx.clone());
+            texsync::attach(cc.egui_ctx.clone());
             startup_mark("app state ready");
             // `glyphbind-app file.pdf` (also how "Open with" passes the file).
             // Every file given opens in its own tab (Explorer passes several when many are opened).
