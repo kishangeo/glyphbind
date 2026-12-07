@@ -273,6 +273,10 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 app.split_page = if app.split_page.is_some() { None } else { Some(app.selected_page) };
                 ui.close();
             }
+            if item(ui, has, "✋  Hand (drag the page to move it)", "") {
+                app.click_tool = crate::state::ClickTool::Hand;
+                ui.close();
+            }
             if item(ui, has, "▢  Marquee zoom (drag a box)", "") {
                 app.click_tool = crate::state::ClickTool::ZoomBox;
                 ui.close();
@@ -500,6 +504,10 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let select_on = app.click_tool == ClickTool::SelectText;
     if ui.add(egui::Button::selectable(select_on, RichText::new("🔡").size(16.0))).on_hover_text("Select text").clicked() {
         app.click_tool = if select_on { ClickTool::None } else { ClickTool::SelectText };
+    }
+    let hand_on = app.click_tool == ClickTool::Hand;
+    if ui.add(egui::Button::selectable(hand_on, RichText::new("✋").size(16.0))).on_hover_text("Hand: drag the page to move it after zooming in").clicked() {
+        app.click_tool = if hand_on { ClickTool::None } else { ClickTool::Hand };
     }
     let measure_on = app.click_tool == ClickTool::Measure;
     if ui.add(egui::Button::selectable(measure_on, RichText::new("📏").size(16.0))).on_hover_text("Measure lengths and areas").clicked() {

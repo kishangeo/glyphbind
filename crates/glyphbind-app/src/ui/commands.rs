@@ -72,6 +72,7 @@ pub fn all() -> Vec<Command> {
         c("select_all_pages", "⊞", "Select all pages", "Edit"),
         c("zoom_in", "➕", "Zoom in", "View"),
         c("zoom_out", "➖", "Zoom out", "View"),
+        c("hand", "✋", "Hand tool (drag the page to move it)", "View"),
         c("actual_size", "1:1", "Actual size", "View"),
         c("fit_page", "⛶", "Fit page", "View"),
         c("fit_width", "↔", "Fit width", "View"),
@@ -214,6 +215,7 @@ pub fn run(ctx: &Context, app: &mut GlyphbindApp, id: &str) {
         }
         "zoom_in" => crate::ui::zoom_by(app, crate::ui::ZOOM_STEP),
         "zoom_out" => crate::ui::zoom_by(app, 1.0 / crate::ui::ZOOM_STEP),
+        "hand" => app.click_tool = if app.click_tool == crate::state::ClickTool::Hand { crate::state::ClickTool::None } else { crate::state::ClickTool::Hand },
         "actual_size" => {
             app.fit_width = false;
             app.fit_page = false;

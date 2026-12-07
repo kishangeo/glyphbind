@@ -1319,6 +1319,9 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     let mut clicked_at = None;
     let mut drag_done = None;
     let mut area = ScrollArea::both().auto_shrink(false);
+    if app.hand_pan != egui::Vec2::ZERO {
+        app.pan_to = Some((app.view_scroll.0 - std::mem::take(&mut app.hand_pan)).max(egui::Vec2::ZERO));
+    }
     if app.scroll_by != 0.0 {
         app.pan_to = Some(egui::vec2(app.view_scroll.0.x, (app.view_scroll.0.y + app.scroll_by).max(0.0)));
         app.scroll_by = 0.0;
@@ -1379,6 +1382,16 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
     }
     let at = if app.menu_at.0 == page { app.menu_at.1 } else { (0.5, 0.5) };
     shown.context_menu(|ui| page_menu(ui, app, page, at));
+    // Hand: dragging moves the view; the scroll areas apply `hand_pan` next frame.
+    if app.click_tool == ClickTool::Hand {
+        if shown.dragged() {
+            app.hand_pan += shown.drag_delta();
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if shown.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+        }
+        return;
+    }
     // Citations: hovering shows the reference, clicking jumps to it.
     if tool == ClickTool::SelectText {
         app.ensure_citations(ui.ctx());
@@ -1546,9 +1559,11 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     let mut xs = Vec::with_capacity(n as usize);
     let mut y = GAP;
     let mut p = 1;
+    let mut widest = 0.0_f32;
     while p <= n {
         let row: Vec<u32> = (p..=(p + cols - 1).min(n)).collect();
         let row_w: f32 = row.iter().map(|q| shown_size(app, *q).0 * app.zoom).sum::<f32>() + GAP * (row.len() as f32 - 1.0);
+        widest = widest.max(row_w);
         let row_h = row.iter().map(|q| shown_size(app, *q).1 * app.zoom).fold(0.0, f32::max);
         let mut x = -row_w / 2.0;
         for q in &row {
@@ -1568,8 +1583,14 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     // document).
     let anchor_id = Id::unique("continuous_zoom_anchor");
     let zoom_anchor = ui.data(|d| d.get_temp::<(f32, u32, f32, u64)>(anchor_id));
-    let mut area = ScrollArea::vertical().id_salt("continuous").auto_shrink(false);
-    if app.scroll_by != 0.0 {
+    // Both ways: zoomed past the window's width, the sides of the page are reached with the
+    // bottom scroll bar (or the hand tool).
+    let mut area = ScrollArea::both().id_salt("continuous").auto_shrink(false);
+    let view_w = ui.available_width();
+    if app.hand_pan != egui::Vec2::ZERO {
+        let pan = std::mem::take(&mut app.hand_pan);
+        area = area.scroll_offset(vec2((app.cont_offset_x - pan.x).max(0.0), (app.cont_offset - pan.y).max(0.0)));
+    } else if app.scroll_by != 0.0 {
         // Vim j / k / Ctrl+D / Ctrl+U.
         area = area.vertical_scroll_offset((app.cont_offset + app.scroll_by).max(0.0));
         app.scroll_by = 0.0;
@@ -1578,9 +1599,11 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         area = area.vertical_scroll_offset(app.cont_offset + speed * app.zoom * dt);
         ui.ctx().request_repaint();
-    } else if let Some(offset) = zoom_anchor.filter(|a| a.3 == app.doc_serial && (a.0 - app.zoom).abs() > 1e-4 && a.1 <= n).map(|(_, p, f, _)| tops[p as usize - 1] + f * shown_size(app, p).1 * app.zoom - ui.available_height() / 2.0) {
-        // The zoom changed (preset, fit, Ctrl+wheel): keep the spot in the middle of the view.
-        area = area.vertical_scroll_offset(offset.max(0.0));
+    } else if let Some((offset, old_zoom)) = zoom_anchor.filter(|a| a.3 == app.doc_serial && (a.0 - app.zoom).abs() > 1e-4 && a.1 <= n).map(|(z, p, f, _)| (tops[p as usize - 1] + f * shown_size(app, p).1 * app.zoom - ui.available_height() / 2.0, z)) {
+        // The zoom changed (preset, fit, Ctrl+wheel): keep the spot in the middle of the view,
+        // up and down and sideways.
+        let x = (app.cont_offset_x + view_w / 2.0) * app.zoom / old_zoom.max(1e-4) - view_w / 2.0;
+        area = area.scroll_offset(vec2(x.max(0.0), offset.max(0.0)));
     } else if seen != Some(app.selected_page) {
         area = area.vertical_scroll_offset(tops[app.selected_page as usize - 1] - GAP);
     }
@@ -1590,7 +1613,8 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     let out = area.show_viewport(ui, |ui, viewport| {
         ui.set_height(total);
         let left = ui.min_rect().left();
-        let width = ui.available_width();
+        let width = ui.available_width().max(widest + 2.0 * GAP);
+        ui.set_width(width);
         let top = ui.min_rect().top();
         for p in 1..=n {
             let (w, h) = shown_size(app, p);
@@ -1627,6 +1651,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         app.status_message = "Reached the end of the document.".into();
     }
     app.cont_offset = out.state.clamped_offset().y;
+    app.cont_offset_x = out.state.clamped_offset().x;
     let mid = app.cont_offset + out.inner_rect.height() / 2.0;
     if let Some(p) = (1..=n).rev().find(|p| tops[*p as usize - 1] <= mid) {
         let h = (shown_size(app, p).1 * app.zoom).max(1.0);

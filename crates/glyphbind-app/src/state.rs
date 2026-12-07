@@ -250,6 +250,8 @@ pub enum ClickTool {
     AlignOverlay,
     /// Drag around an equation to have the local AI write it as LaTeX.
     Equation,
+    /// Hand: dragging the page moves the view (after zooming in), in any direction.
+    Hand,
 }
 
 impl ClickTool {
@@ -291,6 +293,7 @@ impl ClickTool {
             ClickTool::Grains => "Drag over the micrograph to count its grains",
             ClickTool::PlotCurves => "Drag a box around the plot's data area",
             ClickTool::Equation => "Drag a box around the equation",
+            ClickTool::Hand => "Drag the page to move it",
             ClickTool::AlignOverlay => "Click a feature on the overlay, then the same feature underneath; then a second pair",
             ClickTool::Loupe => "Click a spot to magnify it; the loupe window shows it rendered sharp",
             ClickTool::Article => "Drag a box around each part of the article, in reading order, then Finish",
@@ -861,6 +864,10 @@ pub struct GlyphbindApp {
     /// View → Automatically scroll: points per second (continuous view), and where it is.
     pub auto_scroll: Option<f32>,
     pub cont_offset: f32,
+    /// Continuous view's sideways scroll position.
+    pub cont_offset_x: f32,
+    /// How far the hand tool dragged the page since the last frame.
+    pub hand_pan: egui::Vec2,
     pub grid_mm: f64,
     /// JavaScript → page actions editor: (page, open script, close script).
     pub page_actions: Option<(u32, String, String)>,
@@ -1253,6 +1260,8 @@ impl GlyphbindApp {
             pan_to: None,
             auto_scroll: None,
             cont_offset: 0.0,
+            cont_offset_x: 0.0,
+            hand_pan: egui::Vec2::ZERO,
             grid_mm: 10.0,
             page_actions: None,
             doc_action: 1,
