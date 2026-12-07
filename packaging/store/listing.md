@@ -72,6 +72,11 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.5:
+- Files opened together in File Explorer, or while Glyphbind is minimized or busy, all open as tabs in one window.
+- Side panels (Search, Bookmarks) keep their width instead of widening by themselves.
+- The tool banner shortens a long prompt instead of running it into the Done button.
+
 Version 0.3.4:
 - Zoom follows you: Ctrl+wheel and pinch zoom around the pointer, the zoom keys around the last spot you clicked.
 - Hold Space and drag to move the page with any tool.
