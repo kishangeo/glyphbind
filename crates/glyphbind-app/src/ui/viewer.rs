@@ -1256,6 +1256,19 @@ fn cite_back_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
     });
 }
 
+/// Scroll bars of the page views: always visible and in the text colour (egui's own fade out
+/// until the pointer comes near), so a bar along the bottom shows the page is wider than the window.
+fn page_scroll_style() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        bar_width: 10.0,
+        foreground_color: true,
+        dormant_background_opacity: 0.25,
+        dormant_handle_opacity: 0.45,
+        active_handle_opacity: 0.6,
+        ..egui::style::ScrollStyle::solid()
+    }
+}
+
 pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     if let Some(err) = &app.render_error {
         ui.vertical_centered(|ui| {
@@ -1318,7 +1331,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
 
     let mut clicked_at = None;
     let mut drag_done = None;
-    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid(); // always-visible scroll bars
+    ui.spacing_mut().scroll = page_scroll_style();
     let mut area = ScrollArea::both().auto_shrink(false);
     if app.hand_pan != egui::Vec2::ZERO {
         app.pan_to = Some((app.view_scroll.0 - std::mem::take(&mut app.hand_pan)).max(egui::Vec2::ZERO));
@@ -1588,7 +1601,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     // bottom scroll bar (or the hand tool).
     // Scroll bars always shown (not egui's floating ones, which fade out): the bottom one tells
     // that the page is wider than the window.
-    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+    ui.spacing_mut().scroll = page_scroll_style();
     let mut area = ScrollArea::both().id_salt("continuous").auto_shrink(false);
     let view_w = ui.available_width();
     if app.hand_pan != egui::Vec2::ZERO {
