@@ -4,7 +4,7 @@
 //! grid (thumbnail scale), palette (Ctrl+K query), manual_search, full_check (1),
 //! compare (path of the newer version), highlight (words, comma-separated), status, hand (1),
 //! calib ("50 µm@fx0 fy0 fx1 fy1", the scale bar's ends), view ("fx fy" at the top-left),
-//! area (outline points "fx fy,fx fy,…", closed).
+//! area (outline points "fx fy,fx fy,…", closed), recent ("path:page|…"), tick (recent indices).
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 use crate::state::{GlyphbindApp, Tool};
@@ -21,6 +21,18 @@ pub fn apply(app: &mut GlyphbindApp, ctx: &egui::Context) {
             app.dark = d == "1";
         }
         // size=393x851: the window's inner size in points (a phone is about 393 wide).
+        // recent=path:page|path:page|…: the recent files list (start screen, File → Open recent).
+        if let Some(list) = value("recent") {
+            app.settings.recent = list
+                .split('|')
+                .filter_map(|e| e.rsplit_once(':').and_then(|(p, n)| Some(crate::settings::Recent { path: p.into(), page: n.parse().ok()?, zoom: 1.0, fit_width: true, fit_page: false })))
+                .collect();
+        }
+        // tick=0,2: those recent files ticked, to open together.
+        if let Some(t) = value("tick") {
+            let sel = t.split(',').filter_map(|i| app.settings.recent.get(i.trim().parse::<usize>().ok()?).map(|r| r.path.clone())).collect();
+            crate::ui::topbar::set_recent_selection(ctx, sel);
+        }
         if let Some((w, h)) = value("size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))) {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
         }
