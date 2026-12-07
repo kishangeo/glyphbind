@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-const MAX_RECENT: usize = 12;
+const MAX_RECENT: usize = 30;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -139,7 +139,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("glyphbind-settings-{}.json", std::process::id()));
         let r = |p: &str, page| Recent { path: PathBuf::from(p), page, zoom: 1.0, fit_width: true, fit_page: false };
         let mut s = Settings { dark: Some(true), author: Some("Kishan Tiwari".into()), ..Default::default() };
-        for i in 0..15 {
+        for i in 0..MAX_RECENT + 3 {
             s.remember(r(&format!("C:\\papers\\p{i}.pdf"), 1));
         }
         assert_eq!(s.recent.len(), MAX_RECENT);

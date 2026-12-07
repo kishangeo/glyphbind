@@ -12,8 +12,11 @@ the command-line tool.
 ### 1.1 Opening documents
 
 - **File → Open** (Ctrl+O), or drag a PDF onto the window.
-- **File → Open recent** lists the last twelve files; the start screen shows the last eight.
-  A file that has been moved or deleted is removed from the list.
+- **File → Open recent** lists the last fifteen files; the start screen shows the last eight.
+  Glyphbind remembers thirty. A file that has been moved or deleted is removed from the list.
+- To open several recent files together, tick them on the start screen, or use **File → Open
+  recent → Choose several…**, which lists all thirty (Select all; Shift-click ticks a run).
+  Then press **Open**: each opens in its own tab.
 - Each file reopens at the page and zoom where you left it.
 - Opening a second file adds a **tab**; the first stays open (see 1.4).
 - Several PDFs selected in Explorer and opened together open one tab each.
@@ -70,6 +73,8 @@ Hover over any button to see its name.
 ### 1.4 Tabs
 
 - Every open document has a tab above the page. Click a tab to switch; **×** closes it.
+- Tabs narrow as more files open, so all stay in view (a name cut short shows in full on
+  hover), up to 14 at a time; past that, **◀ ▶** at the right of the tab bar move along them.
 - Ctrl+Tab / Ctrl+Shift+Tab move between tabs; Ctrl+W closes the current tab.
 - Each tab keeps its own page, zoom, undo history, measurements and search results.
 - Opening a file that is already open switches to its tab, also when it is opened again from

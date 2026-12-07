@@ -161,6 +161,7 @@ impl GlyphbindApp {
         ui::dialogs::show(ctx, self);
         update::dialog(ctx, self);
         ui::commands::customize_window(ctx, self);
+        ui::topbar::recent_window(ctx, self);
         ui::grains::window(ctx, self);
         ui::compare::window(ctx, self);
         ui::more::latex_window(ctx, self);

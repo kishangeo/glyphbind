@@ -19,6 +19,29 @@ struct Harness {
 const SCREEN: Vec2 = Vec2::new(1400.0, 900.0);
 
 impl Harness {
+    /// Writes a small PDF to the test folder without opening it.
+    fn write_paper(&self, name: &str) -> std::path::PathBuf {
+        let path = self.dir.join(name);
+        glyphbind_core::pages::blank_document(595.0, 842.0).save(&path).unwrap();
+        path
+    }
+
+    /// Every text on screen, with where it is.
+    fn texts(&self) -> Vec<(String, Rect)> {
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for c in &self.last.as_ref().unwrap().shapes {
+            walk(&c.shape, &mut out);
+        }
+        out
+    }
+
     fn new() -> Self {
         static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -296,7 +319,8 @@ fn tabs_switch_and_keep_their_own_page() {
     assert_eq!((h.app.tabs.len(), h.app.active_tab), (2, 1));
     assert_eq!(h.app.file_name(), "second.pdf");
     // The tab bar is above the page (the status bar at the bottom also shows file names).
-    h.click_text("first.pdf", Some(Rect::from_min_max(Pos2::new(80.0, 40.0), Pos2::new(SCREEN.x, 300.0))));
+    // (Tabs leave out ".pdf", as in Acrobat.)
+    h.click_text("first", Some(Rect::from_min_max(Pos2::new(80.0, 40.0), Pos2::new(SCREEN.x, 300.0))));
     h.settle();
     assert_eq!((h.app.active_tab, h.app.file_name()), (0, "first.pdf".to_string()));
     // Opening a file that is already open switches to it instead of opening it twice.
@@ -1512,4 +1536,112 @@ fn page_panel_collapses_and_reopens() {
     h.frame();
     h.click_text("»", Some(left));
     assert!(h.app.show_left, "» opens it again");
+}
+
+/// As in Acrobat: tabs narrow to share the bar as more files open, at most 14 at a time; past
+/// that, arrows move along them (no scroll bar), and every tab stays within the window.
+#[test]
+fn tabs_share_the_bar_and_arrows_reach_the_rest() {
+    let mut h = Harness::new();
+    for i in 1..=3 {
+        let p = h.write_paper(&format!("tab-{i:02}.pdf"));
+        h.app.open_path(p);
+    }
+    h.settle();
+    for _ in 0..4 {
+        h.frame();
+    }
+    // A few tabs: full names, side by side.
+    let y = h.find_text("tab-01", None).expect("first tab shown").center().y;
+    let row = |h: &Harness, y: f32| -> Vec<(String, Rect)> {
+        let mut v: Vec<_> = h.texts().into_iter().filter(|(t, r)| t.contains("tab-") && (r.center().y - y).abs() < 6.0).collect();
+        v.sort_by(|a, b| a.1.min.x.total_cmp(&b.1.min.x));
+        v
+    };
+    assert_eq!(row(&h, y).len(), 3);
+    for i in 4..=20 {
+        let p = h.write_paper(&format!("tab-{i:02}.pdf"));
+        h.app.open_path(p);
+    }
+    h.settle();
+    for _ in 0..4 {
+        h.frame();
+    }
+    let tabs = row(&h, y);
+    let names: Vec<&str> = tabs.iter().map(|(t, _)| t.as_str()).collect();
+    assert!((8..=14).contains(&tabs.len()), "as many as fit, at most 14: {names:?}");
+    let shown = tabs.len();
+    let first: usize = names[0].trim_start_matches("tab-")[..2].parse().unwrap();
+    assert!(tabs.iter().all(|(_, r)| r.max.x <= SCREEN.x), "every tab inside the window: {tabs:?}");
+    assert!(tabs.windows(2).all(|w| w[0].1.max.x <= w[1].1.min.x + 0.5), "tabs do not overlap: {tabs:?}");
+    // The newest (active) tab is in view; the oldest are reached with the left arrow.
+    assert!(names.iter().any(|n| n.contains("tab-20")), "{names:?}");
+    assert_eq!(first, 21 - shown, "the newest tabs are shown: {names:?}");
+    let left = h.texts().into_iter().find(|(t, r)| t == "◀" && (r.center().y - y).abs() < 8.0).expect("left arrow").1;
+    h.click(left.center());
+    h.frame();
+    let names: Vec<String> = row(&h, y).into_iter().map(|(t, _)| t).collect();
+    let prev = format!("tab-{:02}", first - 1);
+    assert!(names.iter().any(|n| n.contains(&prev)), "the left arrow shows one more tab on the left: {names:?}");
+    assert_eq!(names.len(), shown);
+    // Choosing a tab out of view (Ctrl+Tab wraps round to the first) brings it into view.
+    h.app.switch_tab(0);
+    h.frame();
+    h.frame();
+    let names: Vec<String> = row(&h, y).into_iter().map(|(t, _)| t).collect();
+    assert!(names.iter().any(|n| n.contains("tab-01")), "{names:?}");
+}
+
+/// As in Acrobat's Recent list: tick several recent files and open them together.
+#[test]
+fn several_recent_files_open_together() {
+    let mut h = Harness::new();
+    let files: Vec<_> = (1..=4).map(|i| h.write_paper(&format!("recent-{i}.pdf"))).collect();
+    for f in files.iter().rev() {
+        h.app.settings.remember(crate::settings::Recent { path: f.clone(), page: 1, zoom: 1.0, fit_width: true, fit_page: false });
+    }
+    h.frame();
+    h.frame();
+    // The start screen: tick two with their boxes, then open them.
+    let boxes: Vec<Rect> = {
+        let rows: Vec<Rect> = ["recent-1.pdf", "recent-3.pdf"].iter().map(|n| h.find_text(n, None).unwrap_or_else(|| panic!("{n} listed"))).collect();
+        // The tick box is just left of the 📄 before the name.
+        rows.iter().map(|r| Rect::from_center_size(Pos2::new(r.min.x - 34.0, r.center().y), Vec2::splat(4.0))).collect()
+    };
+    for b in &boxes {
+        h.click(b.center());
+    }
+    h.frame();
+    assert!(h.find_text("Open 2 ticked", None).is_some(), "two ticked");
+    h.click_text("Open 2 ticked", None);
+    h.frame();
+    assert_eq!(h.app.tabs.len(), 2, "both opened, each in a tab");
+    assert_eq!(h.app.file_name(), "recent-3.pdf");
+    // The window (File → Open recent → Choose several…): Select all opens the rest too.
+    crate::ui::topbar::open_recent_window(&h.ctx);
+    h.frame();
+    h.frame();
+    for i in 1..=4 {
+        assert!(h.find_text(&format!("recent-{i}.pdf"), None).is_some(), "the window lists recent-{i}.pdf");
+    }
+    // Shift-click ticks the run from the last one ticked.
+    let name = |h: &Harness, i: usize| crate::actions::display_name(&h.app.settings.recent[i].path);
+    let (top, bottom) = (name(&h, 0), name(&h, 3));
+    // In the window (the status bar also shows a file's path).
+    let title = h.find_text("Open recent files", None).unwrap();
+    let window = Rect::from_min_max(Pos2::new(title.center().x - 300.0, title.min.y), Pos2::new(title.center().x + 300.0, title.min.y + 500.0));
+    h.click_text(&top, Some(window));
+    let p = h.find_text(&bottom, Some(window)).unwrap().center();
+    h.move_to(p);
+    h.frame_with(vec![Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::SHIFT }], Modifiers::SHIFT);
+    h.frame_with(vec![Event::PointerButton { pos: p, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::SHIFT }], Modifiers::SHIFT);
+    h.frame();
+    assert!(h.find_text("Open 4 files", None).is_some(), "Shift-click ticks the run: {:?}", h.texts().into_iter().map(|t| t.0).filter(|t| t.starts_with("Open ")).collect::<Vec<_>>());
+    h.click_text("Select all", None);
+    h.click_text("Select all", None);
+    h.frame();
+    h.click_text("Open 4 files", None);
+    h.frame();
+    assert_eq!(h.app.tabs.len(), 4, "the two already open just show their tabs");
+    assert!(h.find_text("Open recent files", None).is_none(), "the window closes");
 }

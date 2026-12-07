@@ -6,6 +6,8 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 "Release notes" section and the GitHub release page are made from this file.
 
 ## 0.3.5 - 2026-12-07
+- Tabs share the bar as in Acrobat: they narrow (names cut short, full path on hover) as more files open, up to 14 at a time; past that, ◀ ▶ arrows move along them instead of a scroll bar that covered the tabs. Choosing a tab out of view brings it into view.
+- Open several recent files together: tick them on the start screen, or in File → Open recent → Choose several… (Select all, Shift-click for a run), and each opens in its own tab. The recent list now keeps 30 files.
 - The blue tool banner cuts a long prompt short (…, full text on hover) instead of running it into the Done button in a narrow window.
 - Side panels keep their width: the Bookmarks, Search and named-destination panels no longer widen by themselves every frame and push the page aside (since 0.3.2), and the page and split panels can no longer be dragged wider than part of the window.
 - Files opened together in Explorer (or while Glyphbind is minimized, busy or still starting) all open as tabs in one window instead of some opening windows of their own. The window now answers from the moment it starts, each launch leaves its own request, and the window comes to the front even from minimized.

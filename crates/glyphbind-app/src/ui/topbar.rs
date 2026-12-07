@@ -35,7 +35,8 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             if recent.is_empty() {
                 ui.label(RichText::new("No recent files yet").italics());
             }
-            for r in recent {
+            // The rest are in "Choose several…".
+            for r in recent.into_iter().take(15) {
                 if ui.button(actions::display_name(&r.path)).on_hover_text(format!("{}\nLast at page {}", r.path.display(), r.page)).clicked() {
                     ui.close();
                     actions::open_recent(app, ctx, r.path);
@@ -43,6 +44,10 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             }
             if !app.settings.recent.is_empty() {
                 ui.separator();
+                if ui.button("☑  Choose several…").on_hover_text("Tick several recent files and open them together, each in its own tab").clicked() {
+                    open_recent_window(ctx);
+                    ui.close();
+                }
                 if ui.button("Clear list").on_hover_text("Forget all recent files").clicked() {
                     app.settings.recent.clear();
                     app.settings.save();
@@ -602,6 +607,99 @@ fn phone_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
         let p = app.target_pages();
         app.edit(|d| glyphbind_core::pages::rotate_pages(d, &p, 90).map(|_| format!("Rotated {} page(s) right", p.len())));
         ui.close();
+    }
+}
+
+// Several recent files opened together (as in Acrobat's Recent list): the ticked files are kept
+// in egui's memory, shared by the start screen's list and the "Choose several" window.
+fn selection_id() -> egui::Id {
+    egui::Id::unique("recent_selected")
+}
+
+/// The recent files ticked so far, in the order they were ticked.
+pub(crate) fn recent_selection(ctx: &Context) -> Vec<std::path::PathBuf> {
+    ctx.data(|d| d.get_temp(selection_id())).unwrap_or_default()
+}
+
+pub(crate) fn set_recent_selection(ctx: &Context, sel: Vec<std::path::PathBuf>) {
+    ctx.data_mut(|d| d.insert_temp(selection_id(), sel));
+}
+
+/// Opens every ticked file in its own tab (in the recent list's order) and clears the ticks.
+pub(crate) fn open_recent_selection(ctx: &Context, app: &mut GlyphbindApp) {
+    let sel = recent_selection(ctx);
+    let order: Vec<_> = app.settings.recent.iter().map(|r| r.path.clone()).filter(|p| sel.contains(p)).collect();
+    for p in order {
+        actions::open_recent(app, ctx, p);
+    }
+    set_recent_selection(ctx, Vec::new());
+    ctx.data_mut(|d| d.remove::<bool>(egui::Id::unique("recent_window")));
+}
+
+pub(crate) fn open_recent_window(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("recent_window"), true));
+}
+
+/// Ticks or unticks one recent file; Shift-click ticks the whole run from the last one clicked.
+pub(crate) fn tick_recent(ctx: &Context, app: &GlyphbindApp, index: usize, on: bool) {
+    let last_id = egui::Id::unique("recent_last_tick");
+    let last: Option<usize> = ctx.data(|d| d.get_temp(last_id));
+    let range = match last {
+        Some(l) if ctx.input(|i| i.modifiers.shift) => l.min(index)..=l.max(index),
+        _ => index..=index,
+    };
+    let mut sel = recent_selection(ctx);    for r in app.settings.recent.iter().take(*range.end() + 1).skip(*range.start()) {
+        sel.retain(|p| p != &r.path);
+        if on {
+            sel.push(r.path.clone());
+        }
+    }
+    set_recent_selection(ctx, sel);
+    ctx.data_mut(|d| d.insert_temp(last_id, index));
+}
+
+/// File → Open recent → Choose several: every recent file with a tick box.
+pub fn recent_window(ctx: &Context, app: &mut GlyphbindApp) {
+    let id = egui::Id::unique("recent_window");
+    let mut open = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    if !open {
+        return;
+    }
+    let mut go = false;
+    let list_h = (ctx.content_rect().height() * 0.6).max(160.0);
+    egui::Window::new("Open recent files").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        ui.set_width(480.0);
+        let recent = app.settings.recent.clone();
+        let mut sel = recent_selection(ctx);
+        sel.retain(|p| recent.iter().any(|r| &r.path == p));
+        ui.horizontal(|ui| {
+            let mut all = !recent.is_empty() && sel.len() == recent.len();
+            if ui.checkbox(&mut all, "Select all").clicked() {
+                sel = if all { recent.iter().map(|r| r.path.clone()).collect() } else { Vec::new() };
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if sel.len() == 1 { "Open 1 file".to_string() } else { format!("Open {} files", sel.len()) };
+                go = ui.add_enabled(!sel.is_empty(), egui::Button::new(RichText::new(label).strong())).on_hover_text("Each opens in its own tab").clicked();
+            });
+        });
+        set_recent_selection(ctx, sel);
+        ui.label(RichText::new("Tick the files to open; Shift-click ticks a run of them.").small().weak());
+        ui.separator();
+        egui::ScrollArea::vertical().max_height(list_h).min_scrolled_height(list_h).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for (i, r) in recent.iter().enumerate() {
+                let mut on = recent_selection(ctx).contains(&r.path);
+                let folder = r.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                if ui.checkbox(&mut on, actions::display_name(&r.path)).on_hover_text(format!("{folder}\nLast at page {}", r.page)).clicked() {
+                    tick_recent(ctx, app, i, on);
+                }
+            }
+        });
+    });
+    if go {
+        open_recent_selection(ctx, app);
+    } else {
+        ctx.data_mut(|d| d.insert_temp(id, open));
     }
 }
 

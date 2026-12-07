@@ -153,24 +153,49 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             });
             if !app.settings.recent.is_empty() {
                 ui.add_space(30.0);
+                let col = width.min(ui.available_width());
+                // Heading, and (as in Acrobat) the ticked files opened together.
+                let ticked = super::topbar::recent_selection(ctx).len();
                 ui.label(RichText::new("Recent files").strong());
+                ui.allocate_ui_with_layout(vec2(col, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_width(col);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ticked > 0 {
+                            if ui.button(RichText::new(format!("Open {ticked} ticked")).strong()).on_hover_text("Each opens in its own tab").clicked() {
+                                super::topbar::open_recent_selection(ctx, app);
+                            }
+                            if ui.small_button("Clear ticks").clicked() {
+                                super::topbar::set_recent_selection(ctx, Vec::new());
+                            }
+                        }
+                        let n = app.settings.recent.len();
+                        if ui.link(if n > 8 { format!("All {n}…") } else { "Choose several…".into() }).on_hover_text("Every recent file, with tick boxes to open several together").clicked() {
+                            super::topbar::open_recent_window(ctx);
+                        }
+                    });
+                });
                 ui.add_space(6.0);
                 let mut open = None;
                 let mut forget = None;
+                let mut tick = None;
                 // A fixed-width column, centred like the cards above; long names are cut
                 // short (the full path is in the tooltip) so they cannot widen it.
-                let col = width.min(ui.available_width());
                 ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.set_width(col);
                     egui::Frame::NONE.fill(ui.visuals().faint_bg_color).corner_radius(8.0).inner_margin(10.0).show(ui, |ui| {
                         let inner = col - 20.0;
                         ui.set_width(inner);
-                        for r in app.settings.recent.iter().take(8) {
+                        let sel = super::topbar::recent_selection(ctx);
+                        for (i, r) in app.settings.recent.iter().take(8).enumerate() {
                             ui.allocate_ui_with_layout(vec2(inner, 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.small_button("×").on_hover_text("Remove from recent files").clicked() {
                                     forget = Some(r.path.clone());
                                 }
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    let mut on = sel.contains(&r.path);
+                                    if ui.checkbox(&mut on, "").on_hover_text("Tick several to open them together (Shift-click ticks a run)").clicked() {
+                                        tick = Some((i, on));
+                                    }
                                     ui.label("📄");
                                     let name = actions::display_name(&r.path);
                                     let shown: String = if name.chars().count() > 58 { format!("{}…", name.chars().take(57).collect::<String>()) } else { name };
@@ -189,6 +214,9 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                         }
                     });
                 });
+                if let Some((i, on)) = tick {
+                    super::topbar::tick_recent(ctx, app, i, on);
+                }
                 if let Some(p) = forget {
                     app.settings.forget(&p);
                     app.settings.save();
@@ -266,6 +294,12 @@ fn organize_grid(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 }
 
 
+/// At most this many tabs are shown at once (as in Acrobat); arrows move along the rest.
+pub(crate) const TABS_SHOWN: usize = 14;
+const TAB_MIN_W: f32 = 80.0;
+const TAB_MAX_W: f32 = 220.0;
+const TAB_ARROWS_W: f32 = 80.0;
+
 /// Open documents as tabs (shown when more than one is open).
 fn tab_bar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     if app.tabs.len() < 2 {
@@ -276,18 +310,53 @@ fn tab_bar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let mut dropped = None;
     egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        egui::ScrollArea::horizontal().id_salt("tabs").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for i in 0..app.tabs.len() {
-                    let active = i == app.active_tab;
-                    let (name, dirty, path) = match &app.tabs[i] {
-                        Some(t) => (t.name(), t.session.dirty, t.session.path.clone()),
-                        None => (app.file_name(), app.is_dirty(), app.session.as_ref().and_then(|s| s.path.clone())),
-                    };
-                    let label = format!("{}{}", if dirty { "● " } else { "" }, if name.chars().count() > 32 { format!("{}…", name.chars().take(31).collect::<String>()) } else { name.clone() });
-                    let tip = path.map(|p| p.display().to_string()).unwrap_or_else(|| "Not saved yet".into());
-                    let resp = ui.selectable_label(active, RichText::new(label).strong()).on_hover_text(format!("{tip}
-(drop page thumbnails here to copy them to the end of this document)"));
+        // As in Acrobat: tabs share the width (narrower as more open, names cut short), up to
+        // 14 at a time; past that, arrows move along them.
+        let n = app.tabs.len();
+        let gap = ui.spacing().item_spacing.x;
+        let avail = ui.available_width();
+        let fits = |w: f32| (((w + gap) / (TAB_MIN_W + gap)) as usize).clamp(1, TABS_SHOWN);
+        let overflow = n > fits(avail);
+        let shown = if overflow { fits(avail - TAB_ARROWS_W) } else { n };
+        let room = if overflow { avail - TAB_ARROWS_W } else { avail };
+        // The current tab is wider by its × button, so its name is not the one cut shortest.
+        let close_w = 24.0;
+        let tab_w = ((room - gap * (shown as f32 - 1.0) - close_w) / shown as f32).min(TAB_MAX_W);
+        // First tab shown: kept while the arrows move it, brought round to the active tab when
+        // that changes or the window's width does.
+        let id = egui::Id::unique("tab_first");
+        let (mut first, seen, seen_shown) = ctx.data(|d| d.get_temp::<(usize, usize, usize)>(id)).unwrap_or((0, usize::MAX, 0));
+        if seen != app.active_tab || seen_shown != shown {
+            if app.active_tab < first {
+                first = app.active_tab;
+            } else if app.active_tab >= first + shown {
+                first = app.active_tab + 1 - shown;
+            }
+        }
+        first = first.min(n - shown);
+        ui.horizontal(|ui| {
+            let h = ui.spacing().interact_size.y;
+            for i in first..first + shown {
+                let active = i == app.active_tab;
+                let (name, dirty, path) = match &app.tabs[i] {
+                    Some(t) => (t.name(), t.session.dirty, t.session.path.clone()),
+                    None => (app.file_name(), app.is_dirty(), app.session.as_ref().and_then(|s| s.path.clone())),
+                };
+                let tip = path.map(|p| p.display().to_string()).unwrap_or_else(|| "Not saved yet".into());
+                let w = if active { tab_w + close_w } else { tab_w };
+                ui.allocate_ui_with_layout(egui::vec2(w, h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.set_min_width(w);
+                    // As in Acrobat, × only on the current tab (and the one under the pointer),
+                    // which leaves the names room.
+                    if (active || ui.rect_contains_pointer(ui.max_rect())) && ui.small_button("×").on_hover_text(format!("Close {name}")).clicked() {
+                        close = Some(i);
+                    }
+                    // Without ".pdf", as in Acrobat: more of the name fits.
+                    let short = name.len().checked_sub(4).filter(|&i| name.is_char_boundary(i) && name[i..].eq_ignore_ascii_case(".pdf")).map_or(name.as_str(), |i| &name[..i]);
+                    let label = RichText::new(format!("{}{short}", if dirty { "● " } else { "" })).strong();
+                    let resp = ui
+                        .add_sized([ui.available_width(), h], egui::Button::selectable(active, label).truncate())
+                        .on_hover_text(format!("{tip}\n(drop page thumbnails here to copy them to the end of this document)"));
                     if resp.clicked() {
                         switch = Some(i);
                     }
@@ -300,13 +369,21 @@ fn tab_bar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                             dropped = Some((i, *p));
                         }
                     }
-                    if ui.small_button("×").on_hover_text(format!("Close {name}")).clicked() {
-                        close = Some(i);
+                });
+            }
+            if overflow {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let hidden_right = n - first - shown;
+                    if ui.add_enabled(hidden_right > 0, egui::Button::new("▶")).on_hover_text(format!("{hidden_right} more tab(s) to the right")).clicked() {
+                        first += 1;
                     }
-                    ui.separator();
-                }
-            });
+                    if ui.add_enabled(first > 0, egui::Button::new("◀")).on_hover_text(format!("{first} more tab(s) to the left")).clicked() {
+                        first -= 1;
+                    }
+                });
+            }
         });
+        ctx.data_mut(|d| d.insert_temp(id, (first, app.active_tab, shown)));
     });
     if let Some((tab, page)) = dropped {
         let pages = if app.selection.contains(&page) { app.target_pages() } else { vec![page] };
