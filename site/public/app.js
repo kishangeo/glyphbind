@@ -13,16 +13,20 @@
   const menuBtn = document.querySelector(".menu-btn");
   const nav = document.getElementById("main-nav");
   if (menuBtn && nav) {
-    menuBtn.addEventListener("click", () => {
-      const open = nav.classList.toggle("open");
+    const setMenu = (open) => {
+      nav.classList.toggle("open", open);
       menuBtn.setAttribute("aria-expanded", String(open));
       menuBtn.textContent = open ? "Close" : "Menu";
-    });
+    };
+    menuBtn.addEventListener("click", () => setMenu(!nav.classList.contains("open")));
     nav.addEventListener("click", (e) => {
-      if (e.target.tagName === "A" && nav.classList.contains("open")) {
-        nav.classList.remove("open");
-        menuBtn.setAttribute("aria-expanded", "false");
-        menuBtn.textContent = "Menu";
+      if (e.target.tagName === "A" && nav.classList.contains("open")) setMenu(false);
+    });
+    // Escape closes the open menu and gives focus back to its button.
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && nav.classList.contains("open")) {
+        setMenu(false);
+        menuBtn.focus();
       }
     });
   }
@@ -76,8 +80,12 @@
     primary.href = latest(file);
     primary.textContent = label;
     note.textContent = "Other systems and formats are under Download below.";
+    // This computer's card comes first, so on a phone it is not screens below the heading.
     const card = document.querySelector('.platform[data-os="' + os + '"]');
-    if (card) card.classList.add("yours");
+    if (card) {
+      card.classList.add("yours");
+      card.parentElement.prepend(card);
+    }
   });
 
   // Version of the latest release (GitHub's public API; the page works without it).
@@ -139,10 +147,43 @@
     vCap.textContent = s.caption;
     vCount.textContent = at + 1 + " / " + shots.length;
     if (!viewer.open) {
-      if (typeof viewer.showModal === "function") viewer.showModal();
-      else window.open(s.src, "_blank", "noopener");
+      if (typeof viewer.showModal === "function") {
+        viewer.showModal();
+        // An entry of its own, so the browser's Back closes the viewer.
+        if (!(history.state && history.state.viewer)) history.pushState({ viewer: true }, "");
+      } else window.open(s.src, "_blank", "noopener");
     }
   }
+  // Closing with Close or Escape takes the entry away again (backPending: that Back is ours,
+  // and if a shot was opened again before it arrived, the viewer keeps an entry).
+  let backPending = false;
+  window.addEventListener("popstate", () => {
+    if (backPending) {
+      backPending = false;
+      if (viewer.open) history.pushState({ viewer: true }, "");
+    } else if (viewer.open) viewer.close();
+  });
+  let closedAt = 0;
+  viewer.addEventListener("close", () => {
+    closedAt = Date.now();
+    if (history.state && history.state.viewer) {
+      backPending = true;
+      history.back();
+    }
+  });
+  // The second click of a double-click on Close must not reach the page behind. The dialog's
+  // close event comes a moment after the click, so the click itself starts the guard too.
+  viewer.querySelector(".close").addEventListener("click", () => (closedAt = Date.now()));
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (Date.now() - closedAt < 400) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
   document.getElementById("viewer-prev").addEventListener("click", () => show(at - 1));
   document.getElementById("viewer-next").addEventListener("click", () => show(at + 1));
   viewer.addEventListener("keydown", (e) => {
@@ -150,7 +191,10 @@
     if (e.key === "ArrowRight") show(at + 1);
   });
   viewer.addEventListener("click", (e) => {
-    if (e.target === viewer) viewer.close();
+    if (e.target === viewer) {
+      closedAt = Date.now();
+      viewer.close();
+    }
   });
   // Swipe on touch screens.
   let x0 = null;
