@@ -53,7 +53,7 @@ const put = (name, inner) => {
 };
 if (releases.length) {
   const r = releases[0];
-  put("VERSION", `\n        <p class="version-line">Version ${esc(r.version)}, ${nice(r.date)}. <a href="#releases">What's new</a></p>\n        `);
+  put("VERSION", `\n        <p class="version-line">Version ${esc(r.version)}, ${nice(r.date)}. <a href="#new">What's new</a></p>\n        `);
   const body = releases
     .map((r, i) => {
       const link = gh ? ` <a class="small" href="${gh}/releases/tag/v${esc(r.version)}">Downloads for ${esc(r.version)}</a>` : "";

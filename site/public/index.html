@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.0",
+    "softwareVersion": "0.3.2",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -55,8 +55,8 @@
       <a class="brand" href="/"><img src="/assets/glyphbind-icon.svg" alt="" width="28" height="28"><span>Glyphbind</span></a>
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
-        <a href="#spotlight">New in 0.3</a>
-        <a href="#standouts">Highlights</a>
+        <a href="#spotlight">Research tools</a>
+        <a href="#new">New in 0.3.2</a>
         <a href="#gallery">Screenshots</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -72,14 +72,14 @@
     <section class="hero wrap">
       <div class="hero-copy reveal">
         <h1>The PDF editor built for research.</h1>
-        <p class="lead">Read papers with clickable citations, turn DOIs into BibTeX, catch retracted references, search thousands of PDFs at once and measure micrographs in µm. Plus everything you use Acrobat for. Free, open source, and your unpublished work never leaves your computer.</p>
+        <p class="lead">Other PDF editors are made for contracts and forms. Glyphbind is made for papers: clickable citations, DOIs to BibTeX, retracted references caught, thousands of PDFs searched at once, micrographs measured in µm and equations turned into LaTeX. Plus everything you use Acrobat for. Free, open source, and your unpublished work never leaves your computer.</p>
         <div class="cta-row">
           <a id="primary" class="btn btn-primary" href="#download">Download</a>
-          <a class="btn btn-ghost" href="#features">See every feature</a>
+          <a class="btn btn-ghost" href="#spotlight">See the research tools</a>
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.0, 5 December 2026. <a href="#releases">What's new</a></p>
+        <p class="version-line">Version 0.3.2, 6 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -97,8 +97,8 @@
 
     <!-- Spotlight: the research tools only Glyphbind has, each with an example of what it gives. -->
     <section id="spotlight" class="wrap section spotlight">
-      <h2 class="reveal">New in 0.3: tools for the research itself</h2>
-      <p class="section-lead reveal">Other PDF editors stop at the page. These three do work you would otherwise do by hand in ImageJ, Word and a spreadsheet, and all of it runs on your own computer.</p>
+      <h2 class="reveal">Tools for the research itself</h2>
+      <p class="section-lead reveal">No other PDF editor has these. They do work you would otherwise do by hand in ImageJ, Word, a spreadsheet and a LaTeX editor, and all of it runs on your own computer: your unpublished data never leaves it.</p>
 
       <article class="spot reveal">
         <div class="spot-text">
@@ -159,12 +159,40 @@
           </table>
         </figure>
       </article>
+
+      <article class="spot spot-flip reveal">
+        <div class="spot-text">
+          <p class="kicker">Local AI → Equation to LaTeX</p>
+          <h3>An equation from a paper, ready to paste into yours</h3>
+          <p>Drag a box around an equation on the page and get its LaTeX, to copy into your manuscript or notes. No retyping subscripts and Greek letters from a PDF, and the page is read by a model on your own computer, not sent to a web service.</p>
+          <p class="small">Needs a local vision model through Ollama. Command line: <code>glyphbind equation-latex paper.pdf --model llava --page 3</code></p>
+        </div>
+        <figure class="spot-demo eq" aria-label="Example of an equation turned into LaTeX">
+          <figcaption>Example output</figcaption>
+          <p class="eq-math"><i>P</i> = <i>ρ</i><sub>0</sub> <i>U</i><sub>s</sub> <i>u</i><sub>p</sub></p>
+          <pre><code>P = \rho_0 U_s u_p</code></pre>
+        </figure>
+      </article>
+    </section>
+
+    <!-- What changed in the latest version, in plain words. -->
+    <section id="new" class="wrap section">
+      <h2 class="reveal">New in 0.3.2</h2>
+      <p class="section-lead reveal">What users asked for, and a faster app on big files.</p>
+      <ul class="news reveal">
+        <li><strong>One window, with tabs</strong><span>PDFs opened from Explorer become tabs in the open window. Opening a file that is already open shows its tab.</span></li>
+        <li><strong>Continuous scrolling by default</strong><span>And Glyphbind remembers if you prefer single pages.</span></li>
+        <li><strong>Zoom stays on your page</strong><span>Changing the zoom no longer jumps to another page.</span></li>
+        <li><strong>Faster edits on big files</strong><span>On a 750 MB binder an edit pauses the window 0.3 s instead of 1.4 s.</span></li>
+        <li><strong>Equation to LaTeX</strong><span>Drag a box around an equation, get its LaTeX.</span></li>
+        <li><strong>A better phone layout</strong><span>Tools open as a sheet along the bottom with the page still in sight.</span></li>
+      </ul>
     </section>
 
     <!-- Highlights: asymmetric grid with real screenshots. -->
     <section id="standouts" class="wrap section">
       <h2 class="reveal">What makes it different</h2>
-      <p class="section-lead reveal">Most PDF editors are made for contracts and forms. Glyphbind is made for the way researchers read, review and write.</p>
+      <p class="section-lead reveal">Built around the way researchers read, review and write, from the first skim of a paper to the response to reviewers.</p>
       <div class="bento">
         <article class="cell cell-wide cell-flip reveal">
           <img src="/assets/shots/organize.webp" width="1376" height="899" alt="Organize view with a grid of page thumbnails and page tools" loading="lazy">
@@ -253,8 +281,9 @@
           <section class="group reveal">
             <h3>Read</h3>
             <ul>
-              <li>Single, continuous, two-page and reflow views; split view of one file</li>
-              <li>Tabs, reading sessions, reopen at the last page</li>
+              <li>Continuous scrolling (the default), single, two-page and reflow views; split view of one file</li>
+              <li>Tabs in one window: a file that is already open just shows its tab</li>
+              <li>Reading sessions, reopen at the last page; zoom keeps your page</li>
               <li>Text selection in reading order, multi-column aware</li>
               <li>Night reading that keeps photos and plots in colour</li>
               <li>Clickable citations: hover shows the reference</li>
@@ -269,6 +298,7 @@
               <li>Literature map: who cites whom, and the papers you are missing</li>
               <li>Ask your library (local AI), with clickable page sources</li>
               <li>Compare papers (local AI): a table of your papers, each value checked against and linked to its page</li>
+              <li>Equation to LaTeX (local AI): drag a box around an equation</li>
               <li>Duplicate finder: same file, same DOI, papers inside binders</li>
               <li>DOI to citation (APA, Nature, Elsevier, Vancouver), BibTeX and RIS; send to Zotero</li>
               <li>Reading notes kept in a folder (Obsidian) each time you save</li>
@@ -362,6 +392,7 @@
               <li>Recipes and watched folders</li>
               <li>Plugins: your own checks, exporters and redaction patterns</li>
               <li>Optional local AI through a model on your own computer</li>
+              <li><code>glyphbind bench</code>: speed, memory and measurement accuracy on your own PDFs</li>
             </ul>
           </section>
           <section class="group reveal">
@@ -406,7 +437,29 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.0 <span class="tag">Latest</span></h3><time datetime="2026-12-05">5 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.0">Downloads for 0.3.0</a></header>
+        <header><h3>0.3.2 <span class="tag">Latest</span></h3><time datetime="2026-12-06">6 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.2">Downloads for 0.3.2</a></header>
+        <ul>
+          <li>The manual's contents (bookmarks) list grain sizes, digitize a plot, read all curves, response to reviewers, Zotero and compare papers as sections of their own.</li>
+          <li>`glyphbind bench`: open, render and text times per page on your PDFs, peak memory, and the accuracy of grain sizes and plot reading on test inputs with known values, as CSV (for papers and bug reports).</li>
+          <li>Faster edits on big files: an edit copies the document once instead of twice (the page renderer hands its copy back for undo), and the copy runs on several threads. On a 750 MB binder an edit pauses the window about 0.3 s instead of 1.4 s; autosave no longer pauses it every two minutes.</li>
+          <li>`GLYPHBIND_FRAME_LOG=file`: writes every moment the window took longer than 50 ms, with the last action, for slowness reports.</li>
+          <li>Equation to LaTeX (Local AI): drag a box around an equation to get its LaTeX; also `glyphbind equation-latex`.</li>
+          <li>The interface library is updated (egui 0.38): smoother scrolling and text, current accessibility support.</li>
+          <li>One window: a PDF opened from Explorer while Glyphbind is open becomes a tab in that window (which comes to the front) instead of a second window, and a file that is already open just shows its tab, however its path is written.</li>
+          <li>Continuous scrolling is the default view; Glyphbind remembers if you switch to single pages.</li>
+          <li>Changing the zoom in continuous scrolling (the zoom list, fit width or page, Ctrl+wheel, + and −) stays on the page you are reading; it used to jump to another page.</li>
+          <li>Phones and narrow windows: tools open as a sheet along the bottom with the page still in sight (drag its edge to resize); the menus fold into one ☰ menu so the file's name fits; icons that drew as empty boxes on some screens now use symbols the bundled fonts have.</li>
+          <li>Windows: `glyphbind.exe` is now a small launcher for the command line inside `glyphbind-app.exe`, so the PDF engine ships once: the installed program is 35 MB smaller and the download about 13 MB smaller.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.1</h3><time datetime="2026-12-06">6 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.1">Downloads for 0.3.1</a></header>
+        <ul>
+          <li>The built-in user manual (F1) now describes grain sizes of a folder, response to reviewers and compare papers.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.0</h3><time datetime="2026-12-05">5 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.0">Downloads for 0.3.0</a></header>
         <ul>
           <li>Library → Local AI → Compare papers: the papers a Library search found (up to 20) in one table, with the columns you choose (sample, method, pressure, phases …) filled in by the local model; each value names its page, is checked against that page (its numbers must be printed there) and opens it on a click; saved as CSV or as Markdown linked to the pages. Also `glyphbind compare-papers`.</li>
           <li>Comment → Response to reviewers: paste the decision letter (or use the comments reviewers left in the PDF) and get a point-by-point response letter, each comment quoted and numbered (E.1, R1.1, R2.1) with the lines it refers to and Response / Changes to fill in, as Word or text. Also `glyphbind response-letter`.</li>
