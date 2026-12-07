@@ -2,7 +2,9 @@
 //! builds never have it). `GLYPHBIND_DEMO` sets up one screen once the document is shown, e.g.
 //! `tool=Organize;dark=1;page=3;palette=redact`. Keys: size (WxH), tool, dark, page, zoom, left (0/1),
 //! grid (thumbnail scale), palette (Ctrl+K query), manual_search, full_check (1),
-//! compare (path of the newer version), highlight (words, comma-separated), status, hand (1).
+//! compare (path of the newer version), highlight (words, comma-separated), status, hand (1),
+//! calib ("50 µm@fx0 fy0 fx1 fy1", the scale bar's ends), view ("fx fy" at the top-left),
+//! area (outline points "fx fy,fx fy,…", closed).
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 use crate::state::{GlyphbindApp, Tool};
@@ -84,6 +86,32 @@ pub fn apply(app: &mut GlyphbindApp, ctx: &egui::Context) {
             app.compare_with = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             app.compare_result = Some(glyphbind_core::convert::compare_documents(&s.document, &new.document));
         }
+    }
+    // calib=50 µm@fx0 fy0 fx1 fy1: calibrate the shown page as Calibrate does, the bar's ends as
+    // page fractions.
+    if let (Some((text, bar)), Some(s)) = (value("calib").and_then(|c| c.split_once('@').map(|(t, b)| (t.to_string(), b.to_string()))), app.session.as_ref()) {
+        let page = app.selected_page;
+        let f: Vec<f64> = bar.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        let user = |x, y| glyphbind_core::stamp::page_frac_to_user(&s.document, page, x, y).ok();
+        if let (4, Some(a), Some(b)) = (f.len(), user(f[0], f[1]), user(f.get(2).copied().unwrap_or(0.0), f.get(3).copied().unwrap_or(0.0))) {
+            let length = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+            if let Some(scale) = glyphbind_core::measure::parse_length(&text).and_then(|(v, u)| glyphbind_core::measure::Scale::from_bar(length, v, &u)) {
+                app.calib_text = text;
+                app.calibrations.insert(page, scale);
+            }
+        }
+    }
+    // view=fx fy: zoomed in, scroll so this spot of the page is at the top-left (as marquee zoom).
+    if let Some((x, y)) = value("view").and_then(|v| v.split_once(' ').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))) {
+        app.zoom_to = Some((app.selected_page, (x, y)));
+    }
+    // area=fx fy,fx fy,…: an area outline on the shown page (page fractions), closed as a click
+    // on its first point does.
+    if let Some(pts) = value("area") {
+        app.click_tool = crate::state::ClickTool::MeasureArea;
+        app.poly_page = app.selected_page;
+        app.poly_points = pts.split(',').filter_map(|p| p.trim().split_once(' ').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))).collect();
+        crate::ui::viewer::finish_polygon(app);
     }
     if let Some(q) = value("palette") {
         app.palette = Some((q, 0));

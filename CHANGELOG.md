@@ -5,6 +5,9 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## Unreleased
+- The blue tool banner cuts a long prompt short (…, full text on hover) instead of running it into the Done button in a narrow window.
+
 ## 0.3.4 - 2026-12-07
 - Hold Space and drag to move the page (the hand tool for a moment, whatever tool is chosen), as in Acrobat.
 - Area measurement (and polygons, polylines, clouds): close the outline by clicking its first point, double-clicking, or pressing Enter, and see the area at once; Backspace takes back a point. An unfinished outline is dropped when the tool is closed, so it no longer joins on to the next one.

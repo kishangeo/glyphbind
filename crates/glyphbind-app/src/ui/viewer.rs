@@ -71,7 +71,8 @@ fn banner(ui: &mut Ui, app: &mut GlyphbindApp) {
     egui::Frame::NONE.fill(theme::accent(app.dark)).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("✚  {}", app.click_tool.prompt())).color(Color32::WHITE).strong());
+            // Buttons first, from the right; the prompt gets the room left, cut short with "…"
+            // (it ran into the buttons in a narrow window).
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let white = |t: &str| egui::Button::new(RichText::new(t).color(Color32::WHITE)).frame(false);
                 if ui.add(white("Done (Esc)")).on_hover_text("Stop using this tool").clicked() {
@@ -106,12 +107,16 @@ fn banner(ui: &mut Ui, app: &mut GlyphbindApp) {
                         finish_ink(app);
                     }
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let prompt = format!("✚  {}", app.click_tool.prompt());
+                    ui.add(egui::Label::new(RichText::new(prompt).color(Color32::WHITE).strong()).truncate());
+                });
             });
         });
     });
 }
 
-fn finish_polygon(app: &mut GlyphbindApp) {
+pub(crate) fn finish_polygon(app: &mut GlyphbindApp) {
     let (page, closed) = (app.poly_page, app.click_tool == ClickTool::Polygon);
     if app.click_tool == ClickTool::MeasureArea {
         let Some(doc) = app.session.as_ref().map(|s| &s.document) else { return };
