@@ -506,7 +506,7 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         app.click_tool = if select_on { ClickTool::None } else { ClickTool::SelectText };
     }
     let hand_on = app.click_tool == ClickTool::Hand;
-    if ui.add(egui::Button::selectable(hand_on, RichText::new("✋").size(16.0))).on_hover_text("Hand: drag the page to move it after zooming in").clicked() {
+    if ui.add(egui::Button::selectable(hand_on, RichText::new("✋").size(16.0))).on_hover_text("Hand: drag the page to move it after zooming in (or hold Space while dragging)").clicked() {
         app.click_tool = if hand_on { ClickTool::None } else { ClickTool::Hand };
     }
     let measure_on = app.click_tool == ClickTool::Measure;

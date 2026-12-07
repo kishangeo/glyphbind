@@ -567,6 +567,122 @@ fn zoomed_in_pages_scroll_sideways_and_the_hand_drags_them() {
 }
 
 #[test]
+fn holding_space_drags_the_page_like_the_hand() {
+    let mut h = Harness::new();
+    h.open_paper("space.pdf", &["Olivine to ringwoodite", "Shock veins"]);
+    h.app.fit_width = false;
+    h.app.zoom = 4.0;
+    for _ in 0..6 {
+        h.frame();
+    }
+    let key = |pressed| Event::Key { key: egui::Key::Space, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    let before = h.app.view_scroll.0;
+    h.frame_with(vec![key(true)], Modifiers::NONE);
+    h.drag(Pos2::new(500.0, 450.0), Pos2::new(380.0, 350.0));
+    h.frame_with(vec![key(false)], Modifiers::NONE);
+    h.frame();
+    let after = h.app.view_scroll.0;
+    assert!(after.x - before.x > 60.0 && after.y - before.y > 50.0, "Space + drag moved the view from {before:?} to {after:?}");
+    assert!(h.app.text_selection.is_none(), "Space + drag selected text");
+    assert_eq!(h.app.click_tool, ClickTool::None, "the tool chosen is kept");
+    // Space let go: dragging selects text again instead of moving the page.
+    h.drag(Pos2::new(500.0, 450.0), Pos2::new(380.0, 350.0));
+    h.frame();
+    assert_eq!(h.app.view_scroll.0, after, "the page moved without Space");
+}
+
+#[test]
+fn zoom_centres_on_the_pointer_or_the_last_click() {
+    let mut h = Harness::new();
+    h.open_paper("zoomat.pdf", &["Olivine to ringwoodite", "Shock veins"]);
+    for mode in [crate::state::ViewMode::Continuous, crate::state::ViewMode::Rendered] {
+        h.app.view_mode = mode;
+        h.app.fit_width = false;
+        h.app.fit_page = false;
+        h.app.zoom = 3.0;
+        for _ in 0..6 {
+            h.frame();
+        }
+        // `zoom_click_seen` is where the last clicked spot is on screen now.
+        let c = Pos2::new(760.0, 480.0);
+        let (a, b) = (c + Vec2::new(-60.0, -40.0), c + Vec2::new(80.0, 60.0));
+        h.click(a);
+        assert!(h.app.zoom_click.is_some(), "{mode:?}: the click missed the page");
+        let near = |p: Pos2, q: Pos2| (p - q).length() < 3.0;
+        // A zoom button: the clicked spot stays where it is.
+        super::ui::zoom_by(&mut h.app, 1.25);
+        h.frame();
+        h.frame();
+        let seen = h.app.zoom_click_seen.expect("the clicked spot went out of view");
+        assert!(near(seen, a), "{mode:?}: button zoom moved the clicked spot from {a:?} to {seen:?}");
+        // Ctrl+wheel: the spot under the pointer stays; the clicked one moves away from it.
+        h.move_to(b);
+        h.frame_with(vec![Event::Zoom(1.25)], Modifiers::NONE);
+        h.frame();
+        let seen = h.app.zoom_click_seen.unwrap();
+        let want = b + (a - b) * 1.25;
+        assert!(near(seen, want), "{mode:?}: wheel zoom put the clicked spot at {seen:?}, not {want:?}");
+    }
+    // Single page wider than the window: scrolled fully left, its left edge is in view.
+    h.app.pan_to = Some(Vec2::new(0.0, 0.0));
+    h.frame();
+    h.frame();
+    assert!(h.app.page_rect.unwrap().1.left() > 0.0, "the page's left part is out of reach");
+    // A click outside the page forgets the spot: the buttons zoom about the middle again.
+    h.app.zoom = 0.6;
+    for _ in 0..4 {
+        h.frame();
+    }
+    let img = h.app.page_rect.unwrap().1;
+    h.click(Pos2::new(img.left() - 12.0, img.center().y));
+    assert!(h.app.zoom_click.is_none());
+}
+
+#[test]
+fn area_outline_closes_on_the_first_point_double_click_or_enter() {
+    let mut h = Harness::new();
+    h.open_paper("area.pdf", &["Olivine to ringwoodite"]);
+    let press = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    h.app.click_tool = ClickTool::MeasureArea;
+    h.frame();
+    let img = h.app.page_rect.unwrap().1;
+    let at = |fx: f32, fy: f32| img.min + img.size() * Vec2::new(fx, fy);
+    let outline = |h: &mut Harness| {
+        for (x, y) in [(0.2, 0.2), (0.6, 0.2), (0.6, 0.5)] {
+            h.click(at(x, y));
+        }
+        assert_eq!(h.app.poly_points.len(), 3);
+    };
+    // Clicking the first point again closes it and gives the area at once.
+    outline(&mut h);
+    h.click(at(0.2, 0.2) + Vec2::new(4.0, -3.0));
+    assert_eq!(h.app.measurements.len(), 1, "{}", h.app.status_message);
+    assert_eq!(h.app.measurements[0].points.len(), 3);
+    assert!(h.app.poly_points.is_empty() && h.app.status_message.starts_with("Area #1"), "{}", h.app.status_message);
+    // The next click starts a new outline, not joined to the old one.
+    // Enter closes it.
+    outline(&mut h);
+    h.frame_with(vec![press(egui::Key::Enter)], Modifiers::NONE);
+    assert_eq!(h.app.measurements.len(), 2);
+    // A double-click sets the last point and closes it.
+    outline(&mut h);
+    let p = at(0.2, 0.5);
+    h.move_to(p);
+    for pressed in [true, false, true, false] {
+        h.button(p, PointerButton::Primary, pressed);
+    }
+    h.frame();
+    assert_eq!(h.app.measurements.len(), 3);
+    assert_eq!(h.app.measurements[2].points.len(), 4, "the double-click added one point, not two");
+    // Backspace takes back a point; Esc drops an unfinished outline.
+    outline(&mut h);
+    h.frame_with(vec![press(egui::Key::Backspace)], Modifiers::NONE);
+    assert_eq!(h.app.poly_points.len(), 2);
+    h.frame_with(vec![press(egui::Key::Escape)], Modifiers::NONE);
+    assert!(h.app.poly_points.is_empty());
+}
+
+#[test]
 fn opening_an_open_file_again_shows_its_tab() {
     let mut h = Harness::new();
     let path = h.open_paper("same.pdf", &["Same file"]);

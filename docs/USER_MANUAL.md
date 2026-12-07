@@ -105,11 +105,17 @@ themselves when a page has a time set.
   Glyphbind remembers whether you last used single pages or continuous scrolling. Changing the
   zoom keeps the part of the page you are reading in the middle of the window.
 - Zoom: Ctrl++ / Ctrl+-, Ctrl+mouse wheel, the zoom box on the toolbar, Fit width,
-  Fit page (Ctrl+0), Actual size (Ctrl+1).
+  Fit page (Ctrl+0), Actual size (Ctrl+1). Ctrl+wheel and a touchpad pinch zoom around the
+  pointer, so the spot under it stays put. Ctrl++ / Ctrl+- and the zoom box zoom around the
+  last spot you clicked on the page (or where you started selecting) while it is in view;
+  after a click outside the page, or once that spot has scrolled away, they zoom around the
+  middle of the window, as Fit width and Fit page always do.
 - Zoomed in past the window's width, a scroll bar along the bottom moves the page left and
   right, in every view. The **hand** (✋ on the toolbar, View → Reading tools → Hand, or Ctrl+K
   "hand") moves the page in any direction as you drag it; click ✋ again to go back to
-  selecting text. Continuous scrolling stays on while the hand is chosen.
+  selecting text. Continuous scrolling stays on while the hand is chosen. Or hold **Space**
+  and drag, whatever tool is chosen: let go of Space and the tool is back (not while typing
+  in a text box).
 - Pages: ← / → or Page Up / Page Down, Home / End, or type a number in the page box.
 - **Night reading** (View menu or right-click on a page): light text on dark pages. Images are
   inverted too. Glyphbind remembers the choice.
@@ -188,8 +194,11 @@ Open the **Measure** tool (rail, or 📏 on the toolbar).
    press **📐 Calibrate** and drag along the scale bar from end to end. Zoom in first; hold
    **Shift** to keep the line straight.
 3. **Length**: drag across a feature.
-4. **Area**: click around an outline, then press **Finish**. Areas also give the perimeter and
-   the equivalent-circle diameter.
+4. **Area**: click around an outline, then close it: click the first point again (a ring shows
+   when you are on it), double-click the last point, press **Enter**, or press **✔ Finish**. The
+   area appears on the page at once, and your next click starts a new outline. **Backspace** takes
+   back the last point; **Esc** drops an unfinished outline. Areas also give the perimeter and
+   the equivalent-circle diameter. Polygons, polylines and clouds close the same way.
 
 Every page has its own scale (images often differ in magnification); **Use on all pages**
 applies one scale everywhere. Without a scale, values are millimetres on the page.
