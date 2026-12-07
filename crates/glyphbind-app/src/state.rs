@@ -861,6 +861,12 @@ pub struct GlyphbindApp {
     pub show_pan_zoom: bool,
     pub view_scroll: (egui::Vec2, egui::Vec2, egui::Vec2),
     pub pan_to: Option<egui::Vec2>,
+    /// Where zooming is centred: the pointer for Ctrl+wheel / pinch (this frame), else the
+    /// last spot clicked on a page while it is in view (`zoom_click_seen`, from last frame),
+    /// else the middle of the view.
+    pub zoom_focus: Option<egui::Pos2>,
+    pub zoom_click: Option<(u32, (f64, f64))>,
+    pub zoom_click_seen: Option<egui::Pos2>,
     /// View → Automatically scroll: points per second (continuous view), and where it is.
     pub auto_scroll: Option<f32>,
     pub cont_offset: f32,
@@ -1258,6 +1264,9 @@ impl GlyphbindApp {
             show_pan_zoom: false,
             view_scroll: (egui::Vec2::ZERO, egui::Vec2::ZERO, egui::Vec2::ZERO),
             pan_to: None,
+            zoom_focus: None,
+            zoom_click: None,
+            zoom_click_seen: None,
             auto_scroll: None,
             cont_offset: 0.0,
             cont_offset_x: 0.0,

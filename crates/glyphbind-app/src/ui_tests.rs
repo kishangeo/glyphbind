@@ -592,6 +592,53 @@ fn holding_space_drags_the_page_like_the_hand() {
 }
 
 #[test]
+fn zoom_centres_on_the_pointer_or_the_last_click() {
+    let mut h = Harness::new();
+    h.open_paper("zoomat.pdf", &["Olivine to ringwoodite", "Shock veins"]);
+    for mode in [crate::state::ViewMode::Continuous, crate::state::ViewMode::Rendered] {
+        h.app.view_mode = mode;
+        h.app.fit_width = false;
+        h.app.fit_page = false;
+        h.app.zoom = 3.0;
+        for _ in 0..6 {
+            h.frame();
+        }
+        // `zoom_click_seen` is where the last clicked spot is on screen now.
+        let c = Pos2::new(760.0, 480.0);
+        let (a, b) = (c + Vec2::new(-60.0, -40.0), c + Vec2::new(80.0, 60.0));
+        h.click(a);
+        assert!(h.app.zoom_click.is_some(), "{mode:?}: the click missed the page");
+        let near = |p: Pos2, q: Pos2| (p - q).length() < 3.0;
+        // A zoom button: the clicked spot stays where it is.
+        super::ui::zoom_by(&mut h.app, 1.25);
+        h.frame();
+        h.frame();
+        let seen = h.app.zoom_click_seen.expect("the clicked spot went out of view");
+        assert!(near(seen, a), "{mode:?}: button zoom moved the clicked spot from {a:?} to {seen:?}");
+        // Ctrl+wheel: the spot under the pointer stays; the clicked one moves away from it.
+        h.move_to(b);
+        h.frame_with(vec![Event::Zoom(1.25)], Modifiers::NONE);
+        h.frame();
+        let seen = h.app.zoom_click_seen.unwrap();
+        let want = b + (a - b) * 1.25;
+        assert!(near(seen, want), "{mode:?}: wheel zoom put the clicked spot at {seen:?}, not {want:?}");
+    }
+    // Single page wider than the window: scrolled fully left, its left edge is in view.
+    h.app.pan_to = Some(Vec2::new(0.0, 0.0));
+    h.frame();
+    h.frame();
+    assert!(h.app.page_rect.unwrap().1.left() > 0.0, "the page's left part is out of reach");
+    // A click outside the page forgets the spot: the buttons zoom about the middle again.
+    h.app.zoom = 0.6;
+    for _ in 0..4 {
+        h.frame();
+    }
+    let img = h.app.page_rect.unwrap().1;
+    h.click(Pos2::new(img.left() - 12.0, img.center().y));
+    assert!(h.app.zoom_click.is_none());
+}
+
+#[test]
 fn area_outline_closes_on_the_first_point_double_click_or_enter() {
     let mut h = Harness::new();
     h.open_paper("area.pdf", &["Olivine to ringwoodite"]);

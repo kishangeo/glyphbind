@@ -105,7 +105,11 @@ themselves when a page has a time set.
   Glyphbind remembers whether you last used single pages or continuous scrolling. Changing the
   zoom keeps the part of the page you are reading in the middle of the window.
 - Zoom: Ctrl++ / Ctrl+-, Ctrl+mouse wheel, the zoom box on the toolbar, Fit width,
-  Fit page (Ctrl+0), Actual size (Ctrl+1).
+  Fit page (Ctrl+0), Actual size (Ctrl+1). Ctrl+wheel and a touchpad pinch zoom around the
+  pointer, so the spot under it stays put. Ctrl++ / Ctrl+- and the zoom box zoom around the
+  last spot you clicked on the page (or where you started selecting) while it is in view;
+  after a click outside the page, or once that spot has scrolled away, they zoom around the
+  middle of the window, as Fit width and Fit page always do.
 - Zoomed in past the window's width, a scroll bar along the bottom moves the page left and
   right, in every view. The **hand** (✋ on the toolbar, View → Reading tools → Hand, or Ctrl+K
   "hand") moves the page in any direction as you drag it; click ✋ again to go back to

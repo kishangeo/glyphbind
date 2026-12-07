@@ -36,7 +36,23 @@ fn zoom_with_wheel(ui: &Ui, app: &mut GlyphbindApp) {
     let zoom_delta = ui.input(|i| i.zoom_delta());
     if zoom_delta != 1.0 && ui.rect_contains_pointer(ui.max_rect()) {
         zoom_by(app, zoom_delta);
+        app.zoom_focus = ui.ctx().pointer_hover_pos();
     }
+    // Pressing anywhere in the view forgets the last spot; a click on a page sets it again.
+    if ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(ui.max_rect()) {
+        app.zoom_click = None;
+    }
+}
+
+/// The screen point a zoom change keeps still (see `GlyphbindApp::zoom_focus`); `None` means
+/// the middle of the view. Fit width / fit page always use the middle.
+fn zoom_focus(app: &mut GlyphbindApp) -> Option<Pos2> {
+    let wheel = app.zoom_focus.take();
+    let seen = app.zoom_click_seen.take();
+    if app.fit_width || app.fit_page {
+        return None;
+    }
+    wheel.or(seen)
 }
 
 /// Displayed (after /Rotate) page size in points.
@@ -1284,6 +1300,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
         return;
     }
     zoom_with_wheel(ui, app);
+    let focus = zoom_focus(app);
     let page = app.selected_page;
     let (shown_w, shown_h) = shown_size(app, page);
     let avail = ui.available_size() - vec2(48.0, 40.0);
@@ -1315,7 +1332,18 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     // Bitmap pixels -> PDF points -> logical screen points. While a sharper or newer
     // render is in flight, the current bitmap is stretched to the target size.
     let size = tex.texture.resolution_vec2() / tex.px_per_pt * app.zoom;
+    let laid_zoom = app.zoom;
     app.view_size = ui.available_size();
+    // The zoom changed: keep the focus point (pointer, last click, or the middle) still.
+    let from_id = Id::unique("single_zoom_from");
+    if let Some((_, _, old_img, origin)) = ui.data(|d| d.get_temp::<(f32, u32, Rect, Pos2)>(from_id)).filter(|l| (l.0 - app.zoom).abs() > 1e-4 && l.1 == page) {
+        let view = app.view_scroll.1;
+        let focus = focus.unwrap_or(origin + view / 2.0);
+        let f = (focus - old_img.min) / old_img.size();
+        let left = ((view.x - size.x) / 2.0).max(0.0);
+        let at = vec2(left + f.x * size.x, 20.0 + f.y * size.y);
+        app.pan_to = Some((at - (focus - origin)).max(egui::Vec2::ZERO));
+    }
     // Marquee zoom: scroll so the dragged box's corner is at the top-left.
     if let Some((p, (fx, fy))) = app.zoom_to.take() {
         if p == page {
@@ -1346,6 +1374,9 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
         area = area.scroll_offset(o);
     }
     let out = area.show(ui, |ui| {
+        // At least as wide as the page: centring a wider page in the window put its left part
+        // out of reach of the scroll bar.
+        ui.set_min_width(size.x);
         ui.vertical_centered(|ui| {
             ui.add_space(20.0);
             egui::Frame::NONE
@@ -1365,6 +1396,9 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
         });
     });
     app.view_scroll = (out.state.clamped_offset(), out.inner_rect.size(), out.content_size);
+    if let Some((p, img)) = app.page_rect.filter(|r| r.0 == page) {
+        ui.data_mut(|d| d.insert_temp(from_id, (laid_zoom, p, img, out.inner_rect.min)));
+    }
     if app.show_pan_zoom {
         pan_zoom_window(ui.ctx(), app, texture_id, size.y / size.x.max(1.0));
     }
@@ -1398,6 +1432,19 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
     }
     let at = if app.menu_at.0 == page { app.menu_at.1 } else { (0.5, 0.5) };
     shown.context_menu(|ui| page_menu(ui, app, page, at));
+    // The last spot clicked (or where a selection started) centres the zoom buttons while it
+    // is in view.
+    if shown.clicked() || shown.drag_started() {
+        if let Some(p) = ui.input(|i| i.pointer.press_origin()).or(shown.interact_pointer_pos()) {
+            app.zoom_click = Some((page, frac(img, p)));
+        }
+    }
+    if let Some((_, f)) = app.zoom_click.filter(|z| z.0 == page) {
+        let s = screen(img, f);
+        if ui.clip_rect().contains(s) {
+            app.zoom_click_seen = Some(s);
+        }
+    }
     // Hand: dragging moves the view; the scroll areas apply `hand_pan` next frame. Holding
     // Space gives the hand for a moment whatever tool is chosen (as in Acrobat), unless a text
     // field has the keyboard.
@@ -1620,41 +1667,46 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     app.strip.poll(ui.ctx());
 
     // Rows of `cols` pages; each page gets its row's top and its x offset in the row.
-    let mut tops = Vec::with_capacity(n as usize);
-    let mut xs = Vec::with_capacity(n as usize);
-    let mut y = GAP;
-    let mut p = 1;
-    let mut widest = 0.0_f32;
-    while p <= n {
-        let row: Vec<u32> = (p..=(p + cols - 1).min(n)).collect();
-        let row_w: f32 = row.iter().map(|q| shown_size(app, *q).0 * app.zoom).sum::<f32>() + GAP * (row.len() as f32 - 1.0);
-        widest = widest.max(row_w);
-        let row_h = row.iter().map(|q| shown_size(app, *q).1 * app.zoom).fold(0.0, f32::max);
-        let mut x = -row_w / 2.0;
-        for q in &row {
-            tops.push(y);
-            xs.push(x);
-            x += shown_size(app, *q).0 * app.zoom + GAP;
+    let sizes: Vec<(f32, f32)> = (1..=n).map(|p| shown_size(app, p)).collect();
+    let shown_size = |_: &GlyphbindApp, p: u32| sizes[p as usize - 1];
+    let layout = |zoom: f32| {
+        let mut tops = Vec::with_capacity(n as usize);
+        let mut xs = Vec::with_capacity(n as usize);
+        let mut y = GAP;
+        let mut p = 1;
+        let mut widest = 0.0_f32;
+        while p <= n {
+            let row: Vec<u32> = (p..=(p + cols - 1).min(n)).collect();
+            let row_w: f32 = row.iter().map(|q| sizes[*q as usize - 1].0 * zoom).sum::<f32>() + GAP * (row.len() as f32 - 1.0);
+            widest = widest.max(row_w);
+            let row_h = row.iter().map(|q| sizes[*q as usize - 1].1 * zoom).fold(0.0, f32::max);
+            let mut x = -row_w / 2.0;
+            for q in &row {
+                tops.push(y);
+                xs.push(x);
+                x += sizes[*q as usize - 1].0 * zoom + GAP;
+            }
+            y += row_h + GAP;
+            p += cols;
         }
-        y += row_h + GAP;
-        p += cols;
-    }
-    let total = y;
+        (tops, xs, widest, y)
+    };
+    let laid_zoom = app.zoom;
+    let (tops, xs, widest, total) = layout(laid_zoom);
 
     // Scroll to the page chosen elsewhere (toolbar, sidebar, keys).
     let seen_id = Id::unique("continuous_page");
     let seen = ui.data(|d| d.get_temp::<u32>(seen_id));
-    // Last frame's zoom and the spot in the middle of the view: (zoom, page, fraction down it,
-    // document).
+    // Last frame's zoom, document and view's top-left on screen.
     let anchor_id = Id::unique("continuous_zoom_anchor");
-    let zoom_anchor = ui.data(|d| d.get_temp::<(f32, u32, f32, u64)>(anchor_id));
+    let zoom_from = ui.data(|d| d.get_temp::<(f32, u64, Rect)>(anchor_id));
+    let focus = zoom_focus(app);
     // Both ways: zoomed past the window's width, the sides of the page are reached with the
     // bottom scroll bar (or the hand tool).
     // Scroll bars always shown (not egui's floating ones, which fade out): the bottom one tells
     // that the page is wider than the window.
     ui.spacing_mut().scroll = page_scroll_style();
     let mut area = ScrollArea::both().id_salt("continuous").auto_shrink(false);
-    let view_w = ui.available_width();
     if app.hand_pan != egui::Vec2::ZERO {
         let pan = std::mem::take(&mut app.hand_pan);
         area = area.scroll_offset(vec2((app.cont_offset_x - pan.x).max(0.0), (app.cont_offset - pan.y).max(0.0)));
@@ -1667,14 +1719,20 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         area = area.vertical_scroll_offset(app.cont_offset + speed * app.zoom * dt);
         ui.ctx().request_repaint();
-    } else if let Some((offset, old_zoom)) = zoom_anchor.filter(|a| a.3 == app.doc_serial && (a.0 - app.zoom).abs() > 1e-4 && a.1 <= n).map(|(z, p, f, _)| (tops[p as usize - 1] + f * shown_size(app, p).1 * app.zoom - ui.available_height() / 2.0, z)) {
-        // The zoom changed (preset, fit, Ctrl+wheel): keep the spot in the middle of the view,
-        // up and down and sideways.
-        // The middle of the view as a fraction of the content's width, then and now.
-        let old_w = view_w.max(widest * old_zoom / app.zoom + 2.0 * GAP);
-        let new_w = view_w.max(widest + 2.0 * GAP);
-        let x = (app.cont_offset_x + view_w / 2.0) / old_w * new_w - view_w / 2.0;
-        area = area.scroll_offset(vec2(x.max(0.0), offset.max(0.0)));
+    } else if let Some((old_zoom, _, inner)) = zoom_from.filter(|a| a.1 == app.doc_serial && (a.0 - laid_zoom).abs() > 1e-4) {
+        // The zoom changed (preset, fit, Ctrl+wheel): keep the focus point (pointer, last click,
+        // or the middle of the view) still, up and down and sideways.
+        let rel = focus.unwrap_or(inner.center()) - inner.min;
+        let (old_tops, _, old_widest, _) = layout(old_zoom);
+        let c = vec2(app.cont_offset_x, app.cont_offset) + rel; // that point in the old content
+        let p = (1..=n).rev().find(|p| old_tops[*p as usize - 1] <= c.y).unwrap_or(1);
+        let fy = (c.y - old_tops[p as usize - 1]) / (shown_size(app, p).1 * old_zoom).max(1.0);
+        let y = tops[p as usize - 1] + fy * shown_size(app, p).1 * laid_zoom;
+        // Sideways from the middle of the content, which is where the rows are centred.
+        let old_w = inner.width().max(old_widest + 2.0 * GAP);
+        let new_w = inner.width().max(widest + 2.0 * GAP);
+        let x = new_w / 2.0 + (c.x - old_w / 2.0) * laid_zoom / old_zoom;
+        area = area.scroll_offset(vec2((x - rel.x).max(0.0), (y - rel.y).max(0.0)));
     } else if seen != Some(app.selected_page) {
         area = area.vertical_scroll_offset(tops[app.selected_page as usize - 1] - GAP);
     }
@@ -1723,12 +1781,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     }
     app.cont_offset = out.state.clamped_offset().y;
     app.cont_offset_x = out.state.clamped_offset().x;
-    let mid = app.cont_offset + out.inner_rect.height() / 2.0;
-    if let Some(p) = (1..=n).rev().find(|p| tops[*p as usize - 1] <= mid) {
-        let h = (shown_size(app, p).1 * app.zoom).max(1.0);
-        let f = ((mid - tops[p as usize - 1]) / h).clamp(0.0, 1.0);
-        ui.data_mut(|d| d.insert_temp(anchor_id, (app.zoom, p, f, app.doc_serial)));
-    }
+    ui.data_mut(|d| d.insert_temp(anchor_id, (laid_zoom, app.doc_serial, out.inner_rect)));
     scroll_markers(ui, app, out.inner_rect, &tops, total);
     if let Some((page, f)) = clicked_at {
         commit_click(app, page, f);
