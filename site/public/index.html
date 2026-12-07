@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.4",
+    "softwareVersion": "0.3.5",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.3.4</a>
+        <a href="#new">New in 0.3.5</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.4, 7 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.3.5, 7 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -177,15 +177,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.3.4</h2>
-      <p class="section-lead reveal">Zoom that stays on what you are looking at, quicker area measurement, and the Space bar as a hand, on top of 0.3.3's hand tool and bottom scroll bar.</p>
+      <h2 class="reveal">New in 0.3.5</h2>
+      <p class="section-lead reveal">Tabs that share the bar as in Acrobat, several recent files opened at once, and one window for every file, on top of 0.3.4's zoom at the pointer and one-move areas.</p>
       <ul class="news reveal">
-        <li><strong>Zoom where you point</strong><span>Ctrl+wheel and pinch zoom around the pointer; the zoom keys around the last spot you clicked on the page.</span></li>
-        <li><strong>Areas close in one move</strong><span>Click the first point again, double-click or press Enter, and the area is shown at once. Backspace takes back a point.</span></li>
-        <li><strong>Hold Space to move the page</strong><span>Whatever tool is chosen, hold Space and drag, as in Acrobat; let go and your tool is back.</span></li>
-        <li><strong>Organize fixed</strong><span>Pages no longer jump over the page under the pointer.</span></li>
-        <li><strong>Hand tool and bottom scroll bar</strong><span>New in 0.3.3: drag zoomed-in pages with ✋, and reach their sides with the scroll bar along the bottom.</span></li>
-        <li><strong>One window, with tabs</strong><span>New in 0.3.2: PDFs opened from Explorer become tabs, and a file already open shows its tab.</span></li>
+        <li><strong>Tabs that fit</strong><span>Tabs narrow as more files open, up to 14 in view; arrows reach the rest, with no scroll bar in the way.</span></li>
+        <li><strong>Open several recent files</strong><span>Tick them on the start screen, or in File → Open recent → Choose several…, and open them together.</span></li>
+        <li><strong>Many files, one window</strong><span>PDFs opened together from Explorer, or while Glyphbind is minimized or busy, all become tabs in one window. Side panels keep their width.</span></li>
+        <li><strong>Zoom where you point</strong><span>New in 0.3.4: Ctrl+wheel and pinch zoom around the pointer; the zoom keys around the last spot you clicked on the page.</span></li>
+        <li><strong>Areas close in one move</strong><span>New in 0.3.4: click the first point again, double-click or press Enter, and the area is shown at once. Backspace takes back a point.</span></li>
       </ul>
     </section>
 
@@ -506,7 +505,17 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.4 <span class="tag">Latest</span></h3><time datetime="2026-12-07">7 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.4">Downloads for 0.3.4</a></header>
+        <header><h3>0.3.5 <span class="tag">Latest</span></h3><time datetime="2026-12-07">7 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.5">Downloads for 0.3.5</a></header>
+        <ul>
+          <li>Tabs share the bar as in Acrobat: they narrow (names cut short, full path on hover) as more files open, up to 14 at a time; past that, ◀ ▶ arrows move along them instead of a scroll bar that covered the tabs. Choosing a tab out of view brings it into view.</li>
+          <li>Open several recent files together: tick them on the start screen, or in File → Open recent → Choose several… (Select all, Shift-click for a run), and each opens in its own tab. The recent list now keeps 30 files.</li>
+          <li>The blue tool banner cuts a long prompt short (…, full text on hover) instead of running it into the Done button in a narrow window.</li>
+          <li>Side panels keep their width: the Bookmarks, Search and named-destination panels no longer widen by themselves every frame and push the page aside (since 0.3.2), and the page and split panels can no longer be dragged wider than part of the window.</li>
+          <li>Files opened together in Explorer (or while Glyphbind is minimized, busy or still starting) all open as tabs in one window instead of some opening windows of their own. The window now answers from the moment it starts, each launch leaves its own request, and the window comes to the front even from minimized.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.4</h3><time datetime="2026-12-07">7 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.4">Downloads for 0.3.4</a></header>
         <ul>
           <li>Hold Space and drag to move the page (the hand tool for a moment, whatever tool is chosen), as in Acrobat.</li>
           <li>Area measurement (and polygons, polylines, clouds): close the outline by clicking its first point, double-clicking, or pressing Enter, and see the area at once; Backspace takes back a point. An unfinished outline is dropped when the tool is closed, so it no longer joins on to the next one.</li>
