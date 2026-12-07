@@ -18,7 +18,7 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
             organize_grid(ui, ctx, app);
         } else if app.view_mode == ViewMode::Text {
             reflow_view(ui, app);
-        } else if matches!(app.view_mode, ViewMode::Continuous | ViewMode::TwoPage) && app.click_tool == crate::state::ClickTool::None {
+        } else if matches!(app.view_mode, ViewMode::Continuous | ViewMode::TwoPage) && matches!(app.click_tool, crate::state::ClickTool::None | crate::state::ClickTool::Hand) {
             let cols = if app.view_mode == ViewMode::TwoPage { 2 } else { 1 };
             super::viewer::continuous(ui, app, cols);
         } else {

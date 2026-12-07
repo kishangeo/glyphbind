@@ -521,6 +521,52 @@ fn continuous_by_default_and_zoom_keeps_the_page() {
 }
 
 #[test]
+fn zoomed_in_pages_scroll_sideways_and_the_hand_drags_them() {
+    let mut h = Harness::new();
+    h.open_paper("hand.pdf", &["Olivine to ringwoodite", "Shock veins"]);
+    for mode in [crate::state::ViewMode::Continuous, crate::state::ViewMode::Rendered] {
+        h.app.view_mode = mode;
+        h.app.click_tool = ClickTool::None;
+        h.app.fit_width = true;
+        for _ in 0..4 {
+            h.frame();
+        }
+        // Zoom in from fit width, as with the zoom list or Ctrl+wheel.
+        h.app.fit_width = false;
+        h.app.fit_page = false;
+        h.app.zoom = 4.0;
+        for _ in 0..6 {
+            h.frame();
+        }
+        let offset = |h: &Harness| if mode == crate::state::ViewMode::Continuous { Vec2::new(h.app.cont_offset_x, h.app.cont_offset) } else { h.app.view_scroll.0 };
+        let before = offset(&h);
+        if mode == crate::state::ViewMode::Continuous {
+            // Wider than the window: there is a sideways scroll position, kept at the middle.
+            assert!(before.x > 50.0, "no sideways scrolling in continuous view: {before:?}");
+        }
+        // The hand: dragging the page left and up shows more to the right and below.
+        h.app.click_tool = ClickTool::Hand;
+        h.frame();
+        h.drag(Pos2::new(500.0, 450.0), Pos2::new(380.0, 350.0));
+        h.frame();
+        let after = offset(&h);
+        assert!(after.x - before.x > 60.0 && after.y - before.y > 50.0, "{mode:?}: hand moved the view from {before:?} to {after:?}");
+        assert!(h.app.text_selection.is_none(), "the hand selected text");
+        assert_eq!(h.app.view_mode, mode);
+        if mode == crate::state::ViewMode::Continuous {
+            // Zooming in from fit width stayed in the middle sideways: drag to the right end
+            // and compare.
+            for _ in 0..4 {
+                h.drag(Pos2::new(900.0, 450.0), Pos2::new(300.0, 450.0));
+            }
+            h.frame();
+            let end = offset(&h).x;
+            assert!((before.x - end / 2.0).abs() < end * 0.1, "zoomed to {} of 0..{end}, not the middle", before.x);
+        }
+    }
+}
+
+#[test]
 fn opening_an_open_file_again_shows_its_tab() {
     let mut h = Harness::new();
     let path = h.open_paper("same.pdf", &["Same file"]);

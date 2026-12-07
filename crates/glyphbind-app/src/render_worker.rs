@@ -354,9 +354,12 @@ pub struct ThumbWorker {
     done: Receiver<Done>,
     /// Bumped on every document change; results from older generations are discarded.
     generation: u64,
-    pending: HashSet<u32>,
+    /// Pages being rendered, with the scale asked for.
+    pending: HashMap<u32, f32>,
     failed: HashSet<u32>,
-    textures: HashMap<u32, TextureHandle>,
+    /// Each page's bitmap and the scale it was rendered at (the sidebar and the Organize grid
+    /// share them, at different sizes).
+    textures: HashMap<u32, (TextureHandle, f32)>,
     /// Page strips follow night reading; sidebar thumbnails keep their real colours.
     follows_night: bool,
 }
@@ -372,7 +375,7 @@ impl ThumbWorker {
             jobs,
             done,
             generation: 0,
-            pending: HashSet::new(),
+            pending: HashMap::new(),
             failed: HashSet::new(),
             textures: HashMap::new(),
             follows_night,
@@ -393,11 +396,11 @@ impl ThumbWorker {
             if done.generation != self.generation {
                 continue; // render of a document that has since been edited
             }
-            self.pending.remove(&done.page);
+            let px = self.pending.remove(&done.page).unwrap_or(0.0);
             match done.image {
                 Ok(img) => {
                     let name = format!("thumb_{}_{}", self.generation, done.page);
-                    self.textures.insert(done.page, to_texture(ctx, name, &img, self.follows_night, done.page));
+                    self.textures.insert(done.page, (to_texture(ctx, name, &img, self.follows_night, done.page), px));
                 }
                 Err(_) => {
                     self.failed.insert(done.page);
@@ -406,23 +409,24 @@ impl ThumbWorker {
         }
     }
 
-    /// Returns the thumbnail if ready; otherwise queues it (once) and returns `None`.
+    /// Returns the thumbnail if ready; otherwise queues it (once) and returns `None`. A bitmap
+    /// more than 10% too small is rendered again larger (the old one is returned meanwhile);
+    /// a larger one is kept and drawn scaled down, so two sizes on screen never re-render each other.
     pub fn get(
         &mut self,
         snapshot: &Arc<RenderSnapshot>,
         page: u32,
         px_per_pt: f32,
     ) -> Option<&TextureHandle> {
-        if !self.textures.contains_key(&page)
-            && !self.failed.contains(&page)
-            && self.pending.insert(page)
-        {
+        let too_small = self.textures.get(&page).is_none_or(|(_, px)| px_per_pt > px * 1.1);
+        if too_small && !self.failed.contains(&page) && !self.pending.contains_key(&page) {
+            self.pending.insert(page, px_per_pt);
             let job = Job { generation: self.generation, snapshot: Arc::clone(snapshot), page, px_per_pt };
             if self.jobs.send(job).is_err() {
                 self.pending.remove(&page); // worker died; leave the placeholder
             }
         }
-        self.textures.get(&page)
+        self.textures.get(&page).map(|(t, _)| t)
     }
 }
 
@@ -630,6 +634,15 @@ mod tests {
         for p in 1..=3 {
             assert_eq!(w.get(&s, p, 0.5).expect("thumbnail ready").resolution(), [50, 100]);
         }
+
+        // A smaller size (the Organize grid after the sidebar) reuses the bitmap; a larger
+        // one renders again, showing the old bitmap meanwhile, and that one is kept.
+        assert!(w.get(&s, 1, 0.3).is_some() && w.pending.is_empty());
+        assert_eq!(w.get(&s, 1, 1.0).expect("old bitmap meanwhile").resolution(), [50, 100]);
+        eventually(|| { w.poll(&ctx); w.pending.is_empty() });
+        assert_eq!(w.get(&s, 1, 1.0).unwrap().resolution(), [100, 200]);
+        assert_eq!(w.get(&s, 1, 0.5).unwrap().resolution(), [100, 200]);
+        assert!(w.pending.is_empty());
 
         // An out-of-range page fails once and is not re-queued every frame.
         w.get(&s, 9, 0.5);

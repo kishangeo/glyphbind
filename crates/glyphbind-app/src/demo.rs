@@ -2,7 +2,7 @@
 //! builds never have it). `GLYPHBIND_DEMO` sets up one screen once the document is shown, e.g.
 //! `tool=Organize;dark=1;page=3;palette=redact`. Keys: size (WxH), tool, dark, page, zoom, left (0/1),
 //! grid (thumbnail scale), palette (Ctrl+K query), manual_search, full_check (1),
-//! compare (path of the newer version), highlight (words, comma-separated), status.
+//! compare (path of the newer version), highlight (words, comma-separated), status, hand (1).
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 use crate::state::{GlyphbindApp, Tool};
@@ -34,6 +34,9 @@ pub fn apply(app: &mut GlyphbindApp, ctx: &egui::Context) {
         if let Some(tool) = Tool::ALL.into_iter().find(|x| x.label().eq_ignore_ascii_case(&t)) {
             app.tool = tool;
         }
+    }
+    if value("hand").is_some() {
+        app.click_tool = crate::state::ClickTool::Hand;
     }
     if let Some(l) = value("left") {
         app.show_left = l == "1";

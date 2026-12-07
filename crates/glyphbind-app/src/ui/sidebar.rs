@@ -109,9 +109,13 @@ pub fn thumb_cell(
     // frame clears it, and rendering the old one would cache stale thumbnails.
     let snapshot = app.render.clone();
     let tex = snapshot.as_ref().and_then(|snap| app.thumbs.get(snap, page, fit * ppp));
-    // Prefer the bitmap's own size: the renderer uses the CropBox, which may be
-    // smaller than the MediaBox the overview reports.
-    let img_size = tex.map_or(vec2(w_pt, h_pt) * fit, |t| t.resolution_vec2() / ppp);
+    // Prefer the bitmap's own shape: the renderer uses the CropBox, which may be smaller than
+    // the MediaBox the overview reports. Scaled into the box, since the bitmap may have been
+    // rendered for a larger thumbnail (the sidebar and the Organize grid share them).
+    let img_size = tex.map_or(vec2(w_pt, h_pt) * fit, |t| {
+        let px = t.resolution_vec2() / ppp;
+        px * (tw / px.x.max(1.0)).min(th / px.y.max(1.0)).min(1.0)
+    });
     let img = Rect::from_center_size(pos2(cell.center().x, cell.top() + PAD + th / 2.0), img_size);
 
     let selected = page == app.selected_page || app.selection.contains(&page);
