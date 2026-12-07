@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.2",
+    "softwareVersion": "0.3.3",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.3.2</a>
+        <a href="#new">New in 0.3.3</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.2, 6 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.3.3, 7 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -177,15 +177,15 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.3.2</h2>
-      <p class="section-lead reveal">What users asked for, and a faster app on big files.</p>
+      <h2 class="reveal">New in 0.3.3</h2>
+      <p class="section-lead reveal">A hand tool and a bottom scroll bar for zoomed-in pages, on top of 0.3.2's one window with tabs and faster edits.</p>
       <ul class="news reveal">
-        <li><strong>One window, with tabs</strong><span>PDFs opened from Explorer become tabs in the open window. Opening a file that is already open shows its tab.</span></li>
-        <li><strong>Continuous scrolling by default</strong><span>And Glyphbind remembers if you prefer single pages.</span></li>
-        <li><strong>Zoom stays on your page</strong><span>Changing the zoom no longer jumps to another page.</span></li>
-        <li><strong>Faster edits on big files</strong><span>On a 750 MB binder an edit pauses the window 0.3 s instead of 1.4 s.</span></li>
-        <li><strong>Equation to LaTeX</strong><span>Drag a box around an equation, get its LaTeX.</span></li>
-        <li><strong>A better phone layout</strong><span>Tools open as a sheet along the bottom with the page still in sight.</span></li>
+        <li><strong>Hand tool</strong><span>Click ✋ on the toolbar, then drag the page to move it after zooming in.</span></li>
+        <li><strong>Scroll bar along the bottom</strong><span>Zoomed in past the window's width, the sides of the page are always within reach, also in continuous scrolling.</span></li>
+        <li><strong>Organize thumbnails fixed</strong><span>Pages already shown in the page panel no longer overlap in the Organize grid.</span></li>
+        <li><strong>One window, with tabs</strong><span>New in 0.3.2: PDFs opened from Explorer become tabs, and a file already open shows its tab.</span></li>
+        <li><strong>Continuous scrolling by default</strong><span>New in 0.3.2, and changing the zoom stays on the page you are reading.</span></li>
+        <li><strong>Faster edits on big files</strong><span>New in 0.3.2: on a 750 MB binder an edit pauses the window 0.3 s instead of 1.4 s.</span></li>
       </ul>
     </section>
 
@@ -257,9 +257,9 @@
           <img src="/assets/shots/reading.webp" width="1376" height="899" alt="Two files open as tabs, the manual in continuous scrolling, dark theme" loading="lazy">
           <span>Tabs and continuous scrolling</span>
         </button>
-        <button class="shot reveal" data-full="/assets/shots/hand.webp" data-caption="Coming in the next version. Zoomed in: the hand moves the page in any direction, the bottom scroll bar moves it sideways.">
+        <button class="shot reveal" data-full="/assets/shots/hand.webp" data-caption="Zoomed in: the hand moves the page in any direction, the bottom scroll bar moves it sideways.">
           <img src="/assets/shots/hand.webp" width="1376" height="899" alt="A page zoomed to 240 % with the hand tool chosen and a scroll bar along the bottom" loading="lazy">
-          <span>Hand and bottom scroll bar (next version)</span>
+          <span>Hand and bottom scroll bar</span>
         </button>
         <button class="shot reveal" data-full="/assets/shots/measure.webp" data-caption="Measure: find the scale bar on a micrograph, then lengths, areas and grain counts in µm.">
           <img src="/assets/shots/measure.webp" width="1376" height="899" alt="Measure panel next to a BSE micrograph with a 50 µm scale bar" loading="lazy">
@@ -348,6 +348,7 @@
               <li>Continuous scrolling (the default), single, two-page and reflow views; split view of one file</li>
               <li>Tabs in one window: a file that is already open just shows its tab</li>
               <li>Reading sessions, reopen at the last page; zoom keeps your page</li>
+              <li>Hand tool and a bottom scroll bar for zoomed-in pages</li>
               <li>Text selection in reading order, multi-column aware</li>
               <li>Night reading that keeps photos and plots in colour</li>
               <li>Clickable citations: hover shows the reference</li>
@@ -501,7 +502,15 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.2 <span class="tag">Latest</span></h3><time datetime="2026-12-06">6 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.2">Downloads for 0.3.2</a></header>
+        <header><h3>0.3.3 <span class="tag">Latest</span></h3><time datetime="2026-12-07">7 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.3">Downloads for 0.3.3</a></header>
+        <ul>
+          <li>Hand tool (✋ on the toolbar, View → Reading tools, Ctrl+K "hand"): drag the page to move it after zooming in, in continuous scrolling as well as single pages.</li>
+          <li>Continuous scrolling has a scroll bar along the bottom: zoomed in past the window's width, the sides of the page can be reached (they used to be cut off); zooming keeps the middle of the view sideways too.</li>
+          <li>Organize: page thumbnails already shown in the page panel no longer draw too large and overlap their neighbours (also when the Size slider is moved); a thumbnail shown larger than before is rendered again sharp.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.2</h3><time datetime="2026-12-06">6 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.2">Downloads for 0.3.2</a></header>
         <ul>
           <li>The manual's contents (bookmarks) list grain sizes, digitize a plot, read all curves, response to reviewers, Zotero and compare papers as sections of their own.</li>
           <li>`glyphbind bench`: open, render and text times per page on your PDFs, peak memory, and the accuracy of grain sizes and plot reading on test inputs with known values, as CSV (for papers and bug reports).</li>
