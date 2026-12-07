@@ -150,6 +150,9 @@ pub fn thumb_cell(
     if !vertical && ui.rect_contains_pointer(cell) && ui.ctx().dragged_id().is_none() {
         let targets = if app.selection.contains(&page) { app.target_pages() } else { vec![page] };
         let n = targets.len();
+        // In a child Ui: `ui.put` in the row's layout moved the row's cursor back, and the
+        // pages after the one under the pointer were drawn over it.
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(cell));
         let at = |i: f32| Rect::from_min_size(pos2(img.right() - 26.0 * (i + 1.0), img.top() + 4.0), vec2(24.0, 22.0));
         if ui.put(at(0.0), egui::Button::new("🗑")).on_hover_text(format!("Delete {n} page(s)")).clicked() {
             if n >= app.page_count() as usize {

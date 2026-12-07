@@ -592,6 +592,46 @@ fn holding_space_drags_the_page_like_the_hand() {
 }
 
 #[test]
+fn organize_pages_stay_put_under_the_pointer() {
+    let mut h = Harness::new();
+    h.open_paper("grid.pdf", &["One"]);
+    for p in 1..4 {
+        h.app.edit(|d| glyphbind_core::pages::insert_blank_page(d, p, 595.0, 842.0).map(|_| String::new()));
+    }
+    h.settle();
+    assert_eq!(h.app.page_count(), 4);
+    h.app.tool = Tool::Organize;
+    for _ in 0..4 {
+        h.frame();
+    }
+    // Where the page numbers 1-4 are drawn (labels are exactly the number).
+    let labels = |h: &Harness| {
+        fn walk(s: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+            match s {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                // In the grid (other "1"s are elsewhere on screen).
+                egui::Shape::Text(t) if ["1", "2", "3", "4"].contains(&t.galley.text()) && t.pos.y > 100.0 && t.pos.y < 600.0 && t.pos.x < 1000.0 => out.push((t.galley.text().to_string(), t.pos)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for c in &h.last.as_ref().unwrap().shapes {
+            walk(&c.shape, &mut out);
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    };
+    let before = labels(&h);
+    assert_eq!(before.len(), 4, "{before:?}");
+    assert!((before[0].1.y - before[1].1.y).abs() < 1.0, "pages 1 and 2 are not in one row: {before:?}");
+    // The pointer over page 1 shows its rotate / delete buttons; the pages after it stay put.
+    h.move_to(before[0].1 + Vec2::new(0.0, -60.0));
+    h.frame();
+    assert!(h.find_text("🗑", None).is_some(), "no buttons on the page under the pointer");
+    assert_eq!(labels(&h), before, "the pages moved while the pointer was over page 1");
+}
+
+#[test]
 fn zoom_centres_on_the_pointer_or_the_last_click() {
     let mut h = Harness::new();
     h.open_paper("zoomat.pdf", &["Olivine to ringwoodite", "Shock veins"]);

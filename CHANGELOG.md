@@ -10,6 +10,7 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 - Area measurement (and polygons, polylines, clouds): close the outline by clicking its first point, double-clicking, or pressing Enter, and see the area at once; Backspace takes back a point. An unfinished outline is dropped when the tool is closed, so it no longer joins on to the next one.
 - Zoom follows you: Ctrl+wheel and pinch zoom around the pointer; the zoom keys and box zoom around the last spot clicked on the page while it is in view, else the middle of the window.
 - Single-page view: a page zoomed wider than the window can be scrolled all the way to its left edge (its left part was out of reach).
+- Organize: the pages after the one under the pointer no longer jump left and cover it (the rotate and delete buttons pushed them).
 
 ## 0.3.3 - 2026-12-07
 - Hand tool (✋ on the toolbar, View → Reading tools, Ctrl+K "hand"): drag the page to move it after zooming in, in continuous scrolling as well as single pages.
