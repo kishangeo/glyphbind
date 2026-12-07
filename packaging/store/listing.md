@@ -15,7 +15,7 @@ Glyphbind PDF editor
 
 ## Short description
 
-A desktop PDF editor for research papers, reports and legal files. Comment, edit, redact, sign, run OCR and check accessibility and print readiness. Works offline: no account, no subscription, no telemetry.
+A PDF editor built for research: clickable citations, DOIs to BibTeX, retracted references caught, micrographs measured in µm, plus comments, editing, redaction, signatures and OCR. Works offline: no account, no subscription, no telemetry.
 
 ## Description
 
@@ -91,21 +91,7 @@ Version 0.3.3:
 - A scroll bar along the bottom when the page is wider than the window, also in continuous scrolling.
 - Organize: page thumbnails no longer overlap.
 
-Version 0.3.2:
-- One window: PDFs opened from Explorer while Glyphbind is open become tabs, and a file already open shows its tab.
-- Continuous scrolling is the default, and changing the zoom stays on the page you are reading.
-- Faster edits on very large files; equation to LaTeX with a local AI model; a new phone layout.
-
-Version 0.3.1: the built-in user manual (F1) describes the new research tools below.
-
-Version 0.3.0, for research work:
-- Grain sizes of a folder of micrographs: the scale is read from the microscope's data (Zeiss, FEI / Thermo Fisher, Tescan) or the scale bar, the data bar is left out, and you get count, mean, median, D10, D90 and area per cent for each image and overall, saved as CSV.
-- Response to reviewers: paste the decision letter, or use the comments in the PDF, and get a numbered point-by-point response letter as Word or text.
-- Compare papers (local AI): the papers a Library search found in one table, with the columns you choose. Each value is checked against its page and opens it on a click; save as CSV or Markdown.
-
-Version 0.2.4: Reflow view can be turned off again.
-
-Version 0.2.3: books with many bookmarks open about twice as fast.
+Earlier versions: see the release notes at https://glyphbind.vercel.app/#releases
 
 ## Product features
 

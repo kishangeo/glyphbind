@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use Glyphbind in your work, please cite it as below."
 type: software
-title: "Glyphbind: a desktop PDF editor for research papers, reports and legal files"
+title: "Glyphbind: a PDF editor built for research"
 authors:
   - family-names: Tiwari
     given-names: Kishan

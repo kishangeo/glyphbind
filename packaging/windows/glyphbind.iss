@@ -80,7 +80,7 @@ Root: HKA; Subkey: "Software\Classes\Glyphbind.PDF"; ValueType: string; ValueNam
 Root: HKA; Subkey: "Software\Classes\Applications\glyphbind-app.exe\shell\open\command"; ValueType: string; ValueData: """{app}\glyphbind-app.exe"" ""%1"""; Tasks: openwith
 ; Settings > Apps > Default apps: Glyphbind as a PDF program.
 Root: HKA; Subkey: "Software\Glyphbind\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Glyphbind"; Flags: uninsdeletekey; Tasks: openwith
-Root: HKA; Subkey: "Software\Glyphbind\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "PDF editor for research papers, reports and legal files"; Tasks: openwith
+Root: HKA; Subkey: "Software\Glyphbind\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "PDF editor built for research"; Tasks: openwith
 Root: HKA; Subkey: "Software\Glyphbind\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "Glyphbind.PDF"; Tasks: openwith
 Root: HKA; Subkey: "Software\Glyphbind\Capabilities\URLAssociations"; ValueType: string; ValueName: "glyphbind"; ValueData: "glyphbind"; Tasks: openwith
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Glyphbind"; ValueData: "Software\Glyphbind\Capabilities"; Flags: uninsdeletevalue; Tasks: openwith
