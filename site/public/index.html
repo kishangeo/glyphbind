@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.3",
+    "softwareVersion": "0.3.4",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.3.3</a>
+        <a href="#new">New in 0.3.4</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.3, 7 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.3.4, 7 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -177,15 +177,15 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.3.3</h2>
-      <p class="section-lead reveal">A hand tool and a bottom scroll bar for zoomed-in pages, on top of 0.3.2's one window with tabs and faster edits.</p>
+      <h2 class="reveal">New in 0.3.4</h2>
+      <p class="section-lead reveal">Zoom that stays on what you are looking at, quicker area measurement, and the Space bar as a hand, on top of 0.3.3's hand tool and bottom scroll bar.</p>
       <ul class="news reveal">
-        <li><strong>Hand tool</strong><span>Click ✋ on the toolbar, then drag the page to move it after zooming in.</span></li>
-        <li><strong>Scroll bar along the bottom</strong><span>Zoomed in past the window's width, the sides of the page are always within reach, also in continuous scrolling.</span></li>
-        <li><strong>Organize thumbnails fixed</strong><span>Pages already shown in the page panel no longer overlap in the Organize grid.</span></li>
+        <li><strong>Zoom where you point</strong><span>Ctrl+wheel and pinch zoom around the pointer; the zoom keys around the last spot you clicked on the page.</span></li>
+        <li><strong>Areas close in one move</strong><span>Click the first point again, double-click or press Enter, and the area is shown at once. Backspace takes back a point.</span></li>
+        <li><strong>Hold Space to move the page</strong><span>Whatever tool is chosen, hold Space and drag, as in Acrobat; let go and your tool is back.</span></li>
+        <li><strong>Organize fixed</strong><span>Pages no longer jump over the page under the pointer.</span></li>
+        <li><strong>Hand tool and bottom scroll bar</strong><span>New in 0.3.3: drag zoomed-in pages with ✋, and reach their sides with the scroll bar along the bottom.</span></li>
         <li><strong>One window, with tabs</strong><span>New in 0.3.2: PDFs opened from Explorer become tabs, and a file already open shows its tab.</span></li>
-        <li><strong>Continuous scrolling by default</strong><span>New in 0.3.2, and changing the zoom stays on the page you are reading.</span></li>
-        <li><strong>Faster edits on big files</strong><span>New in 0.3.2: on a 750 MB binder an edit pauses the window 0.3 s instead of 1.4 s.</span></li>
       </ul>
     </section>
 
@@ -347,8 +347,8 @@
             <ul>
               <li>Continuous scrolling (the default), single, two-page and reflow views; split view of one file</li>
               <li>Tabs in one window: a file that is already open just shows its tab</li>
-              <li>Reading sessions, reopen at the last page; zoom keeps your page</li>
-              <li>Hand tool and a bottom scroll bar for zoomed-in pages</li>
+              <li>Reading sessions, reopen at the last page; zoom follows the pointer</li>
+              <li>Hand tool (or hold Space) and a bottom scroll bar for zoomed-in pages</li>
               <li>Text selection in reading order, multi-column aware</li>
               <li>Night reading that keeps photos and plots in colour</li>
               <li>Clickable citations: hover shows the reference</li>
@@ -502,7 +502,17 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.3 <span class="tag">Latest</span></h3><time datetime="2026-12-07">7 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.3">Downloads for 0.3.3</a></header>
+        <header><h3>0.3.4 <span class="tag">Latest</span></h3><time datetime="2026-12-07">7 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.4">Downloads for 0.3.4</a></header>
+        <ul>
+          <li>Hold Space and drag to move the page (the hand tool for a moment, whatever tool is chosen), as in Acrobat.</li>
+          <li>Area measurement (and polygons, polylines, clouds): close the outline by clicking its first point, double-clicking, or pressing Enter, and see the area at once; Backspace takes back a point. An unfinished outline is dropped when the tool is closed, so it no longer joins on to the next one.</li>
+          <li>Zoom follows you: Ctrl+wheel and pinch zoom around the pointer; the zoom keys and box zoom around the last spot clicked on the page while it is in view, else the middle of the window.</li>
+          <li>Single-page view: a page zoomed wider than the window can be scrolled all the way to its left edge (its left part was out of reach).</li>
+          <li>Organize: the pages after the one under the pointer no longer jump left and cover it (the rotate and delete buttons pushed them).</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.3</h3><time datetime="2026-12-07">7 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.3">Downloads for 0.3.3</a></header>
         <ul>
           <li>Hand tool (✋ on the toolbar, View → Reading tools, Ctrl+K "hand"): drag the page to move it after zooming in, in continuous scrolling as well as single pages.</li>
           <li>Continuous scrolling has a scroll bar along the bottom: zoomed in past the window's width, the sides of the page can be reached (they used to be cut off); zooming keeps the middle of the view sideways too.</li>
