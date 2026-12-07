@@ -72,6 +72,11 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.3:
+- Hand tool: drag the page to move it after zooming in.
+- A scroll bar along the bottom when the page is wider than the window, also in continuous scrolling.
+- Organize: page thumbnails no longer overlap.
+
 Version 0.3.2:
 - One window: PDFs opened from Explorer while Glyphbind is open become tabs, and a file already open shows its tab.
 - Continuous scrolling is the default, and changing the zoom stays on the page you are reading.

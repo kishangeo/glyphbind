@@ -5,7 +5,7 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.3.3 - 2026-12-07
 - Hand tool (✋ on the toolbar, View → Reading tools, Ctrl+K "hand"): drag the page to move it after zooming in, in continuous scrolling as well as single pages.
 - Continuous scrolling has a scroll bar along the bottom: zoomed in past the window's width, the sides of the page can be reached (they used to be cut off); zooming keeps the middle of the view sideways too.
 - Organize: page thumbnails already shown in the page panel no longer draw too large and overlap their neighbours (also when the Size slider is moved); a thumbnail shown larger than before is rendered again sharp.
