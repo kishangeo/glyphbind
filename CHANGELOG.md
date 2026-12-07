@@ -5,6 +5,9 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## Unreleased
+- Organize: page thumbnails already shown in the page panel no longer draw too large and overlap their neighbours (also when the Size slider is moved); a thumbnail shown larger than before is rendered again sharp.
+
 ## 0.3.2 - 2026-12-06
 - The manual's contents (bookmarks) list grain sizes, digitize a plot, read all curves, response to reviewers, Zotero and compare papers as sections of their own.
 - `glyphbind bench`: open, render and text times per page on your PDFs, peak memory, and the accuracy of grain sizes and plot reading on test inputs with known values, as CSV (for papers and bug reports).
