@@ -420,6 +420,10 @@ Sticky notes, text boxes, callouts, highlight / underline / strike-out, freehand
 rectangles, ellipses, lines, arrows, polygons, clouds, insert marks, stamps (standard or
 your own image) and replies. The side panel's comment tab lists all comments.
 
+**Reading a comment on the page**: point at a highlight, a sticky note or any other comment
+to see who wrote it and what it says, with any tool. Long comments wrap in the comment list, in
+the Comment tool and in the side panel.
+
 - **Merge reviewers' comments**: import the comments from reviewers' copies.
 - **Comment list (.csv)** and **Flatten** (burn comments into the page).
 - **Export → Reading notes** writes all highlights with the text they mark (section 10).
