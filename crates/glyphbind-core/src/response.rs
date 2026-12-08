@@ -85,11 +85,22 @@ pub fn parse_letter(text: &str) -> Vec<Point> {
     let has_heading = text.lines().any(|l| reviewer_heading(l).is_some());
     // Blocks of (reviewer, lines).
     let mut blocks: Vec<(String, Vec<&str>)> = if has_heading { vec![] } else { vec![("Reviewer".into(), vec![])] };
+    // A sign-off ("Sincerely,", "Best regards") ends a block: the name under it is not a point.
+    // Editors often sign before the reviewers' comments, so the next heading starts a new block.
+    let sign_off = |l: &str| {
+        let t = l.trim().trim_end_matches([',', '.', '!']).to_lowercase();
+        ["sincerely", "yours sincerely", "sincerely yours", "best regards", "kind regards", "regards", "with best regards", "with kind regards", "best wishes", "with best wishes", "yours truly", "yours faithfully", "respectfully", "warm regards"].contains(&t.as_str())
+    };
+    let mut ended = false;
     for line in text.lines() {
         match reviewer_heading(line) {
-            Some(name) => blocks.push((name, vec![])),
+            Some(name) => {
+                blocks.push((name, vec![]));
+                ended = false;
+            }
+            None if sign_off(line) => ended = true,
             None => {
-                if let Some(b) = blocks.last_mut() {
+                if let Some(b) = blocks.last_mut().filter(|_| !ended) {
                     b.1.push(line);
                 }
             }
@@ -233,6 +244,23 @@ mod tests {
         assert_eq!(reviewer_heading("Referee B"), Some("Referee B".into()));
         assert_eq!(numbered("1.5 GPa is low"), None);
         assert_eq!(numbered("Comment 3: too long"), Some("too long"));
+        // The editor's sign-off is not a reviewer's point, wherever it stands.
+        let r = parse_letter("Reviewer 2:
+The introduction is too long.
+
+Sincerely,
+The Editor
+");
+        assert_eq!(r.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["The introduction is too long."]);
+        let r = parse_letter("Editor:
+Please revise.
+Best regards,
+A. Editor
+
+Reviewer 1:
+1. Add a scale bar.
+");
+        assert_eq!(r.iter().map(|p| (p.reviewer.as_str(), p.text.as_str())).collect::<Vec<_>>(), [("Editor", "Please revise."), ("Reviewer 1", "Add a scale bar.")]);
     }
 
     #[test]

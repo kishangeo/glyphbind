@@ -1270,6 +1270,11 @@ fn cite_back_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
         ui.horizontal(|ui| {
             if ui.button(format!("↩ Back to page {back}")).on_hover_text("Return to where you clicked the citation").clicked() {
                 app.select_page(back);
+                // Continuous scrolling: back to the very spot, not the top of the page.
+                if app.view_mode == crate::state::ViewMode::Continuous {
+                    let by = app.cite_back_y - app.cont_offset;
+                    app.scroll_by = if by == 0.0 { 1e-3 } else { by };
+                }
                 app.cite_back = None;
             }
             if ui.small_button("×").on_hover_text("Hide").clicked() {
@@ -1490,6 +1495,7 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
                 if shown.clicked() {
                     let target = shown_refs[0];
                     app.cite_back = Some(page);
+                    app.cite_back_y = app.cont_offset;
                     app.cite_flash = Some((target.page, target.bbox, std::time::Instant::now()));
                     app.select_page(target.page);
                     return;
@@ -1743,6 +1749,8 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     }
     let snapshot = app.render.clone();
     let mut visible_page = None;
+    // A jump made by a click on a page this frame (a citation, a link) must not be undone below.
+    let asked = app.selected_page;
     let (mut clicked_at, mut drag_done) = (None, None);
     let out = area.show_viewport(ui, |ui, viewport| {
         ui.set_height(total);
@@ -1805,10 +1813,11 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     }
     loupe_window(ui.ctx(), app);
     let current = visible_page.unwrap_or(app.selected_page);
-    if current != app.selected_page {
+    if current != app.selected_page && app.selected_page == asked {
         app.select_page(current);
     }
-    ui.data_mut(|d| d.insert_temp(seen_id, app.selected_page));
+    // After a jump, the page last shown is still `asked`, so the next frame scrolls to the new one.
+    ui.data_mut(|d| d.insert_temp(seen_id, if app.selected_page == asked { app.selected_page } else { asked }));
 }
 
 /// Counts the grains in the dragged area and adds each as an area measurement (so the

@@ -228,7 +228,9 @@ pub fn check_manuscript(doc: &Document) -> Vec<RefIssue> {
     let issue = |what: String, problem: &str, page: u32| RefIssue { what, problem: problem.into(), page };
 
     // Figures and tables.
-    let caption = regex::Regex::new(r"(?im)^\s*(fig(?:ure)?|table)\.?\s+(\d+)\s*[.:|]").unwrap();
+    // "Figure 2.", "Fig.1." (no space, as Elsevier prints it), "Table 3:", or "Table 1" alone on
+    // its line with the title below it.
+    let caption = regex::Regex::new(r"(?im)^\s*(fig(?:ure)?|table)\.?\s*(\d+)\s*(?:[.:|]|$)").unwrap();
     let mention = regex::Regex::new(r"(?i)\b(fig(?:ure)?s?|tables?)\.?\s+(\d+)").unwrap();
     for kind in ["Figure", "Table"] {
         let is = |w: &str| w.to_lowercase().starts_with(if kind == "Figure" { "fig" } else { "tab" });
@@ -293,7 +295,9 @@ pub fn check_manuscript(doc: &Document) -> Vec<RefIssue> {
     const KNOWN: &[&str] = &["DOI", "USA", "UK", "EU", "PDF", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "DNA", "RNA", "NASA", "CO2", "H2O", "AM", "PM", "SI", "ISBN", "ISSN", "URL", "PhD", "UTC", "GMT", "MS"];
     for (a, (count, page)) in counts {
         let roman = a.chars().all(|c| "IVXLC".contains(c));
-        if count < 2 || roman || KNOWN.contains(&a.as_str()) || a.chars().all(|c| c.is_ascii_digit()) {
+        // Oxides and other formulas of one-letter elements (K2O, P2O5) are not abbreviations.
+        let formula = a.chars().any(|c| c.is_ascii_digit()) && a.chars().filter(|c| c.is_alphabetic()).all(|c| "BCFHIKNOPSUVWY".contains(c));
+        if count < 2 || roman || formula || KNOWN.contains(&a.as_str()) || a.chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
         let defined = body.contains(&format!("({a})")) || body.contains(&format!("({a}s)")) || body.contains(&format!("({a};")) || body.contains(&format!("({a},"));
@@ -416,6 +420,10 @@ mod tests {
             "Figure 1. The sample.",
             "Figure 2. The vein.",
             "Figure 4. Never mentioned.",
+            "As Elsevier prints them: Fig. 5 and Table 6 are cited, K2O and K2O are oxides.",
+            "Fig.5. A caption without a space.",
+            "Table 6",
+            "The table's title on the next line.",
         ];
         crate::stamp::add_text_block(&mut doc, 1, 0.05, 0.05, &lines.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &crate::stamp::TextStyle { size: 9.0, ..Default::default() }, 12.0).unwrap();
         let found: Vec<String> = check_manuscript(&doc).into_iter().map(|i| format!("{}: {}", i.what, i.problem)).collect();
@@ -429,5 +437,8 @@ mod tests {
         assert!(has("µm: written in 2"), "{found:?}");
         assert!(has("Length:"), "{found:?}");
         assert!(!has("Figure 2: never"), "{found:?}");
+        assert!(!has("Figure 5:"), "Fig.5. is a caption: {found:?}");
+        assert!(!has("Table 6:"), "Table 6 alone on its line is a caption: {found:?}");
+        assert!(!has("K2O:"), "an oxide, not an abbreviation: {found:?}");
     }
 }

@@ -325,6 +325,15 @@ impl Library {
     }
 }
 
+/// The plain words of a search, without its value range and year/author/journal filters:
+/// what to look for inside a paper the search found ("ringwoodite 20-25 GPa" → "ringwoodite").
+pub fn query_words(query: &str) -> String {
+    let (rest, _) = value_range(query);
+    let (rest, _) = year_filter(&rest);
+    let (rest, _) = field_filters(&rest);
+    rest.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// "20-25 GPa", "20 – 25 GPa", "5 to 10 µm", "1200..1500 K" in a query: (from, to, unit) and
 /// the query without it.
 fn value_range(query: &str) -> (String, Option<(f64, f64, String)>) {
@@ -619,6 +628,13 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_words_drop_ranges_and_filters() {
+        assert_eq!(query_words("ringwoodite 20-25 GPa year:2010-2024"), "ringwoodite");
+        assert_eq!(query_words("author:gillet shock vein"), "shock vein");
+        assert_eq!(query_words("5 to 10 µm"), "");
+    }
 
     fn paper(dir: &Path, name: &str, lines: &[&str]) -> PathBuf {
         let mut doc = crate::pages::blank_document(600.0, 800.0);

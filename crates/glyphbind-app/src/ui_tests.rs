@@ -1309,6 +1309,20 @@ fn reloads_a_recompiled_pdf_and_forward_search_finds_the_line() {
 }
 
 #[test]
+fn review_results_stay_with_their_document() {
+    let mut h = Harness::new();
+    h.open_paper("a.pdf", &["First document"]);
+    h.settle();
+    let issue = glyphbind_core::peerreview::RefIssue { what: "zhang 2010".into(), problem: "never cited in the text".into(), page: 1 };
+    h.app.ref_issues = Some(vec![issue.clone()]);
+    h.app.ms_issues = Some(vec![issue]);
+    // Another document (a new tab, then back): the findings of a.pdf are not shown for b.pdf.
+    h.open_paper("b.pdf", &["Second document"]);
+    h.settle();
+    assert!(h.app.ref_issues.is_none() && h.app.ms_issues.is_none());
+}
+
+#[test]
 fn presets_copy_pages_between_tabs_and_preview() {
     let mut h = Harness::new();
     h.open_paper("a.pdf", &["First document"]);
@@ -1644,4 +1658,85 @@ fn several_recent_files_open_together() {
     h.frame();
     assert_eq!(h.app.tabs.len(), 4, "the two already open just show their tabs");
     assert!(h.find_text("Open recent files", None).is_none(), "the window closes");
+}
+
+#[test]
+fn clicking_a_citation_goes_to_its_reference_in_every_view() {
+    // Reported: hovering "Bosak et al., 2021" showed the reference, but the click did nothing in
+    // continuous scrolling (the page in view took the jump back the same frame).
+    let mut h = Harness::new();
+    let mut doc = glyphbind_core::pages::blank_document(595.0, 842.0);
+    for p in 1..6 {
+        glyphbind_core::pages::insert_blank_page(&mut doc, p, 595.0, 842.0).unwrap();
+    }
+    let st = glyphbind_core::stamp::TextStyle { size: 14.0, ..Default::default() };
+    let body = vec!["as shown by Sharp et al. (1999) in shock veins.".to_string()];
+    glyphbind_core::stamp::add_text_block(&mut doc, 1, 0.1, 0.6, &body, &st, 24.0).unwrap();
+    let refs: Vec<String> = ["References", "Chen M, Sharp TG (2004) Shock vein minerals. Nature 375:1-3", "Sharp TG, El Goresy A, Wopenka B (1999) A post-stishovite", "   SiO2 polymorph. Science 284:1511-1513"].iter().map(|s| s.to_string()).collect();
+    glyphbind_core::stamp::add_text_block(&mut doc, 6, 0.1, 0.1, &refs, &st, 20.0).unwrap();
+    let path = h.dir.join("cites.pdf");
+    doc.save(&path).unwrap();
+    h.app.open_path(path);
+    h.settle();
+    for _ in 0..200 {
+        if h.app.cites.is_some() {
+            break;
+        }
+        h.frame();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(h.app.cites.is_some(), "the reference list was never found");
+    let spot = h.app.page_citations(1).into_iter().next().expect("no citation found on page 1");
+    let (s, doc) = (&h.app.session, &h.app.session.as_ref().unwrap().document);
+    let _ = s;
+    let a = glyphbind_core::stamp::page_user_to_frac(doc, 1, spot.bbox[0], spot.bbox[1]).unwrap();
+    let b = glyphbind_core::stamp::page_user_to_frac(doc, 1, spot.bbox[2], spot.bbox[3]).unwrap();
+    let cite = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    for mode in [crate::state::ViewMode::Continuous, crate::state::ViewMode::Rendered] {
+        h.app.view_mode = mode;
+        h.app.select_page(1);
+        h.app.cite_back = None;
+        for _ in 0..8 {
+            h.frame();
+        }
+        if mode == crate::state::ViewMode::Continuous {
+            // Read on a little way down, as a reader would before meeting the citation.
+            h.app.scroll_by = 300.0;
+            for _ in 0..4 {
+                h.frame();
+            }
+        } else {
+            // A whole page in view, so the citation low on it is on screen.
+            h.app.fit_width = false;
+            h.app.fit_page = true;
+            for _ in 0..4 {
+                h.frame();
+            }
+        }
+        let reading_at = h.app.cont_offset;
+        // Two clicks on the page give the page-to-screen mapping.
+        let (p, q) = (Pos2::new(780.0, 300.0), Pos2::new(900.0, 600.0));
+        h.click(p);
+        let fp = h.app.zoom_click.filter(|z| z.0 == 1).expect("first click missed page 1").1;
+        h.click(q);
+        let fq = h.app.zoom_click.filter(|z| z.0 == 1).expect("second click missed page 1").1;
+        let at = Pos2::new(
+            p.x + ((cite.0 - fp.0 as f64) * (q.x - p.x) as f64 / (fq.0 - fp.0) as f64) as f32,
+            p.y + ((cite.1 - fp.1 as f64) * (q.y - p.y) as f64 / (fq.1 - fp.1) as f64) as f32,
+        );
+        h.click(at);
+        for _ in 0..6 {
+            h.frame();
+        }
+        assert_eq!(h.app.selected_page, 6, "{mode:?}: the click on the citation did not stay on the reference page");
+        assert_eq!(h.app.cite_back, Some(1), "{mode:?}: no way back to the citation");
+        h.click_text("Back to page 1", None);
+        for _ in 0..4 {
+            h.frame();
+        }
+        assert_eq!(h.app.selected_page, 1, "{mode:?}: Back did not return to page 1");
+        if mode == crate::state::ViewMode::Continuous {
+            assert!((h.app.cont_offset - reading_at).abs() < 2.0, "Back went to {} instead of the spot read at {reading_at}", h.app.cont_offset);
+        }
+    }
 }

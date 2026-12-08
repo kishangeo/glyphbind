@@ -820,7 +820,22 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
         let (a, b) = (f.span(w[0]), f.span(w[1]));
         a.1 < x && x < b.0 && b.0 - a.1 < w[1].size * 0.8 // a normal word gap still joins the line
     });
+    // Lines split at x into two halves of column-width text (not table cells, not a narrow
+    // sidebar beside an abstract).
+    let wide_splits = |x: f64| {
+        lines
+            .iter()
+            .filter(|l| !crosses(x, l))
+            .filter(|l| {
+                let (a, b): (Vec<_>, Vec<_>) = l.iter().map(|g| f.span(g)).partition(|s| s.1 <= x);
+                let w = |v: &[(f64, f64)]| v.iter().map(|s| s.1).fold(f64::MIN, f64::max) - v.iter().map(|s| s.0).fold(f64::MAX, f64::min);
+                !a.is_empty() && !b.is_empty() && w(&a).min(w(&b)) > width * 0.3
+            })
+            .count()
+    };
+    // The fewest crossings, and the most column-width splits.
     let mut best: Option<(usize, f64)> = None;
+    let mut best_split: Option<(usize, f64)> = None;
     if width > 0.0 {
         let mut x = lo + width * 0.3;
         while x <= lo + width * 0.7 {
@@ -828,15 +843,25 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
             if best.is_none_or(|(bn, _)| n < bn) {
                 best = Some((n, x));
             }
+            let s = wide_splits(x);
+            if best_split.is_none_or(|(bs, _)| s > bs) {
+                best_split = Some((s, x));
+            }
             x += 1.0;
         }
     }
-    let gutter = best.and_then(|(n, x)| {
+    let sides = |x: f64| {
         let left = lines.iter().filter(|l| !crosses(x, l) && l.iter().any(|g| f.span(g).1 < x)).count();
         let right = lines.iter().filter(|l| !crosses(x, l) && l.iter().any(|g| f.span(g).0 > x)).count();
-        // Two real columns: most lines avoid the gutter and both sides are populated.
-        (n * 4 < lines.len() && left >= 5 && right >= 5).then_some(x)
-    });
+        left >= 5 && right >= 5
+    };
+    // Two real columns: most lines avoid the gutter and both sides are populated. On a first
+    // page the full-width title and abstract cross it too; there, many lines split at the
+    // gutter into two column-width halves still mark the columns.
+    let gutter = best
+        .filter(|(n, x)| n * 4 < lines.len() && sides(*x))
+        .map(|(_, x)| x)
+        .or_else(|| best_split.filter(|(s, x)| *s >= 8 && sides(*x)).map(|(_, x)| x));
     let Some(gx) = gutter else {
         return lines;
     };
@@ -1272,6 +1297,52 @@ mod tests {
         // A drag within one line selects just that part.
         let sel: Vec<String> = select_between(&g, (72.0, 703.0), (88.0, 703.0)).into_iter().map(|l| l.text).collect();
         assert_eq!(sel, ["left0"]);
+    }
+
+    fn page_of(content: String) -> Document {
+        let mut d = Document::with_version("1.7");
+        let pages_id = d.new_object_id();
+        let font = d.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let cs = d.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+        let page = d.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "Contents" => cs,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        });
+        d.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }));
+        let cat = d.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        d.trailer.set("Root", cat);
+        d
+    }
+
+    #[test]
+    fn first_page_columns_under_a_long_abstract() {
+        // 20 full-width abstract lines over 12 two-column lines: the columns are still read one after the other.
+        let mut c = String::new();
+        for i in 0..20 {
+            c.push_str(&format!("BT /F1 10 Tf 72 {} Td (abstract line {i} runs all the way across the page from margin to margin) Tj ET ", 760 - i * 12));
+        }
+        for i in 0..12 {
+            let y = 480 - i * 12;
+            c.push_str(&format!("BT /F1 10 Tf 72 {y} Td (left column body text line {i} here) Tj ET BT /F1 10 Tf 320 {y} Td (right column text line {i} here too) Tj ET "));
+        }
+        let lines: Vec<String> = reading_lines(&page_glyphs(&page_of(c), 1).unwrap()).into_iter().map(|l| l.text).collect();
+        assert_eq!(lines[20], "left column body text line 0 here", "{lines:?}");
+        assert_eq!(lines[32], "right column text line 0 here too");
+    }
+
+    #[test]
+    fn table_rows_on_a_single_column_page_stay_rows() {
+        let mut c = String::new();
+        for i in 0..10 {
+            c.push_str(&format!("BT /F1 10 Tf 72 {} Td (paragraph line {i} runs all the way across the page from margin to margin) Tj ET ", 760 - i * 12));
+        }
+        for i in 0..10 {
+            let y = 600 - i * 12;
+            c.push_str(&format!("BT /F1 10 Tf 72 {y} Td (Sample{i}) Tj ET BT /F1 10 Tf 330 {y} Td (12.{i}) Tj ET "));
+        }
+        let lines: Vec<String> = reading_lines(&page_glyphs(&page_of(c), 1).unwrap()).into_iter().map(|l| l.text).collect();
+        assert_eq!(lines[10], "Sample0 12.0", "{lines:?}");
     }
 
     #[test]

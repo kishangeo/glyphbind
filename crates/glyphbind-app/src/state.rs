@@ -489,7 +489,8 @@ pub enum JobResult {
     /// The loupe's sharp picture (RGB), or why it failed.
     Loupe(Result<(u32, u32, Vec<u8>), String>),
     /// Reference-list check (peer review).
-    RefCheck(Result<Vec<glyphbind_core::peerreview::RefIssue>, String>),
+    /// The problems, how many references were read, and how many DOIs were looked up online.
+    RefCheck(Result<Vec<glyphbind_core::peerreview::RefIssue>, String>, usize, Option<usize>),
     /// Scale bars found on a page.
     ScaleBars(u32, Result<Vec<glyphbind_core::scalebar::ScaleBar>, String>),
     /// A copy saved with long-term validation data, and what went into it.
@@ -564,6 +565,8 @@ pub struct GlyphbindApp {
     pub cite_spots: std::collections::HashMap<u32, Vec<glyphbind_core::citations::Spot>>,
     pub cite_spots_gen: u64,
     pub cite_back: Option<u32>,
+    /// Where continuous scrolling was when the citation was clicked, to return to the same spot.
+    pub cite_back_y: f32,
     pub cite_flash: Option<(u32, [f64; 4], std::time::Instant)>,
     /// Markdown comment summaries carry glyphbind:// links to the pages.
     pub md_links: bool,
@@ -751,6 +754,8 @@ pub struct GlyphbindApp {
     pub spell_lang: String,
     /// Open the Spelling section (Edit → Check spelling, F7).
     pub spell_open: bool,
+    /// A section of a tool panel asked for from Ctrl+K: opened and scrolled to once.
+    pub open_section: Option<String>,
     pub stamp_dynamic: bool,
     /// Text printed on redacted areas (e.g. a FOIA code).
     pub redact_label: String,
@@ -1058,6 +1063,7 @@ impl GlyphbindApp {
             cite_spots: Default::default(),
             cite_spots_gen: 0,
             cite_back: None,
+            cite_back_y: 0.0,
             cite_flash: None,
             md_links: true,
             grid_scale: 1.0,
@@ -1200,6 +1206,7 @@ impl GlyphbindApp {
             cert_error: String::new(),
             spell_lang: String::new(),
             spell_open: false,
+            open_section: None,
             stamp_dynamic: false,
             redact_label: String::new(),
             policy_name: String::new(),
@@ -1718,6 +1725,12 @@ impl GlyphbindApp {
         self.cite_spots.clear();
         self.cite_back = None;
         self.cite_flash = None;
+        // Results that belong to the previous document (its page numbers and findings).
+        self.ref_issues = None;
+        self.ms_issues = None;
+        self.compare_result = None;
+        self.visual.clear();
+        self.visual_shown = None;
     }
 
     /// Citations on `page` (computed once per page and edit).
@@ -2058,9 +2071,14 @@ impl GlyphbindApp {
                     self.batch_result = items;
                 }
                 JobResult::Scanned(Err(e), _) => self.status_message = format!("⚠ Scan: {e}"),
-                JobResult::RefCheck(r) => match r {
+                JobResult::RefCheck(r, entries, dois) => match r {
                     Ok(v) => {
-                        self.status_message = if v.is_empty() { "References: no problems found".into() } else { format!("References: {} problem(s)", v.len()) };
+                        // Say what was checked, so "no problems" is not mistaken for "nothing looked at".
+                        let what = match dois {
+                            Some(d) => format!("{entries} references, {d} DOI(s) looked up on Crossref"),
+                            None => format!("{entries} references"),
+                        };
+                        self.status_message = if v.is_empty() { format!("References: no problems found ({what})") } else { format!("References: {} problem(s) ({what})", v.len()) };
                         self.ref_issues = Some(v);
                     }
                     Err(e) => self.status_message = format!("⚠ {e}"),

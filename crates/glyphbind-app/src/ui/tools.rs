@@ -77,7 +77,8 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
         });
         hint(ui, app, app.tool.hint());
         ui.separator();
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        // Each tool keeps its own scroll position (one panel opened halfway down hid the next one's top).
+        ScrollArea::vertical().id_salt(("tool_panel", app.tool.label())).auto_shrink(false).show(ui, |ui| {
             ui.set_width(ui.available_width() - 6.0);
             match app.tool {
                 Tool::View => {}
@@ -1063,7 +1064,11 @@ fn peer_review(ui: &mut Ui, app: &mut GlyphbindApp) {
     let check = |ui: &Ui, app: &mut GlyphbindApp, online: bool| {
         let Some(doc) = app.session.as_ref().map(|s| s.document.clone()) else { return };
         app.ref_issues = None;
-        app.spawn_job(ui.ctx(), "Checking the references", move || JobResult::RefCheck(peerreview::check_references(&doc, online).map_err(|e| e.to_string())));
+        app.spawn_job(ui.ctx(), "Checking the references", move || {
+            let refs = glyphbind_core::citations::reference_list(&doc);
+            let dois = online.then(|| refs.entries.iter().filter(|r| glyphbind_core::reference::find_doi(&r.text).is_some()).count());
+            JobResult::RefCheck(peerreview::check_references(&doc, online).map_err(|e| e.to_string()), refs.entries.len(), dois)
+        });
     };
     ui.columns(2, |c| {
         if wide(&mut c[0], "📚 Check references").on_hover_text("References never cited in the text (no internet)").clicked() {
@@ -1156,9 +1161,24 @@ fn response_letter(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
 }
 
+/// Opens the section `key` when Ctrl+K asked for it.
+fn asked(app: &GlyphbindApp, key: &str) -> Option<bool> {
+    (app.open_section.as_deref() == Some(key)).then_some(true)
+}
+
+/// Scrolls the section Ctrl+K asked for into view, once.
+fn reached(app: &mut GlyphbindApp, key: &str, header: &egui::Response) {
+    if app.open_section.as_deref() == Some(key) {
+        header.scroll_to_me(Some(egui::Align::TOP));
+        app.open_section = None;
+    }
+}
+
 fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
-    egui::CollapsingHeader::new(RichText::new("🎓 Peer review").strong()).id_salt("peer_review").show(ui, |ui| peer_review(ui, app));
-    egui::CollapsingHeader::new(RichText::new("✉ Response to reviewers").strong()).id_salt("response_letter").show(ui, |ui| response_letter(ui, app));
+    let r = egui::CollapsingHeader::new(RichText::new("🎓 Peer review").strong()).id_salt("peer_review").open(asked(app, "peer_review")).show(ui, |ui| peer_review(ui, app));
+    reached(app, "peer_review", &r.header_response);
+    let r = egui::CollapsingHeader::new(RichText::new("✉ Response to reviewers").strong()).id_salt("response_letter").open(asked(app, "response_letter")).show(ui, |ui| response_letter(ui, app));
+    reached(app, "response_letter", &r.header_response);
     let open = std::mem::take(&mut app.spell_open).then_some(true);
     egui::CollapsingHeader::new(RichText::new("✓ Spelling").strong()).open(open).show(ui, |ui| spelling(ui, app));
     section(ui, "Text");
@@ -2478,7 +2498,8 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 /// The paper behind the PDF: DOI → Crossref → citation, BibTeX, RIS, file name, properties.
 fn reference_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     use glyphbind_core::reference;
-    egui::CollapsingHeader::new(RichText::new("Reference (DOI)").strong()).default_open(true).show(ui, |ui| {
+    let open = asked(app, "reference");
+    let r = egui::CollapsingHeader::new(RichText::new("Reference (DOI)").strong()).default_open(true).open(open).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label("DOI");
             ui.add(egui::TextEdit::singleline(&mut app.ref_doi).hint_text("10.xxxx/…").desired_width(170.0));
@@ -2574,6 +2595,7 @@ fn reference_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             });
         }
     });
+    reached(app, "reference", &r.header_response);
 }
 
 fn library_file() -> std::path::PathBuf {
@@ -2592,7 +2614,7 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             let lib = Library::load(&library_file());
             let msg = match &lib {
                 Some(l) => format!("Library: {} PDFs, {} pages", l.entries.len(), l.pages()),
-                None => "No library index yet: choose a folder and press Update index.".into(),
+                None => "No library index yet: choose a folder and press Build index.".into(),
             };
             JobResult::Library(lib, msg)
         });
@@ -2673,8 +2695,12 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if ui.link(RichText::new(name).strong()).on_hover_text(h.path.display().to_string()).clicked() {
             open = Some((h.path.clone(), h.page));
         }
-        ui.label(RichText::new(format!("p. {} · {} match(es)", h.page, h.count)).small().color(theme::muted(app.dark)));
-        ui.label(RichText::new(&h.snippet).small());
+        // The page line and the snippet open the paper too: they are where the eye lands.
+        let page = ui.add(egui::Label::new(RichText::new(format!("p. {} · {} match(es)", h.page, h.count)).small().color(theme::muted(app.dark))).sense(egui::Sense::click()));
+        let snip = ui.add(egui::Label::new(RichText::new(&h.snippet).small()).sense(egui::Sense::click()));
+        if page.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() || snip.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Open at this page").clicked() {
+            open = Some((h.path.clone(), h.page));
+        }
     }
 
     section(ui, "Literature map");
@@ -2751,7 +2777,8 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         }
     }
     if let Some((path, page)) = open {
-        let query = app.lib_query.clone();
+        // Look for the words in the paper, not the range or filters ("20-25 GPa" is not in its text as such).
+        let query = glyphbind_core::library::query_words(&app.lib_query);
         actions::open_recent(app, ctx, path.clone());
         if app.session.as_ref().and_then(|s| s.path.as_ref()) == Some(&path) {
             app.select_page(page);
@@ -2765,7 +2792,8 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 
 /// Grain counting on a micrograph: threshold, then drag over the image.
 fn grains_section(ui: &mut Ui, app: &mut GlyphbindApp) {
-    egui::CollapsingHeader::new(RichText::new("🔬 Count grains").strong()).id_salt("grains").show(ui, |ui| {
+    let open = asked(app, "grains");
+    let r = egui::CollapsingHeader::new(RichText::new("🔬 Count grains").strong()).id_salt("grains").open(open).show(ui, |ui| {
         hint(ui, app, "Grains darker (or lighter) than the threshold are counted in the area you drag; each becomes an area measurement with its equivalent diameter. Calibrate the scale first for real units.");
         ui.horizontal(|ui| {
             ui.label("Threshold");
@@ -2781,12 +2809,14 @@ fn grains_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             app.grain_batch.open = true;
         }
     });
+    reached(app, "grains", &r.header_response);
 }
 
 /// Plot digitizer: four axis ticks, then data points, out as CSV.
 fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
     use glyphbind_core::measure::{digitize_csv, Axis};
-    egui::CollapsingHeader::new(RichText::new("📈 Digitize a plot").strong()).id_salt("digitize").show(ui, |ui| {
+    let open = asked(app, "digitize");
+    let r = egui::CollapsingHeader::new(RichText::new("📈 Digitize a plot").strong()).id_salt("digitize").open(open).show(ui, |ui| {
         hint(ui, app, "Vector plot (most recent papers): press Read all curves and drag around the data area; the axes are read from the tick numbers. Otherwise type the values of two x-axis ticks and two y-axis ticks, click those four ticks (x1, x2, y1, y2), then click the data points.");
         egui::Grid::new("digitize_ticks").num_columns(4).show(ui, |ui| {
             for (i, name) in ["x1", "x2", "y1", "y2"].iter().enumerate() {
@@ -2860,6 +2890,7 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         });
     });
+    reached(app, "digitize", &r.header_response);
 }
 
 fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {

@@ -85,10 +85,19 @@ fn first_surname(text: &str) -> String {
 fn column_lines(doc: &Document, page: u32) -> Vec<TextLine> {
     let Ok(glyphs) = crate::text::page_glyphs(doc, page) else { return vec![] };
     let mut segs: Vec<TextLine> = Vec::new();
+    // The middle of the text block, where a gutter between two columns lies.
+    let (lo, hi) = glyphs.iter().fold((f64::MAX, f64::MIN), |a, g| (a.0.min(g.bbox[0]), a.1.max(g.bbox[2])));
+    let middle = |x: f64| x > lo + (hi - lo) * 0.35 && x < lo + (hi - lo) * 0.65;
     for line in crate::text::glyph_lines(&glyphs) {
         let mut start = 0;
         for i in 1..=line.len() {
-            let cut = i == line.len() || line[i].bbox[0] - line[i - 1].bbox[2] > (line[i].size * 1.5).max(6.0);
+            // A wide gap cuts the line; in the middle of the page a narrower one does too, since
+            // gutters can be only about 1 em wide (the right column's "References" heading
+            // otherwise joins the left column's line).
+            let cut = i == line.len() || {
+                let gap = line[i].bbox[0] - line[i - 1].bbox[2];
+                gap > (line[i].size * 1.5).max(6.0) || (gap > line[i].size.min(line[i - 1].size).max(4.0) && middle(line[i].bbox[0] - gap / 2.0))
+            };
             if cut {
                 let seg = &line[start..i];
                 let (text, _) = line_string(seg);
@@ -252,6 +261,92 @@ fn number_list(inner: &str) -> Option<Vec<u32>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// Superscript numbers on a page ("Mars¹⁻³", "fall⁵,⁶" in Nature-style papers): runs of small
+/// digits raised above the glyph just before them. Found glyph by glyph rather than per line,
+/// since a raised number can be grouped with the line above. Not unit exponents (µm², m²/s),
+/// ion charges (Fe²⁺) or the affiliation numbers of an author list.
+fn superscripts(glyphs: &[Glyph]) -> Vec<Vec<&Glyph>> {
+    let mid = |g: &Glyph| (g.bbox[1] + g.bbox[3]) / 2.0;
+    let digit = |g: &Glyph| !g.text.is_empty() && g.text.chars().all(|c| c.is_ascii_digit());
+    let num_part = |g: &Glyph| !g.text.is_empty() && g.text.chars().all(|c| c.is_ascii_digit() || ",–-—".contains(c));
+    // The glyph just left of `g`: of the same size on its baseline, or (a host) larger and lower.
+    let left_of = |g: &Glyph, same_size: bool| -> Option<&Glyph> {
+        glyphs
+            .iter()
+            .filter(|h| !std::ptr::eq(*h, g) && !h.text.trim().is_empty())
+            .filter(|h| {
+                let d = g.bbox[0] - h.bbox[2];
+                let near = d > -0.5 && d < h.size.max(g.size) * 0.3;
+                near && if same_size {
+                    (h.size - g.size).abs() < g.size * 0.15 && (mid(h) - mid(g)).abs() < g.size * 0.3
+                } else {
+                    g.size < h.size * 0.85 && mid(g) > mid(h) + h.size * 0.12 && g.bbox[1] < h.bbox[3]
+                }
+            })
+            .min_by(|a, b| (g.bbox[0] - a.bbox[2]).abs().total_cmp(&(g.bbox[0] - b.bbox[2]).abs()))
+    };
+    let next_of = |g: &Glyph| -> Option<&Glyph> {
+        glyphs
+            .iter()
+            .filter(|h| !std::ptr::eq(*h, g) && (h.size - g.size).abs() < g.size * 0.15 && (mid(h) - mid(g)).abs() < g.size * 0.3)
+            .filter(|h| h.bbox[0] - g.bbox[2] > -0.5 && h.bbox[0] - g.bbox[2] < g.size * 0.3)
+            .min_by(|a, b| a.bbox[0].total_cmp(&b.bbox[0]))
+    };
+    let word_before = |host: &Glyph| -> String {
+        let mut w = vec![host.text.as_str()];
+        let mut cur = host;
+        while let Some(p) = left_of(cur, true).filter(|p| p.text.chars().all(char::is_alphabetic)) {
+            w.push(p.text.as_str());
+            cur = p;
+            if w.len() > 30 {
+                break;
+            }
+        }
+        w.reverse();
+        w.concat()
+    };
+    let mut runs: Vec<(Vec<&Glyph>, String, f64)> = Vec::new();
+    // The larger, lower glyph right after a run: a run that wrapped to the start of a line has no host before it.
+    let after = |g: &Glyph| -> Option<&Glyph> {
+        glyphs
+            .iter()
+            .filter(|h| !std::ptr::eq(*h, g) && !h.text.trim().is_empty() && g.size < h.size * 0.85 && mid(g) > mid(h) + h.size * 0.12 && g.bbox[1] < h.bbox[3])
+            .filter(|h| h.bbox[0] - g.bbox[2] > -0.5 && h.bbox[0] - g.bbox[2] < h.size * 0.5)
+            .min_by(|a, b| a.bbox[0].total_cmp(&b.bbox[0]))
+    };
+    for g in glyphs.iter().filter(|g| digit(g)) {
+        if left_of(g, true).is_some_and(num_part) {
+            continue; // inside a run that started earlier
+        }
+        let mut run = vec![g];
+        while let Some(n) = next_of(run[run.len() - 1]).filter(|n| num_part(n)) {
+            run.push(n);
+            if run.len() > 20 {
+                break;
+            }
+        }
+        // A run starts at a raised digit right after a larger glyph, or at a line start before one.
+        let host = left_of(g, false);
+        let line_start = host.is_none() && left_of(g, true).is_none() && !glyphs.iter().any(|h| h.bbox[2] <= g.bbox[0] + 0.5 && g.bbox[0] - h.bbox[2] < h.size * 1.5 && (mid(h) - mid(g)).abs() < h.size * 0.8 && !std::ptr::eq(h, g));
+        let Some(host) = host.or_else(|| if line_start { after(run[run.len() - 1]) } else { None }) else { continue };
+        let charge = next_of(run[run.len() - 1]).is_some_and(|n| !n.text.is_empty() && n.text.chars().all(|c| "+−-".contains(c)));
+        let word = if host.bbox[2] <= g.bbox[0] + 0.5 && host.text.chars().all(char::is_alphabetic) { word_before(host) } else { String::new() };
+        let unit = ["m", "cm", "mm", "km", "µm", "μm", "um", "nm", "s", "g", "kg", "l"].contains(&word.as_str());
+        if !charge && !unit {
+            runs.push((run, word, mid(host)));
+        }
+    }
+    // An author list: several names on one line, each followed by its affiliation number.
+    let named = |y: f64| runs.iter().filter(|(_, w, m)| (m - y).abs() < 2.0 && w.starts_with(char::is_uppercase)).count();
+    let keep: Vec<bool> = runs.iter().map(|(_, _, m)| named(*m) < 2).collect();
+    runs.into_iter().zip(keep).filter(|(_, k)| *k).map(|((r, _, _), _)| r).collect()
+}
+
+fn ref_word() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"\b[Rr]efs?\.?\s*\d{1,3}(?:\s*[,–-]\s*\d{1,3})*").unwrap())
+}
+
 /// Citations on `page` that point into `refs`.
 pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot> {
     if refs.entries.is_empty() {
@@ -259,6 +354,18 @@ pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot>
     }
     let Ok(glyphs) = crate::text::page_glyphs(doc, page) else { return vec![] };
     let mut out = Vec::new();
+    // Superscripts count after the list too: Nature-style papers cite in a Methods section
+    // printed after it (raised numbers are not part of reference entries).
+    if refs.numbered {
+        for run in superscripts(&glyphs) {
+            let text: String = run.iter().map(|g| g.text.as_str()).collect();
+            let Some(nums) = number_list(text.trim_end_matches([',', '–', '-', '—'])) else { continue };
+            let idx: Vec<usize> = nums.iter().filter_map(|n| refs.entries.iter().position(|e| e.number == Some(*n))).collect();
+            if idx.len() == nums.len() {
+                out.push(Spot { bbox: union(&run), refs: idx });
+            }
+        }
+    }
     for line in crate::text::glyph_lines(&glyphs) {
         // Not inside the reference list itself.
         if let Some((hp, top)) = refs.start {
@@ -270,6 +377,16 @@ pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot>
         let chars: Vec<(usize, char)> = s.char_indices().collect();
         if refs.numbered {
             let by_number = |n: u32| refs.entries.iter().position(|e| e.number == Some(n));
+            // "ref. 37", "refs 43–45" written in the text.
+            for m in ref_word().find_iter(&s) {
+                let (ci, cj) = (s[..m.start()].chars().count(), s[..m.end()].chars().count() - 1);
+                let nums_at = m.as_str().find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+                let Some(nums) = number_list(&m.as_str()[nums_at..]) else { continue };
+                let idx: Vec<usize> = nums.iter().filter_map(|n| by_number(*n)).collect();
+                if idx.len() == nums.len() && cj < map.len() {
+                    out.push(Spot { bbox: union(&map[ci..=cj]), refs: idx });
+                }
+            }
             for (ci, (_, open)) in chars.iter().enumerate() {
                 let close = match open {
                     '[' => ']',
@@ -278,7 +395,10 @@ pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot>
                 };
                 let Some(cj) = chars[ci + 1..].iter().position(|(_, c)| *c == close).map(|k| ci + 1 + k) else { continue };
                 let inner: String = chars[ci + 1..cj].iter().map(|(_, c)| c).collect();
-                let Some(nums) = number_list(&inner) else { continue };
+                // "(ref. 4)", "(refs 4,5)" as well as "(4)".
+                let t = inner.trim();
+                let t = ["refs.", "refs", "ref.", "ref"].iter().find_map(|p| t.strip_prefix(p)).unwrap_or(t);
+                let Some(nums) = number_list(t) else { continue };
                 let idx: Vec<usize> = nums.iter().filter_map(|n| by_number(*n)).collect();
                 // "(2004)" or "(1)" style numbers that are not references are ignored.
                 if idx.len() == nums.len() && !(nums.len() == 1 && nums[0] > 1800) {
@@ -367,6 +487,24 @@ mod tests {
         // "(9-12)" and "(27, 28)" point at entries that are not in this short list; "(2004)" is a year; "[3]" is a citation.
         assert_eq!(spots.len(), 1, "{spots:?}");
         assert_eq!(spots[0].refs, vec![2]);
+    }
+
+    #[test]
+    fn superscript_citations() {
+        let mut doc = doc_with(
+            &[("found on Mars", 0.1, 0.1), ("area 5 um", 0.1, 0.2), ("as in ref. 2 and 3,000 m", 0.1, 0.3)],
+            &[("References", 0.1, 0.05), ("1. P. Beck, Nature 435, 1071 (2005).", 0.1, 0.08), ("2. L. Liu, Nature 258, 510 (1975).", 0.1, 0.1),
+              ("3. E. C. T. Chao, Science 156, 192 (1967).", 0.1, 0.12)],
+        );
+        // Small raised numbers right after "Mars" (Helvetica 9 pt: "found on Mars" is about 57 pt wide) and after "um".
+        let st = crate::stamp::TextStyle { size: 6.0, margin: 0.0, ..Default::default() };
+        crate::stamp::add_text_at(&mut doc, 1, 0.1 + 57.5 / 500.0, 0.096, "1,3", &st).unwrap();
+        crate::stamp::add_text_at(&mut doc, 1, 0.1 + 39.5 / 500.0, 0.196, "2", &st).unwrap();
+        let refs = reference_list(&doc);
+        let spots = page_citations(&doc, 1, &refs);
+        let mut got: Vec<Vec<usize>> = spots.iter().map(|s| s.refs.clone()).collect();
+        got.sort();
+        assert_eq!(got, vec![vec![0, 2], vec![1]], "{spots:?}");
     }
 
     #[test]

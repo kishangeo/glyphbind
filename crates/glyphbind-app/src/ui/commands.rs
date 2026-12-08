@@ -91,6 +91,16 @@ pub fn all() -> Vec<Command> {
         c("side_panel", "▣", "Show or hide side panel", "View"),
         c("theme", "☀", "Light or dark theme", "View"),
         c("grain_batch", "🔬", "Grain sizes of a folder of micrographs", "Tools"),
+        // Research features inside tool panels: "section:<tool>:<section>[:<name>]".
+        c("section:Inspect:reference", "📋", "Cite this paper: citation, BibTeX, RIS from its DOI", "Research"),
+        c("section:Inspect:reference:rename", "🏷", "Rename the file to Author_Year_Journal_Title", "Research"),
+        c("section:Comment:peer_review", "🎓", "Check references: retracted papers, unknown DOIs", "Research"),
+        c("section:Comment:peer_review:manuscript", "📝", "Check the manuscript: captions, abbreviations, units", "Research"),
+        c("section:Comment:peer_review:bib", "📚", "Reference list to BibTeX (for Zotero, LaTeX)", "Research"),
+        c("section:Comment:response_letter", "✉", "Response to reviewers", "Research"),
+        c("section:Measure:grains", "🔬", "Count grains in a micrograph", "Research"),
+        c("section:Measure:digitize", "📈", "Digitize a plot: read data and curves", "Research"),
+        c("section:Library:", "📚", "Search your library (also by value, e.g. 20-25 GPa), citation map", "Research"),
         c("equation_latex", "∑", "Equation to LaTeX (drag over it; local AI)", "Tools"),
         c("manual", "📖", "User manual", "Help"),
         c("manual_search", "🔎", "Search the user manual", "Help"),
@@ -162,6 +172,16 @@ pub fn run(ctx: &Context, app: &mut GlyphbindApp, id: &str) {
                 app.tool = t;
                 app.click_tool = ClickTool::None;
             }
+        }
+        return;
+    }
+    if let Some(rest) = id.strip_prefix("section:") {
+        let mut parts = rest.split(':');
+        let (tool, key) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        if let (true, Some(t)) = (has, Tool::ALL.into_iter().find(|t| t.label() == tool)) {
+            app.tool = t;
+            app.click_tool = ClickTool::None;
+            app.open_section = (!key.is_empty()).then(|| key.to_string());
         }
         return;
     }
@@ -465,6 +485,10 @@ mod tests {
             assert!(by_id(&click_tool_id(*t)).is_some());
         }
         assert!(by_id("tool:Measure").is_some() && by_id("tool:Library").is_some());
+        // The research features are reached by the words people type for them.
+        for (query, id) in [("bibtex", "section:Inspect:reference"), ("cite", "section:Inspect:reference"), ("ris", "section:Inspect:reference"), ("retracted", "section:Comment:peer_review"), ("manuscript", "section:Comment:peer_review:manuscript"), ("grains", "section:Measure:grains"), ("digitize", "section:Measure:digitize"), ("rename", "section:Inspect:reference:rename"), ("reviewers", "section:Comment:response_letter")] {
+            assert!(palette_hits(query, true).iter().take(3).any(|c| c.id == id), "{query}: {:?}", palette_hits(query, true).iter().take(3).map(|c| &c.label).collect::<Vec<_>>());
+        }
     }
 }
 
@@ -487,12 +511,20 @@ fn fuzzy(query: &str, label: &str) -> Option<i32> {
     (qi == q.len()).then(|| score - l.len() as i32 / 8)
 }
 
+/// A label that has the typed text as a whole word ("RIS", "BibTeX") beats one that only has
+/// its letters scattered in order.
+fn word_bonus(query: &str, label: &str) -> i32 {
+    let q = query.trim().to_lowercase();
+    let whole = !q.is_empty() && label.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == q);
+    if whole { 50 } else { 0 }
+}
+
 /// Commands matching `query`, best first (menu order among equals).
 fn palette_hits(query: &str, has_doc: bool) -> Vec<Command> {
     let mut hits: Vec<(i32, Command)> = all()
         .into_iter()
         .filter(|c| has_doc || matches!(c.id.as_str(), "new" | "open" | "combine" | "theme" | "manual" | "manual_search" | "manual_save" | "shortcuts"))
-        .filter_map(|c| fuzzy(query, &c.label).or_else(|| fuzzy(query, &format!("{} {}", c.group, c.label)).map(|s| s - 6)).map(|s| (s, c)))
+        .filter_map(|c| fuzzy(query, &c.label).or_else(|| fuzzy(query, &format!("{} {}", c.group, c.label)).map(|s| s - 6)).map(|s| (s + word_bonus(query, &c.label), c)))
         .collect();
     hits.sort_by(|a, b| b.0.cmp(&a.0));
     let mut out: Vec<Command> = hits.into_iter().map(|h| h.1).collect();
