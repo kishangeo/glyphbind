@@ -290,6 +290,12 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                 ui.hyperlink_to("Kishan Tiwari", "https://kishangeo.github.io/");
                 ui.label("kishantiwari@iitkgp.ac.in");
+                ui.add_space(4.0);
+                ui.label("Free and open source, MIT licence.");
+                ui.label("Works offline: no account, no telemetry.");
+                ui.hyperlink_to("glyphbind.vercel.app", "https://glyphbind.vercel.app/");
+                ui.hyperlink_to("Privacy statement", "https://glyphbind.vercel.app/privacy");
+                ui.add_space(4.0);
                 ui.label(RichText::new("Pure-Rust PDF toolkit: lopdf + hayro + egui.").small().color(theme::muted(app.dark)));
             });
             ui.add_space(6.0);
