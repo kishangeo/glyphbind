@@ -640,6 +640,17 @@ fn side_panels_keep_their_width() {
         for _ in 0..8 {
             h.frame();
         }
+        // The page drawn again at the new width may still be on its way: when it lands, its
+        // whole-pixel size moves the page by a fraction of a pixel, which is not a panel growing.
+        for _ in 0..400 {
+            if !h.app.page_view.is_pending() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            h.frame();
+        }
+        h.frame();
+        h.frame();
         let Some((_, before)) = h.app.page_rect else { continue }; // Organize shows a grid, not the page
         for i in 0..120 {
             h.move_to(Pos2::new(700.0 + (i % 40) as f32, 400.0));
