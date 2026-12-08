@@ -1920,9 +1920,9 @@ impl GlyphbindApp {
                     let mut session = DocumentSession::from_document(doc);
                     session.dirty = true;
                     self.open_session(session);
-                    self.status_message = format!("Converted {} to PDF; save it to keep it.", path.display());
+                    self.status_message = format!("Converted {} to PDF; save it to keep it.", crate::actions::display_name(&path));
                 }
-                Err(e) => self.status_message = format!("⚠ Could not convert {}: {e}", path.display()),
+                Err(e) => self.status_message = format!("⚠ Could not convert {}: {e}", crate::actions::display_name(&path)),
             }
             return;
         }
@@ -1933,8 +1933,8 @@ impl GlyphbindApp {
         }
         match DocumentSession::open(&path) {
             Ok(session) => {
-                // Android: just the name (the app's own storage path means nothing to the user).
-                self.status_message = if cfg!(target_os = "android") { format!("Opened {}", crate::actions::display_name(&path)) } else { format!("Opened {}", path.display()) };
+                // Just the name: a full path pushes the message off the status bar.
+                self.status_message = format!("Opened {}", crate::actions::display_name(&path));
                 self.open_session(session);
             }
             Err(GlyphbindError::PasswordRequired) => {
@@ -1947,7 +1947,15 @@ impl GlyphbindApp {
                     self.cert_locked = Some(path);
                 }
             },
-            Err(e) => self.status_message = format!("⚠ Could not open {}: {e}", path.display()),
+            Err(e) => {
+                // Not a PDF at all (e.g. a .txt chosen with "All files"): say so plainly.
+                let head = std::fs::File::open(&path).and_then(|f| { use std::io::Read; let mut b = Vec::new(); f.take(1024).read_to_end(&mut b).map(|_| b) });
+                let name = crate::actions::display_name(&path);
+                self.status_message = match head {
+                    Ok(b) if !b.windows(4).any(|w| w == b"%PDF") => format!("⚠ {name} is not a PDF file."),
+                    _ => format!("⚠ Could not open {name}: {e}"),
+                };
+            }
         }
     }
 
@@ -1957,7 +1965,7 @@ impl GlyphbindApp {
             Ok(session) => {
                 self.cert_locked = None;
                 self.cert_error.clear();
-                self.status_message = format!("Opened {} with {}'s digital ID (saving writes it unencrypted unless you protect it again)", path.display(), id.name());
+                self.status_message = format!("Opened {} with {}'s digital ID (saving writes it unencrypted unless you protect it again)", crate::actions::display_name(&path), id.name());
                 self.open_session(session);
             }
             Err(e) => {
@@ -2073,7 +2081,7 @@ impl GlyphbindApp {
                 }
                 JobResult::Created(Ok(path)) => {
                     self.open_path(path.clone());
-                    self.status_message = format!("Created {}", path.display());
+                    self.status_message = format!("Created {}", crate::actions::display_name(&path));
                 }
                 JobResult::Created(Err(e)) => self.status_message = format!("⚠ Could not create the PDF: {e}"),
                 JobResult::Validation(Ok((path, r))) => {

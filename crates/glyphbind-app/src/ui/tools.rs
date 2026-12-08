@@ -1627,7 +1627,7 @@ fn protect(ui: &mut Ui, app: &mut GlyphbindApp) {
                     match std::fs::read(&path).ok().and_then(|b| glyphbind_core::sign::certificate_der(&b)) {
                         Some(d) if !app.cert_recipients.contains(&d) => app.cert_recipients.push(d),
                         Some(_) => {}
-                        None => app.status_message = format!("⚠ {} is not a certificate", path.display()),
+                        None => app.status_message = format!("⚠ {} is not a certificate", crate::actions::display_name(&path)),
                     }
                 }
             });

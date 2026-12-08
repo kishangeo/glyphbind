@@ -306,7 +306,7 @@ fn attachments_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
                     app.edit(|d| glyphbind_core::outline::add_attachment(d, &name, data).map(|_| format!("Attached {name}")));
                 }
-                Err(e) => app.status_message = format!("⚠ Could not read {}: {e}", path.display()),
+                Err(e) => app.status_message = format!("⚠ Could not read {}: {e}", crate::actions::display_name(&path)),
             }
         });
     }

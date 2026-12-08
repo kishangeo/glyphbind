@@ -67,7 +67,7 @@ pub fn open_recent(app: &mut GlyphbindApp, ctx: &egui::Context, path: PathBuf) {
     if path.is_file() {
         request(app, ctx, Pending::OpenPath(path));
     } else {
-        app.status_message = format!("{} no longer exists; removed it from the recent files.", path.display());
+        app.status_message = format!("{} no longer exists; removed it from the recent files.", display_name(&path));
         app.settings.forget(&path);
         app.settings.save();
     }
@@ -161,7 +161,7 @@ fn save_to(app: &mut GlyphbindApp, path: PathBuf) -> bool {
             crate::recovery::clear(before.as_deref());
             crate::recovery::clear(Some(&path));
             let lock = if session.protection.is_some() { " (password protected)" } else { "" };
-            app.status_message = format!("Saved {}{lock}", path.display());
+            app.status_message = format!("Saved {}{lock}", display_name(&path));
             sync_notes(app, &path);
             true
         }
@@ -190,7 +190,7 @@ fn sync_notes(app: &mut GlyphbindApp, saved: &std::path::Path) {
 pub fn save_new_document(app: &mut GlyphbindApp, mut doc: lopdf::Document, suggested: &str) {
     if let Some(path) = pdf_dialog().set_file_name(suggested).save_file() {
         match doc.save(&path) {
-            Ok(_) => app.status_message = format!("Saved {}", path.display()),
+            Ok(_) => app.status_message = format!("Saved {}", display_name(&path)),
             Err(e) => app.status_message = format!("⚠ Save failed: {e}"),
         }
     }
@@ -508,7 +508,7 @@ pub fn sign_digitally(app: &mut GlyphbindApp, page: u32, rect: Option<[f64; 4]>)
     match signed.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
         Ok(()) => {
             app.open_path(path.clone());
-            app.status_message = format!("Signed and saved {} — further changes will invalidate the signature", path.display());
+            app.status_message = format!("Signed and saved {} — further changes will invalidate the signature", display_name(&path));
         }
         Err(e) => app.status_message = format!("⚠ Signing failed: {e}"),
     }

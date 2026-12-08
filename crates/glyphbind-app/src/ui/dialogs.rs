@@ -138,7 +138,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                         let path = prompt.path.clone();
                         app.password_prompt = None;
                         app.open_session(session);
-                        app.status_message = format!("Opened {} (decrypted; saving writes it without a password unless you protect it again)", path.display());
+                        app.status_message = format!("Opened {} (decrypted; saving writes it without a password unless you protect it again)", crate::actions::display_name(&path));
                     }
                     Err(_) => prompt.error = Some("Wrong password.".into()),
                 }
