@@ -72,6 +72,10 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.6:
+- Status messages name the file instead of its whole path, and a file that is not a PDF is called that.
+- About shows the licence, the offline promise and links to the website and privacy statement.
+
 Version 0.3.5:
 - Tabs narrow to share the bar as more files open, up to 14 at a time, with arrows for the rest.
 - Tick several recent files and open them together.
@@ -85,11 +89,6 @@ Version 0.3.4:
 - Area measurement: close the outline by clicking its first point, double-clicking or pressing Enter, and see the area at once.
 - Single-page view: wide zoomed pages scroll all the way to their left edge.
 - Organize: pages no longer jump over the page under the pointer.
-
-Version 0.3.3:
-- Hand tool: drag the page to move it after zooming in.
-- A scroll bar along the bottom when the page is wider than the window, also in continuous scrolling.
-- Organize: page thumbnails no longer overlap.
 
 Earlier versions: see the release notes at https://glyphbind.vercel.app/#releases
 

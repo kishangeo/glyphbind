@@ -5,6 +5,11 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.3.6 - 2026-12-08
+- Status bar messages name the file instead of its whole path, so the message is no longer cut off (opened, saved, created, converted, signed, a recent file that is gone).
+- Opening a file that is not a PDF says so plainly ("notes.txt is not a PDF file.") instead of a PDF engine error.
+- About Glyphbind shows the licence (MIT), that it works offline with no account and no telemetry, and links to the website and the privacy statement.
+
 ## 0.3.5 - 2026-12-07
 - Tabs share the bar as in Acrobat: they narrow (names cut short, full path on hover) as more files open, up to 14 at a time; past that, ◀ ▶ arrows move along them instead of a scroll bar that covered the tabs. Choosing a tab out of view brings it into view.
 - Open several recent files together: tick them on the start screen, or in File → Open recent → Choose several… (Select all, Shift-click for a run), and each opens in its own tab. The recent list now keeps 30 files.
