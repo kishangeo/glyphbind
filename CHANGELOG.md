@@ -5,6 +5,19 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.3.7 - 2026-12-08
+- Comment: the Comment panel opens on files with long comments. (One long comment ran on a single line and pushed the whole panel off the window, so the Comment button seemed to do nothing.) Comments wrap in the list, in the panel and in the sidebar.
+- Point at a highlight, sticky note or any other comment on the page to read who wrote it and what it says.
+- A tool panel can no longer be pushed out of the window by one wide row: past its widest allowed size the row scrolls sideways.
+- Citations: a click in continuous scrolling jumps to the reference, and Back returns to the exact spot. Superscript citations, "ref. 37", "refs 43-45" (also split over two lines) and the numbers in a table's References column are recognised.
+- Reading order: two columns under a full-width title and abstract are read one after the other, and an article-information sidebar is read apart from the abstract beside it (no more false "never cited" findings).
+- Scale bars: labels stamped by the microscope (JEOL-style dotted digits, slashed zeros) are read; axis ticks and graph curves are no longer taken for scale bars.
+- Digitize a plot: the four axis ticks are marked x1, x2, y1, y2 and data points as dots; clicking on another page starts over, and so does opening another paper.
+- Search panel: the options and results sit right under the search box in a short window (they were pushed out of sight).
+- Peer review: the manuscript check no longer flags "Fig.1." captions, table captions on their own line or oxide formulas; the online reference check says what it checked; results stay with their own document.
+- Response to reviewers: the editor's sign-off is not counted as a reviewer point.
+- Library: a hit's page line and snippet open the paper. Ctrl+K finds the research tools.
+
 ## 0.3.6 - 2026-12-08
 - Status bar messages name the file instead of its whole path, so the message is no longer cut off (opened, saved, created, converted, signed, a recent file that is gone).
 - Opening a file that is not a PDF says so plainly ("notes.txt is not a PDF file.") instead of a PDF engine error.

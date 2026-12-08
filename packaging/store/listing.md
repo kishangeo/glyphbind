@@ -72,6 +72,12 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.7:
+- The Comment panel opens on files with long comments (it was pushed off the window), and comments wrap in the list.
+- Point at a highlight or note on the page to read the comment.
+- Citations: clicks work in continuous scrolling; superscript citations, "ref. 37" and table reference columns are recognised.
+- Scale bars stamped by the microscope are read; plot axes are no longer taken for scale bars.
+
 Version 0.3.6:
 - Status messages name the file instead of its whole path, and a file that is not a PDF is called that.
 - About shows the licence, the offline promise and links to the website and privacy statement.
@@ -82,13 +88,6 @@ Version 0.3.5:
 - Files opened together in File Explorer, or while Glyphbind is minimized or busy, all open as tabs in one window.
 - Side panels (Search, Bookmarks) keep their width instead of widening by themselves.
 - The tool banner shortens a long prompt instead of running it into the Done button.
-
-Version 0.3.4:
-- Zoom follows you: Ctrl+wheel and pinch zoom around the pointer, the zoom keys around the last spot you clicked.
-- Hold Space and drag to move the page with any tool.
-- Area measurement: close the outline by clicking its first point, double-clicking or pressing Enter, and see the area at once.
-- Single-page view: wide zoomed pages scroll all the way to their left edge.
-- Organize: pages no longer jump over the page under the pointer.
 
 Earlier versions: see the release notes at https://glyphbind.vercel.app/#releases
 
