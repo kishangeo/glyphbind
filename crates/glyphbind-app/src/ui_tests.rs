@@ -268,6 +268,9 @@ fn digitizer_turns_clicks_into_values() {
     let ax = glyphbind_core::measure::Axis { a: (p[0].0, 0.0), b: (p[1].0, 10.0), log: false };
     let ay = glyphbind_core::measure::Axis { a: (p[2].1, 0.0), b: (p[3].1, 100.0), log: false };
     assert!((ax.value(p[4].0) - 5.0).abs() < 0.2 && (ay.value(p[4].1) - 50.0).abs() < 2.0, "{p:?}");
+    // The clicks belong to this paper: opening another one clears them.
+    h.open_paper("e.pdf", &["Other"]);
+    assert!(h.app.digitize_pts.is_empty());
 }
 
 #[test]
@@ -1518,6 +1521,32 @@ fn comment_panel_keeps_its_width_with_comments() {
     assert!(end > 1400.0 - 480.0, "the tool panel is {} px wide", 1400.0 - end);
 }
 
+/// A long comment wraps inside its card. (It once ran on one line 3000 px wide, which pushed
+/// the whole Comment panel off the window: the Comment button seemed to do nothing.)
+#[test]
+fn a_long_comment_wraps_and_the_comment_panel_stays_in_the_window() {
+    let mut h = Harness::new();
+    h.open_paper("w.pdf", &["Ringwoodite forms polycrystalline aggregates"]);
+    let long = "The transformation sequence needs a reference here, and the pressure estimate is not supported by the Raman data. ".repeat(6);
+    h.app.edit(|d| glyphbind_core::annotations::add_note(d, 1, 0.5, 0.5, &long, "Reviewer 2").map(|_| String::new()));
+    h.app.tool = Tool::Comment;
+    for _ in 0..20 {
+        h.frame();
+    }
+    // Its place on the page is known, for the pop-up shown when the pointer is over it.
+    assert!(h.app.annotations[0].rect[2] > h.app.annotations[0].rect[0], "{:?}", h.app.annotations[0].rect);
+    let title = h.find_text("Notes, highlights", None).expect("the Comment panel is not shown");
+    assert!(title.left() > 1400.0 - 480.0 && title.right() <= 1400.0, "the Comment panel is at {title:?}");
+    // The same list in the sidebar, where it is at the top and in sight.
+    h.app.show_left = true;
+    h.app.left_tab = crate::state::LeftTab::Comments;
+    for _ in 0..5 {
+        h.frame();
+    }
+    let card = h.find_text("pressure estimate", None).expect("the comment is not listed");
+    assert!(card.right() < title.left() && card.height() > 60.0, "the comment's text is at {card:?}");
+}
+
 /// macOS and Linux have no Windows data protection: saving a password in a policy is refused
 /// with a message that says what to do instead, and nothing is saved.
 #[cfg(not(windows))]
@@ -1739,4 +1768,28 @@ fn clicking_a_citation_goes_to_its_reference_in_every_view() {
             assert!((h.app.cont_offset - reading_at).abs() < 2.0, "Back went to {} instead of the spot read at {reading_at}", h.app.cont_offset);
         }
     }
+}
+
+/// The sidebar search: options and results sit right under the box (a full-height row once
+/// centred the box and pushed them out of a short window).
+#[test]
+fn search_results_sit_under_the_search_box() {
+    let mut h = Harness::new();
+    h.open_paper("s.pdf", &["olivine and ringwoodite", "more olivine"]);
+    h.app.left_tab = crate::state::LeftTab::Search;
+    h.app.search_query = "olivine".into();
+    let ctx = h.ctx.clone();
+    h.app.start_search(&ctx);
+    for _ in 0..200 {
+        h.frame();
+        if h.app.search_done {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.frame();
+    h.frame();
+    let opts = h.find_text("Whole words", None).expect("search options not shown");
+    let hit = h.find_text("Page 1", None).expect("result not shown");
+    assert!(opts.top() < 250.0 && hit.top() < 400.0, "options at {opts:?}, result at {hit:?}");
 }

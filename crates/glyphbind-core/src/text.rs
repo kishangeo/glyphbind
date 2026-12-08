@@ -861,12 +861,21 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
     let gutter = best
         .filter(|(n, x)| n * 4 < lines.len() && sides(*x))
         .map(|(_, x)| x)
-        .or_else(|| best_split.filter(|(s, x)| *s >= 8 && sides(*x)).map(|(_, x)| x));
+        .or_else(|| best_split.filter(|(s, x)| *s >= 6 && sides(*x)).map(|(_, x)| x));
     let Some(gx) = gutter else {
         return lines;
     };
 
     let mut out = Vec::new();
+    // Above the first two-column line (title, abstract), a sidebar beside the abstract.
+    let mut lines = lines;
+    let first = lines.iter().position(|l| !crosses(gx, l) && l.iter().any(|g| f.span(g).1 <= gx) && l.iter().any(|g| f.span(g).0 >= gx)).unwrap_or(0);
+    let body = lines.split_off(first);
+    match sidebar_apart(&lines, f, lo, width) {
+        Some(mut head) => out.append(&mut head),
+        None => lines.extend(body.iter().cloned()),
+    }
+    let lines = if out.is_empty() { lines } else { body };
     let (mut left, mut right): (Vec<Vec<&Glyph>>, Vec<Vec<&Glyph>>) = (vec![], vec![]);
     for l in lines {
         if crosses(gx, &l) {
@@ -886,6 +895,50 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
     out.append(&mut left);
     out.append(&mut right);
     out
+}
+
+/// Full-width lines of a first page where a narrow sidebar ("Article info", keywords)
+/// stands beside the abstract: the sidebar is read first, then the abstract, instead of
+/// line by line across both. The two are apart by more than two ems on at least three
+/// lines; the sidebar is narrow and the abstract one run of text (not table cells).
+fn sidebar_apart<'g>(lines: &[Vec<&'g Glyph>], f: &Frame, lo: f64, width: f64) -> Option<Vec<Vec<&'g Glyph>>> {
+    let gap = |w: &[&Glyph]| f.span(w[1]).0 - f.span(w[0]).1 >= 2.0 * w[1].size;
+    let crosses = |x: f64, l: &[&Glyph]| l.iter().any(|g| f.span(g).0 < x && x < f.span(g).1) || l.windows(2).any(|w| f.span(w[0]).1 < x && x < f.span(w[1]).0 && !gap(w));
+    let both = |x: f64, l: &[&Glyph]| {
+        let (p, q): (Vec<&Glyph>, Vec<&Glyph>) = l.iter().partition(|g| f.span(g).1 <= x);
+        let narrow = |v: &[&Glyph]| f.span(v[v.len() - 1]).1 - f.span(v[0]).0 < 0.3 * width;
+        !crosses(x, l) && !p.is_empty() && !q.is_empty() && (narrow(&p) && !q.windows(2).any(gap) || narrow(&q) && !p.windows(2).any(gap))
+    };
+    let mut best: Option<(usize, f64)> = None;
+    let mut x = lo + 0.1 * width;
+    while x < lo + 0.9 * width {
+        let n = lines.iter().filter(|l| both(x, l)).count();
+        if n >= 3 && best.is_none_or(|(bn, _)| n > bn) {
+            best = Some((n, x));
+        }
+        x += 1.0;
+    }
+    let (_, sx) = best?;
+    let mut out = Vec::new();
+    let (mut a, mut b): (Vec<Vec<&Glyph>>, Vec<Vec<&Glyph>>) = (vec![], vec![]);
+    for l in lines {
+        if crosses(sx, l) {
+            out.append(&mut a);
+            out.append(&mut b);
+            out.push(l.clone());
+        } else {
+            let (p, q): (Vec<&Glyph>, Vec<&Glyph>) = l.iter().partition(|g| f.span(g).1 <= sx);
+            if !p.is_empty() {
+                a.push(p);
+            }
+            if !q.is_empty() {
+                b.push(q);
+            }
+        }
+    }
+    out.append(&mut a);
+    out.append(&mut b);
+    Some(out)
 }
 
 /// Text selected by dragging from `from` to `to` (user space), the way readers do:
@@ -1329,6 +1382,25 @@ mod tests {
         let lines: Vec<String> = reading_lines(&page_glyphs(&page_of(c), 1).unwrap()).into_iter().map(|l| l.text).collect();
         assert_eq!(lines[20], "left column body text line 0 here", "{lines:?}");
         assert_eq!(lines[32], "right column text line 0 here too");
+    }
+
+    #[test]
+    fn article_info_sidebar_is_read_apart_from_the_abstract() {
+        let mut c = String::from("BT /F1 14 Tf 72 760 Td (A title that runs across the whole width of the first page) Tj ET ");
+        for i in 0..8 {
+            let y = 720 - i * 12;
+            if i < 5 {
+                c.push_str(&format!("BT /F1 8 Tf 72 {y} Td (Keyword {i}) Tj ET "));
+            }
+            c.push_str(&format!("BT /F1 10 Tf 200 {y} Td (abstract line {i} runs on to the right margin of the page) Tj ET "));
+        }
+        for i in 0..12 {
+            let y = 580 - i * 12;
+            c.push_str(&format!("BT /F1 10 Tf 72 {y} Td (left column body text line {i} here) Tj ET BT /F1 10 Tf 320 {y} Td (right column text line {i} here too) Tj ET "));
+        }
+        let lines: Vec<String> = reading_lines(&page_glyphs(&page_of(c), 1).unwrap()).into_iter().map(|l| l.text).collect();
+        assert_eq!(&lines[1..7], ["Keyword 0", "Keyword 1", "Keyword 2", "Keyword 3", "Keyword 4", "abstract line 0 runs on to the right margin of the page"], "{lines:?}");
+        assert_eq!(lines[14], "left column body text line 0 here");
     }
 
     #[test]

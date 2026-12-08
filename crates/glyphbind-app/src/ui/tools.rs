@@ -78,7 +78,8 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
         hint(ui, app, app.tool.hint());
         ui.separator();
         // Each tool keeps its own scroll position (one panel opened halfway down hid the next one's top).
-        ScrollArea::vertical().id_salt(("tool_panel", app.tool.label())).auto_shrink(false).show(ui, |ui| {
+        // Sideways too: a row wider than the panel scrolls inside it, and cannot push the panel off the window.
+        let rows = ScrollArea::both().id_salt(("tool_panel", app.tool.label())).auto_shrink(false).show(ui, |ui| {
             ui.set_width(ui.available_width() - 6.0);
             match app.tool {
                 Tool::View => {}
@@ -101,6 +102,8 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
             }
             ui.add_space(20.0);
         });
+        // The panel widens to fit its widest row, as far as its cap; past that the row scrolls.
+        ui.set_min_width((rows.content_size.x + 6.0).min(max_w - 20.0));
     });
     // Narrow screens: a tool that works on the page (sticky note, highlight, measure…) was
     // chosen: show the page to use it on.

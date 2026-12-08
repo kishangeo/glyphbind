@@ -26,6 +26,8 @@ pub struct AnnotationInfo {
     pub checked: bool,
     /// Modification date as written (D:YYYYMMDD…).
     pub date: String,
+    /// Where it sits on the page (/Rect, user space); zeros when the file gives none.
+    pub rect: [f64; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +99,7 @@ pub fn list_annotations(doc: &Document) -> Vec<AnnotationInfo> {
                 status,
                 checked,
                 date: text_of(doc, d, b"M"),
+                rect: <[f64; 4]>::try_from(floats(doc, d.get(b"Rect").ok())).unwrap_or_default(),
             });
         }
     }

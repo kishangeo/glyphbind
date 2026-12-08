@@ -834,6 +834,20 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
             painter.circle_filled(p, 3.0, rgb(app.markup_color));
         }
     }
+    // Digitizer clicks: the four ticks as labelled crosses, then the data points.
+    if app.digitize_page == page {
+        let c = rgb(app.markup_color);
+        for (i, f) in app.digitize_pts.iter().enumerate() {
+            let p = screen(img, *f);
+            if i < 4 {
+                painter.line_segment([p + vec2(-6.0, 0.0), p + vec2(6.0, 0.0)], Stroke::new(1.5_f32, c));
+                painter.line_segment([p + vec2(0.0, -6.0), p + vec2(0.0, 6.0)], Stroke::new(1.5_f32, c));
+                painter.text(p + vec2(5.0, -5.0), egui::Align2::LEFT_BOTTOM, ["x1", "x2", "y1", "y2"][i], FontId::proportional(11.0), c);
+            } else {
+                painter.circle_filled(p, 3.0, c);
+            }
+        }
+    }
     if app.ink_page == page {
         let c = if app.click_tool == ClickTool::Sign { Color32::from_rgb(13, 26, 115) } else { rgb(app.markup_color) };
         for s in &app.ink_strokes {
@@ -972,12 +986,19 @@ fn commit_click(app: &mut GlyphbindApp, page: u32, (fx, fy): Frac) {
             }
         }
         ClickTool::Digitize => {
+            // Ticks and points belong to one plot: a click on another page starts over there.
+            let moved = !app.digitize_pts.is_empty() && app.digitize_page != page;
+            if moved {
+                app.digitize_pts.clear();
+            }
+            app.digitize_page = page;
             app.digitize_pts.push((fx, fy));
             let n = app.digitize_pts.len();
-            app.status_message = match n {
+            let msg = match n {
                 1..=4 => format!("Tick {n} of 4 set — next: {}", ["second x tick", "first y tick", "second y tick", "the data points"][n - 1]),
                 _ => format!("{} data point(s)", n - 4),
             };
+            app.status_message = if moved { format!("Started over on page {page}. {msg}") } else { msg };
         }
         ClickTool::Corners => {
             app.corner_pts.push((fx, fy));
@@ -1467,6 +1488,19 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
         return;
+    }
+    // Comments: hovering one on the page shows who wrote it and what it says.
+    if let Some(pos) = ui.ctx().pointer_hover_pos().filter(|p| img.contains(*p)) {
+        let hit = app.annotations.iter().filter(|a| a.page == page && !a.contents.is_empty()).find(|a| user_rect(app, page, a.rect, img).is_some_and(|r| r.expand(1.0).contains(pos)));
+        if let Some(a) = hit {
+            shown.clone().on_hover_ui_at_pointer(|ui| {
+                ui.set_max_width(420.0);
+                if !a.author.is_empty() {
+                    ui.label(RichText::new(&a.author).small().strong());
+                }
+                ui.label(&a.contents);
+            });
+        }
     }
     // Citations: hovering shows the reference, clicking jumps to it.
     if tool == ClickTool::SelectText {

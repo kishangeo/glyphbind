@@ -57,13 +57,32 @@ fn round_value(v: f64) -> bool {
 fn parse_ocr_length(text: &str) -> Option<(f64, String)> {
     // Stray marks next to the label ("$10 um", "50 µm.") are dropped.
     let text = text.trim_matches(|c: char| !(c.is_alphanumeric() || c == 'µ' || c == 'μ'));
-    let t: String = text.chars().map(|c| if c == 'O' || c == 'o' { '0' } else { c }).collect();
+    // Microscope data bars (JEOL, Hitachi) print a slashed zero, which OCR reads as
+    // B, D, P or Ø after a digit ("1Bµm" for 10 µm).
+    let mut t = String::new();
+    let mut slashed = false;
+    for c in text.chars() {
+        let after_digit = t.chars().last().is_some_and(|p: char| p.is_ascii_digit());
+        let zero = after_digit && matches!(c, 'B' | 'D' | 'P' | 'Q' | '@' | 'Ø' | 'ø' | 'θ' | 'Θ');
+        slashed |= zero;
+        t.push(if zero || c == 'O' || c == 'o' { '0' } else { c });
+    }
     let split = t.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',')).unwrap_or(t.len());
     let (num, unit) = t.split_at(split);
-    let unit = match unit.trim().to_lowercase().as_str() {
-        "pm" | "jm" | "ym" | "urn" | "jum" | "pum" | "µrn" | "μrn" | "hm" => "µm".to_string(),
-        "rnm" => "mm".to_string(),
+    // ... or as 8: no round label has an 8 in it, so a non-leading 8 is a slashed zero.
+    let num = if num.len() > 1 && num[1..].contains('8') && parse_length(&format!("{num} µm")).is_some_and(|(v, _)| !round_value(v)) {
+        slashed = true;
+        format!("{}{}", &num[..1], num[1..].replace('8', "0"))
+    } else {
+        num.to_string()
+    };
+    // "rn" is a misread "m".
+    let unit = unit.trim().to_lowercase().replace("rn", "m");
+    let unit = match unit.as_str() {
+        "pm" | "jm" | "ym" | "um" | "jum" | "pum" | "µm" | "μm" | "hm" => "µm".to_string(),
         "a" => return None, // a stray "A" (panel letter) is not Ångström
+        // A microscope's data bar never prints metres: the µ was lost.
+        "m" if slashed => "µm".to_string(),
         u => u.replace('0', "o"),
     };
     parse_length(&format!("{num} {unit}")).filter(|(v, _)| round_value(*v))
@@ -117,7 +136,8 @@ fn text_labels(doc: &Document, page: u32, to_px: &dyn Fn(f64, f64) -> (f64, f64)
 /// (the luminance of the bar), pixels of that colour become black text on white and
 /// everything else white: a label over mixed backgrounds (gray image, black data bar,
 /// white page) otherwise misreads ("50" as "90"). `zoom` enlarges the area first.
-fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink: Option<(u8, bool)>) -> Vec<Label> {
+/// `thick` thickens the strokes first: dot-matrix data-bar fonts read as noise otherwise.
+fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink: Option<(u8, bool)>, thick: bool) -> Vec<Label> {
     let mut out = Vec::new();
     let (x0, y0) = (r[0].max(0.0) as u32, r[1].max(0.0) as u32);
     let (x1, y1) = ((r[2].max(0.0) as u32).min(img.width), (r[3].max(0.0) as u32).min(img.height));
@@ -140,6 +160,7 @@ fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink:
         None => vec![gray.clone(), gray.iter().map(|v| 255 - v).collect()],
     };
     for px in passes {
+        let px = if thick { darkest_around(&px, w, h, zoom.max(1)) } else { px };
         let found = ocr_words(tesseract, &px, w, h);
         for i in 0..found.len() {
             let (t, b, line) = &found[i];
@@ -155,6 +176,25 @@ fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink:
             if let Some(((value, unit), text, b)) = one.or(two) {
                 out.push(Label { value, unit, text, bbox: [b[0] / z + x0 as f64, b[1] / z + y0 as f64, b[2] / z + x0 as f64, b[3] / z + y0 as f64], from_image: true, zoom });
             }
+        }
+    }
+    out
+}
+
+/// Each pixel becomes the darkest within `r` pixels (a min filter): thickens dark text.
+fn darkest_around(px: &[u8], w: u32, h: u32, r: u32) -> Vec<u8> {
+    let (w, h, r) = (w as usize, h as usize, r as usize);
+    // Rows, then columns (the filter is separable).
+    let mut rows = vec![0u8; px.len()];
+    for y in 0..h {
+        for x in 0..w {
+            rows[y * w + x] = (x.saturating_sub(r)..(x + r + 1).min(w)).map(|i| px[y * w + i]).min().unwrap_or(255);
+        }
+    }
+    let mut out = vec![0u8; px.len()];
+    for y in 0..h {
+        for x in 0..w {
+            out[y * w + x] = (y.saturating_sub(r)..(y + r + 1).min(h)).map(|j| rows[j * w + x]).min().unwrap_or(255);
         }
     }
     out
@@ -328,7 +368,7 @@ pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tes
     });
     if let Some(t) = tesseract {
         for r in &regions {
-            labels.extend(ocr_labels(&img, *r, t, 1, None).into_iter().map(|l| Label { zoom: 0, ..l }));
+            labels.extend(ocr_labels(&img, *r, t, 1, None, false).into_iter().map(|l| Label { zoom: 0, ..l }));
         }
     }
     let whole = [0.0, 0.0, w, h];
@@ -376,21 +416,38 @@ pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tes
                     }
                 };
                 // Only the image itself: the white page around it would read as ink.
-                let crop = [crop[0].max(r[0]), crop[1].max(r[1]), crop[2].min(r[2]), crop[3].min(r[3])];
+                let mut crop = [crop[0].max(r[0]), crop[1].max(r[1]), crop[2].min(r[2]), crop[3].min(r[3])];
                 // The bar's colour is the label's colour. Tesseract reads text about 40 px tall
                 // best (enlarging large text turned "50" into "90"), so the label is scaled to
                 // that and read twice (hard and smooth edges). The readings must agree.
                 let mid = ((b.y0 + b.y1) / 2 * img.width + (b.x0 + b.x1) / 2) as usize * 4;
                 let ink = ((img.rgba[mid] as u32 * 3 + img.rgba[mid + 1] as u32 * 6 + img.rgba[mid + 2] as u32) / 10) as u8;
                 // Unknown label: a first reading at 1× tells its height.
-                let label = label.or_else(|| ocr_labels(&img, crop, t, 1, Some((ink, true))).first().map(|l| l.bbox));
+                // Failing that, the strips below and above the bar alone, with thickened strokes: a
+                // white micrograph over a white-on-black data bar reads as one block of "ink".
+                let label = label.or_else(|| ocr_labels(&img, crop, t, 1, Some((ink, true)), false).first().map(|l| l.bbox)).or_else(|| {
+                    let below = [crop[0], b.y0 as f64 - 1.0, crop[2], crop[3]];
+                    let above = [crop[0], crop[1], crop[2], b.y1 as f64 + 1.0];
+                    [below, above].into_iter().find_map(|half| {
+                        let lb = ocr_labels(&img, half, t, 1, Some((ink, true)), true).first().map(|l| l.bbox)?;
+                        crop = half;
+                        Some(lb)
+                    })
+                });
                 let Some(lb) = label else { continue };
                 let z = (40.0 / (lb[3] - lb[1]).max(1.0)).round().clamp(1.0, 4.0) as u32;
-                let reads = [(z, false), (z, true)];
-                for (zoom, smooth) in reads {
+                // Thickened strokes only when the plain readings did not agree twice (dot-matrix fonts).
+                let before = found.len();
+                let mut thin_reads = 0;
+                for (zoom, smooth, thick) in [(z, false, false), (z, true, false), (z, false, true), (z, true, true)] {
+                    if !thick {
+                        thin_reads = found.len() - before;
+                    } else if thin_reads >= 2 {
+                        break;
+                    }
                     // The crop was made around this bar: a label read in it belongs to it, when the
                     // label is within a few label heights of the bar.
-                    for l in ocr_labels(&img, crop, t, zoom, Some((ink, smooth))) {
+                    for l in ocr_labels(&img, crop, t, zoom, Some((ink, smooth)), thick) {
                         let lh = (l.bbox[3] - l.bbox[1]).max(6.0);
                         let gap_y = (l.bbox[1] - b.y1 as f64).max(b.y0 as f64 - l.bbox[3]).max(0.0);
                         let gap_x = (l.bbox[0] - b.x1 as f64).max(b.x0 as f64 - l.bbox[2]).max(0.0);
@@ -431,8 +488,34 @@ pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tes
             // Every reading must agree: one misread ("710 µm" next to "410 µm") rejects the bar.
             (votes(first) >= 2 && votes(first) == group.len()).then_some(first)
         });
+        // A short stroke with two or more like it straight above or below is an axis tick
+        // of a graph, not a scale bar.
+        let tick = |b: &Bar| {
+            let len = b.x1 - b.x0 + 1;
+            let col = [b.x0.saturating_sub(2), 0, (b.x1 + 3).min(img.width), img.height];
+            bars_in(&img, col, len.saturating_sub(2).max(2), 4, len + 2).iter().filter(|o| o.x0.abs_diff(b.x0) <= 1 && o.x1.abs_diff(b.x1) <= 1 && o.y0.abs_diff(b.y0) > 3).count() >= 2
+        };
+        // A scale bar ends cleanly; a stroke that carries on past its ends is a curve of a graph.
+        let continues = |b: &Bar| {
+            let lum = |x: u32, y: u32| {
+                let i = ((y * img.width + x) * 4) as usize;
+                ((img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10) as i32
+            };
+            let ink = lum((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+            // Three pixels out (past the anti-aliased edge), within two rows (a curve slopes).
+            let ys = b.y0.saturating_sub(2)..=(b.y1 + 2).min(img.height - 1);
+            // Ink just past the end, but clear a few rows above and below: a thin line goes on.
+            let on = |x: u32, y: u32| (lum(x, y) - ink).abs() < 60;
+            let clear = |x: u32| b.y0 >= 6 && b.y1 + 6 < img.height && !on(x, b.y0 - 6) && !on(x, b.y1 + 6);
+            let past = |x: u32| ys.clone().any(|y| on(x, y)) && clear(x);
+            b.x0 >= 3 && past(b.x0 - 3) && b.x1 + 3 < img.width && past(b.x1 + 3)
+        };
+        let pick = pick.filter(|&j| !found[j].0.from_image || !(tick(&found[j].1) || continues(&found[j].1)));
         if let Some(j) = pick {
-            chosen.push((Label { text: found[j].0.text.clone(), unit: found[j].0.unit.clone(), ..found[j].0 }, found[j].1));
+            // A label read from an image is shown as read correctly ("1Bprn" was 10 µm).
+            let l = &found[j].0;
+            let text = if l.from_image { format!("{} {}", l.value, l.unit) } else { l.text.clone() };
+            chosen.push((Label { text, unit: found[j].0.unit.clone(), ..found[j].0 }, found[j].1));
         }
     }
     let mut out = Vec::new();
@@ -463,6 +546,14 @@ mod tests {
         assert_eq!(parse_ocr_length("90 um"), None);
         assert_eq!(parse_ocr_length("250 um"), Some((250.0, "µm".into())));
         assert_eq!(parse_ocr_length("0.5 mm"), Some((0.5, "mm".into())));
+        // Slashed zeros of microscope data bars.
+        assert_eq!(parse_ocr_length("1Bum"), Some((10.0, "µm".into())));
+        assert_eq!(parse_ocr_length("18pm"), Some((10.0, "µm".into())));
+        assert_eq!(parse_ocr_length("1Bprn"), Some((10.0, "µm".into())));
+        assert_eq!(parse_ocr_length("18.m"), Some((10.0, "µm".into())));
+        assert_eq!(parse_ocr_length("10 m"), Some((10.0, "m".into())));
+        assert_eq!(parse_ocr_length("188 um"), Some((100.0, "µm".into())));
+        assert_eq!(parse_ocr_length("8 um"), None);
     }
 
     /// A vector figure: a dark rectangle "image" area, a label in the page text and a bar under it.

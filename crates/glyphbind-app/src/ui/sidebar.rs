@@ -440,7 +440,9 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
         let card_w = (ui.available_width() - indent - gap - frame.inner_margin.sum().x - frame.outer_margin.sum().x - 2.0 * frame.stroke.width - 1.0).max(60.0);
         ui.horizontal(|ui| {
         ui.add_space(indent);
-        frame.show(ui, |ui| {
+        // One thing under another: a card in a row inherits the row's layout, where a long
+        // comment ran on one line and pushed the whole tool panel off the window.
+        frame.show(ui, |ui| ui.vertical(|ui| {
             ui.set_width(card_w);
             let label = if a.reply_to.is_some() { format!("↳ Reply · page {}", a.page) } else { format!("{icon} {} · page {}", a.subtype, a.page) };
             if ui.link(label).clicked() {
@@ -473,7 +475,7 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
                     delete = Some((a.page, a.index));
                 }
             });
-        });
+        }));
         });
     }
     if let Some((page, index, state, marked)) = set_state {
@@ -519,7 +521,10 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
 /// guess at the button" overflowed by a few points, and the side panel grew every frame.
 /// Returns (the box, whether the button was clicked).
 pub fn text_and_button(ui: &mut Ui, text: &mut String, hint: &str, button: &str, tip: &str) -> (egui::Response, bool) {
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    // One row high: a bare right-to-left layout takes the panel's whole height, centring the
+    // box and pushing everything after it out of a short window.
+    let h = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let clicked = ui.button(button).on_hover_text(tip).clicked();
         let resp = ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(ui.available_width()));
         (resp, clicked)

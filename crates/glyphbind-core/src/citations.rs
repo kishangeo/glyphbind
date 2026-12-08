@@ -342,6 +342,97 @@ fn superscripts(glyphs: &[Glyph]) -> Vec<Vec<&Glyph>> {
     runs.into_iter().zip(keep).filter(|(_, k)| *k).map(|((r, _, _), _)| r).collect()
 }
 
+/// A line split at gaps wider than one em: table cells, or the parts of a line that
+/// crosses both columns of a page.
+fn cells<'a>(line: &[&'a Glyph]) -> Vec<Vec<&'a Glyph>> {
+    let mut out: Vec<Vec<&Glyph>> = Vec::new();
+    for (i, g) in line.iter().enumerate() {
+        if i == 0 || g.bbox[0] - line[i - 1].bbox[2] > g.size.max(line[i - 1].size) {
+            out.push(Vec::new());
+        }
+        out.last_mut().unwrap().push(*g);
+    }
+    out
+}
+
+/// "(ref." at the end of a line, its number at the start of the next line of the column
+/// (or, at the foot of a column, of the first line of the next one).
+fn split_ref_word(lines: &[Vec<&Glyph>], refs: &References) -> Vec<Spot> {
+    static END: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let end = END.get_or_init(|| regex::Regex::new(r"(?:^|\W)[Rr]efs?\.?$").unwrap());
+    let mut out = Vec::new();
+    for (li, line) in lines.iter().enumerate() {
+        for part in cells(line) {
+            if !end.is_match(line_string(&part).0.trim_end()) {
+                continue;
+            }
+            let (x0, em) = (part[0].bbox[0], part[0].size.max(1.0));
+            // Same size of text: a footer under the column's last line is not its next line.
+            let body = |c: &Vec<&Glyph>| (c[0].size - part[0].size).abs() < 0.5;
+            let below = lines.get(li + 1).and_then(|n| cells(n).into_iter().find(|c| (c[0].bbox[0] - x0).abs() < 3.0 * em && body(c)));
+            let right = part.last().map_or(x0, |g| g.bbox[2]);
+            let next_column = || lines.iter().flat_map(|l| cells(l)).find(|c| c[0].bbox[0] > right && body(c));
+            let Some(next) = below.or_else(next_column) else { continue };
+            let (t, map) = line_string(&next);
+            let n = t.find(|c: char| !(c.is_ascii_digit() || matches!(c, ',' | '–' | '-' | ' '))).unwrap_or(t.len());
+            let Some(nums) = number_list(t[..n].trim_end_matches([',', ' ', '–', '-'])) else { continue };
+            let idx: Vec<usize> = nums.iter().filter_map(|k| refs.entries.iter().position(|e| e.number == Some(*k))).collect();
+            let digits = t[..n].trim_end().chars().count();
+            if idx.len() == nums.len() && digits > 0 && digits <= map.len() {
+                out.push(Spot { bbox: union(&map[..digits]), refs: idx });
+            }
+        }
+    }
+    out
+}
+
+/// Bare numbers in a table's "Reference" column ("42,43", "45–47"): citations too.
+/// The header must stand apart from the other column headers, and at least two cells
+/// under it must be number lists that all point into the list.
+fn table_citations(glyphs: &[Glyph], refs: &References) -> Vec<Spot> {
+    let lines = crate::text::glyph_lines(glyphs);
+    let mut out = Vec::new();
+    for (li, line) in lines.iter().enumerate() {
+        for head in cells(line) {
+            let (h, _) = line_string(&head);
+            if !matches!(h.trim().to_lowercase().trim_end_matches('.'), "reference" | "references" | "ref" | "refs" | "source" | "sources") {
+                continue;
+            }
+            let hb = union(&head);
+            let em = head[0].size.max(1.0);
+            let mut found = Vec::new();
+            // The table ends at running text across the column (a footnote) or a wide gap.
+            let mut last_top = hb[1];
+            'rows: for below in lines.iter().skip(li + 1).take(60) {
+                let top = below.iter().map(|g| g.bbox[3]).fold(f64::MIN, f64::max);
+                if last_top - top > 4.0 * em {
+                    break;
+                }
+                last_top = below.iter().map(|g| g.bbox[1]).fold(f64::MAX, f64::min);
+                for cell in cells(below) {
+                    let b = union(&cell);
+                    if b[2] < hb[0] - 2.0 * em || b[0] > hb[2] + 2.0 * em {
+                        continue;
+                    }
+                    if b[2] - b[0] > 3.0 * (hb[2] - hb[0]) {
+                        break 'rows;
+                    }
+                    let (t, _) = line_string(&cell);
+                    let Some(nums) = number_list(t.trim()) else { continue };
+                    let idx: Vec<usize> = nums.iter().filter_map(|n| refs.entries.iter().position(|e| e.number == Some(*n))).collect();
+                    if idx.len() == nums.len() {
+                        found.push(Spot { bbox: b, refs: idx });
+                    }
+                }
+            }
+            if found.len() >= 2 {
+                out.extend(found);
+            }
+        }
+    }
+    out
+}
+
 fn ref_word() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| regex::Regex::new(r"\b[Rr]efs?\.?\s*\d{1,3}(?:\s*[,–-]\s*\d{1,3})*").unwrap())
@@ -357,6 +448,8 @@ pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot>
     // Superscripts count after the list too: Nature-style papers cite in a Methods section
     // printed after it (raised numbers are not part of reference entries).
     if refs.numbered {
+        out.extend(table_citations(&glyphs, refs));
+        out.extend(split_ref_word(&crate::text::glyph_lines(&glyphs), refs));
         for run in superscripts(&glyphs) {
             let text: String = run.iter().map(|g| g.text.as_str()).collect();
             let Some(nums) = number_list(text.trim_end_matches([',', '–', '-', '—'])) else { continue };
@@ -492,7 +585,7 @@ mod tests {
     #[test]
     fn superscript_citations() {
         let mut doc = doc_with(
-            &[("found on Mars", 0.1, 0.1), ("area 5 um", 0.1, 0.2), ("as in ref. 2 and 3,000 m", 0.1, 0.3)],
+            &[("found on Mars", 0.1, 0.1), ("area 5 um", 0.1, 0.2), ("as in ref. 2 and 3,000 m", 0.1, 0.3), ("same crater (ref.", 0.1, 0.4), ("3). In such case", 0.1, 0.42), ("for example, refs", 0.1, 0.6), ("1,2. According to these", 0.55, 0.1)],
             &[("References", 0.1, 0.05), ("1. P. Beck, Nature 435, 1071 (2005).", 0.1, 0.08), ("2. L. Liu, Nature 258, 510 (1975).", 0.1, 0.1),
               ("3. E. C. T. Chao, Science 156, 192 (1967).", 0.1, 0.12)],
         );
@@ -504,7 +597,23 @@ mod tests {
         let spots = page_citations(&doc, 1, &refs);
         let mut got: Vec<Vec<usize>> = spots.iter().map(|s| s.refs.clone()).collect();
         got.sort();
-        assert_eq!(got, vec![vec![0, 2], vec![1]], "{spots:?}");
+        assert_eq!(got, vec![vec![0, 1], vec![0, 2], vec![1], vec![2]], "{spots:?}");
+    }
+
+    #[test]
+    fn numbers_in_a_reference_column_of_a_table() {
+        let refs_page: &[(&str, f64, f64)] = &[("References", 0.1, 0.05), ("1. P. Beck, Nature 435, 1071 (2005).", 0.1, 0.08), ("2. L. Liu, Nature 258, 510 (1975).", 0.1, 0.1),
+            ("3. E. C. T. Chao, Science 156, 192 (1967).", 0.1, 0.12)];
+        let table: &[(&str, f64, f64)] = &[("Meteorite", 0.1, 0.1), ("Reference", 0.6, 0.1), ("Zagami", 0.1, 0.13), ("1,2", 0.6, 0.13),
+            ("Shergotty", 0.1, 0.16), ("3", 0.6, 0.16), ("Chassigny", 0.1, 0.19), ("This study", 0.6, 0.19),
+            ("Footnote text running across the whole width of the table here.", 0.1, 0.22), ("2", 0.6, 0.25)];
+        let doc = doc_with(table, refs_page);
+        let refs = reference_list(&doc);
+        let got: Vec<Vec<usize>> = page_citations(&doc, 1, &refs).iter().map(|s| s.refs.clone()).collect();
+        assert_eq!(got, vec![vec![0, 1], vec![2]], "the 2 under the footnote is not a cell");
+        // One number under a "Reference" heading is not enough to call it a table column.
+        let doc = doc_with(&table[..4], refs_page);
+        assert!(page_citations(&doc, 1, &reference_list(&doc)).is_empty());
     }
 
     #[test]

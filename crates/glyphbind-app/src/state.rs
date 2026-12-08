@@ -576,9 +576,10 @@ pub struct GlyphbindApp {
     pub page_clipboard: Option<lopdf::Document>,
     /// Peer review: the last reference check's findings.
     pub ref_issues: Option<Vec<glyphbind_core::peerreview::RefIssue>>,
-    /// Plot digitizer: clicked points (user space; the first four are the axis ticks), the
-    /// tick values typed (x1, x2, y1, y2) and logarithmic x / y.
+    /// Plot digitizer: clicked points (page fractions; the first four are the axis ticks) on
+    /// `digitize_page`, the tick values typed (x1, x2, y1, y2) and logarithmic x / y.
     pub digitize_pts: Vec<(f64, f64)>,
+    pub digitize_page: u32,
     /// Curves and markers read from a vector plot (page fractions).
     pub plot_series: Vec<glyphbind_core::plotdata::Series>,
     /// Axes read from the plot's tick labels (used when no ticks were clicked).
@@ -1070,6 +1071,7 @@ impl GlyphbindApp {
             page_clipboard: None,
             ref_issues: None,
             digitize_pts: Vec::new(),
+            digitize_page: 0,
             plot_series: Vec::new(),
             plot_axes: None,
             image_opacity: 1.0,
@@ -1731,6 +1733,9 @@ impl GlyphbindApp {
         self.compare_result = None;
         self.visual.clear();
         self.visual_shown = None;
+        self.digitize_pts.clear();
+        self.plot_series.clear();
+        self.plot_axes = None;
     }
 
     /// Citations on `page` (computed once per page and edit).
