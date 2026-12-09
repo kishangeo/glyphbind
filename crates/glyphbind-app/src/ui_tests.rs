@@ -1882,3 +1882,51 @@ fn a_comment_card_quotes_its_words_and_shows_the_comment_on_the_page() {
     h.frame();
     assert!(h.app.jump_to.is_none());
 }
+
+/// The Text box tool with nothing prepared in the panel: a click opens a box on the page, the
+/// text is typed there, and it is placed in a colour that can be read. (It used to do nothing
+/// but a status-bar warning, and with text it wrote in highlighter yellow.)
+#[test]
+fn a_text_box_is_typed_on_the_page_where_it_was_clicked() {
+    let mut h = Harness::new();
+    h.open_paper("t.pdf", &["Ringwoodite forms polycrystalline aggregates"]);
+    h.app.click_tool = ClickTool::FreeText;
+    let page = h.app.page_rect.expect("page on screen").1;
+    h.click(page.center());
+    assert!(h.app.type_box.is_some(), "no box to type in: {}", h.app.status_message);
+    h.frame(); // the box takes the cursor
+    h.frame_with(vec![Event::Text("Check this band".into())], Modifiers::NONE);
+    assert!(h.app.annotations.is_empty(), "placed before the typing was finished");
+    // A click on the page places it, and does not start another one.
+    h.click(page.center() - egui::vec2(0.0, 150.0));
+    assert!(h.app.type_box.is_none());
+    let boxes: Vec<_> = h.app.annotations.iter().filter(|a| a.subtype == "FreeText").collect();
+    assert_eq!(boxes.len(), 1, "{}", h.app.status_message);
+    assert_eq!(boxes[0].contents, "Check this band");
+    // Esc leaves nothing behind.
+    h.click(page.center());
+    h.frame();
+    h.frame_with(vec![Event::Text("no".into())], Modifiers::NONE);
+    h.frame_with(vec![Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }], Modifiers::NONE);
+    assert!(h.app.type_box.is_none());
+    assert_eq!(h.app.annotations.len(), 1);
+    // The default colour is the highlighter's yellow: the text itself is black.
+    let doc = &h.app.session.as_ref().unwrap().document;
+    let ap = doc.objects.values().filter_map(|o| o.as_stream().ok()).filter_map(|s| s.decompressed_content().ok().or_else(|| Some(s.content.clone()))).map(|c| String::from_utf8_lossy(&c).into_owned()).find(|c| c.contains("Check this band")).expect("the box's drawing");
+    assert!(ap.contains("0 0 0 rg"), "{ap}");
+}
+
+/// "Highlight with a note" on selected words makes the highlight and opens its note for typing.
+#[test]
+fn highlight_with_a_note_opens_the_note_for_typing() {
+    let mut h = Harness::new();
+    h.open_paper("hn.pdf", &["Ringwoodite forms polycrystalline aggregates"]);
+    let lines = glyphbind_core::text::select_between(&h.app.glyphs(1), (0.0, 842.0), (595.0, 0.0));
+    assert!(!lines.is_empty());
+    h.app.text_selection = Some(crate::state::TextSelection { page: 1, lines });
+    let ctx = h.ctx.clone();
+    crate::ui::viewer::apply_selection(&ctx, &mut h.app, crate::ui::viewer::SelAction::Note);
+    let a = &h.app.annotations[0];
+    assert_eq!((a.subtype.as_str(), a.contents.as_str()), ("Highlight", ""));
+    assert_eq!(h.app.edit_comment.as_ref().map(|e| (e.0, e.1)), Some((1, a.index)));
+}

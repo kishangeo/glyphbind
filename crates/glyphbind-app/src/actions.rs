@@ -130,6 +130,7 @@ pub fn combine(app: &mut GlyphbindApp) {
 
 /// Saves to the current path, or asks for one. Returns true when saved.
 pub fn save(app: &mut GlyphbindApp) -> bool {
+    app.finish_type_box();
     match app.session.as_ref().and_then(|s| s.path.clone()) {
         // Saving edits over a signed file breaks its signatures: ask first.
         Some(_) if !app.sig_status.is_empty() && app.is_dirty() && !app.sig_save_confirmed => {

@@ -623,7 +623,8 @@ pub fn add_free_text(doc: &mut Document, page: u32, fx: f64, fy: f64, text: &str
     let w = lines.iter().map(|l| crate::stamp::helvetica_width(l, size)).fold(0.0, f64::max) + 6.0;
     let h = size * 1.2 * lines.len() as f64 + 4.0;
     let rect = [x, y - h, x + w, y];
-    let [r, g, b] = color;
+    // Text in a light colour (the default highlighter yellow) cannot be read on paper: black then.
+    let [r, g, b] = if 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2] > 0.6 { [0.0; 3] } else { color };
     let mut ap = format!("BT /Helv {size:.2} Tf {r} {g} {b} rg {:.2} TL 3 {:.2} Td ", size * 1.2, h - 2.0 - size * 0.9);
     for (i, l) in lines.iter().enumerate() {
         if i > 0 {

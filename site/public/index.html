@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.9",
+    "softwareVersion": "0.3.10",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.3.9</a>
+        <a href="#new">New in 0.3.10</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.9, 9 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.3.10, 9 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
         <p class="version-line">Made by <a href="https://kishangeo.github.io/">Kishan Tiwari</a>, a PhD researcher at IIT Kharagpur working on meteorites, who reads and writes papers with it every day. Questions go straight to <a href="mailto:kishantiwari@iitkgp.ac.in">the author</a>.</p>
       </div>
@@ -178,14 +178,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.3.9</h2>
-      <p class="section-lead reveal">Smoother scrolling and zooming without white flashes, on top of 0.3.8's comment list that shows where every comment belongs and takes you there.</p>
+      <h2 class="reveal">New in 0.3.10</h2>
+      <p class="section-lead reveal">Text boxes you type on the page and highlight notes that open for typing, on top of 0.3.9's smoother scrolling and zooming without white flashes.</p>
       <ul class="news reveal">
-        <li><strong>Scrolling that keeps up</strong><span>No stall when a new page comes into view, pages rendered ahead, and a wheel that moves further per notch.</span></li>
-        <li><strong>Zoom without flashes</strong><span>Each page keeps its image while a sharper one is made, so quick zooming no longer flashes white.</span></li>
+        <li><strong>Type a text box on the page</strong><span>Click where the text should go, type it there and click to place it, in a colour that can be read.</span></li>
+        <li><strong>A comment on marked words</strong><span>Select the words, choose Highlight with a note, and the note opens for typing.</span></li>
+        <li><strong>Scrolling that keeps up</strong><span>New in 0.3.9: no stall when a new page comes into view, pages rendered ahead, and a wheel that moves further per notch.</span></li>
+        <li><strong>Zoom without flashes</strong><span>New in 0.3.9: each page keeps its image while a sharper one is made, so quick zooming no longer flashes white.</span></li>
         <li><strong>Where each comment belongs</strong><span>New in 0.3.8: every card in the comment list quotes the words it marks and, on a line-numbered manuscript, gives the lines.</span></li>
-        <li><strong>From the list to the page and back</strong><span>New in 0.3.8: click a card to bring its comment to the middle of the page, outlined; click a comment on the page to find its card.</span></li>
-        <li><strong>Type a note at once</strong><span>New in 0.3.8: a new sticky note opens for typing in the comment list, and Edit changes any comment later.</span></li>
       </ul>
     </section>
 
@@ -514,7 +514,16 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.9 <span class="tag">Latest</span></h3><time datetime="2026-12-09">9 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.9">Downloads for 0.3.9</a></header>
+        <header><h3>0.3.10 <span class="tag">Latest</span></h3><time datetime="2026-12-09">9 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.10">Downloads for 0.3.10</a></header>
+        <ul>
+          <li>The Text box tool works without preparing anything: click the page, type the text there, and click the page or press Ctrl+Enter to place it (Esc cancels). (A click did nothing unless &quot;Comment text&quot; in the panel was filled first; only the status bar said so.) Callouts are typed the same way.</li>
+          <li>Text boxes can be read: a light colour such as the highlighter's yellow, the default, is written in black. (The text was yellow on white paper.)</li>
+          <li>&quot;Highlight with a note&quot; on selected words opens the note for typing in the comment list. (The note was filled with the quoted words, which the card shows anyway.)</li>
+          <li>A text box still being typed is placed when you save or pick another tool, so it is not lost.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.9</h3><time datetime="2026-12-09">9 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.9">Downloads for 0.3.9</a></header>
         <ul>
           <li>Scrolling is smoother: the view no longer stalls each time a new page comes into sight. (The whole text of every page scrolled past was read, and so were its citations when the pointer was on the page.)</li>
           <li>Pages a screen above and below the view are rendered ahead, so they are there when you reach them.</li>

@@ -425,6 +425,17 @@ comment list: type the note and choose **Save**. To change a comment later, choo
 its card or double-click it on the page. (Text typed under *Comment text* beforehand is used
 for the next note instead.)
 
+**A comment on marked words** (the usual reviewer's comment): with the **Select** tool, drag
+over the words, choose **Highlight with a note** on the bar that appears (or in the right-click
+menu), type the comment in the card that opens in the comment list and choose **Save**. Resting
+the pointer on the highlight shows the comment, and so does any other PDF reader.
+
+**Text boxes and callouts**: choose **Text box**, click where the text should start, type it
+on the page, then click the page or press Ctrl+Enter to place it (Esc cancels). A callout is
+typed the same way after you drag from the point it is about to where its box goes. The text
+takes the chosen colour; a light colour such as the highlighter's yellow is written in black,
+so that it can be read on paper.
+
 **Finding a comment on the page**: each card in the comment list says where its comment
 belongs. A highlight, underline or strike-out card quotes the words it marks, and on a
 manuscript with line numbers the title gives the lines, as in "Highlight · page 2 · L52".
