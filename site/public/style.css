@@ -238,6 +238,7 @@ img.zoomable:focus-visible { outline: 2px solid var(--accent); outline-offset: 3
 /* Version line under the download button, and the release notes. */
 .version-line { color: var(--muted); font-size: 0.92rem; margin-top: 0.4rem; }
 .release { border-top: 1px solid var(--line); padding: 22px 0 6px; display: grid; grid-template-columns: 220px 1fr; gap: 8px 32px; }
+.release[hidden] { display: none; }
 .release header { display: flex; flex-direction: column; gap: 4px; }
 .release h3 { font-size: 1.25rem; margin: 0; display: flex; align-items: center; gap: 10px; }
 .release time { color: var(--muted); font-size: 0.92rem; }
