@@ -733,6 +733,9 @@ pub struct GlyphbindApp {
     /// The comment whose text is being typed in the comment list: page, index, the text,
     /// and whether its box still has to take the keyboard.
     pub edit_comment: Option<(u32, usize, String, bool)>,
+    /// A text box being typed on the page: page, where it goes, a callout's target, the text,
+    /// and whether the cursor has been put in it.
+    pub type_box: Option<(u32, (f64, f64), Option<(f64, f64)>, String, bool)>,
     /// The comment picked in the list or on the page (page, index), and whether the list
     /// still has to scroll to its card.
     pub comment_focus: Option<(u32, usize, bool)>,
@@ -1205,6 +1208,7 @@ impl GlyphbindApp {
             poly_page: 1,
             reply_to: None,
             edit_comment: None,
+            type_box: None,
             comment_focus: None,
             jump_to: None,
             scrolling: false,
@@ -1473,6 +1477,7 @@ impl GlyphbindApp {
     pub fn refresh_caches(&mut self) {
         self.spare = None;
         self.edit_comment = None;
+        self.type_box = None;
         if let Some(session) = &self.session {
             let doc = &session.document;
             let ov = session.overview();
@@ -1643,6 +1648,19 @@ impl GlyphbindApp {
             self.edit_comment = Some((a.page, a.index, a.contents.clone(), true));
             self.tool = Tool::Comment;
         }
+    }
+
+    /// Places the text box (or callout) being typed on the page; true when one was open.
+    pub fn finish_type_box(&mut self) -> bool {
+        let Some((page, at, target, text, _)) = self.type_box.take() else { return false };
+        if !text.trim().is_empty() {
+            let (size, color, author) = (self.free_text_size, self.markup_color, self.author.clone());
+            self.edit(|d| match target {
+                Some(from) => glyphbind_core::annotations::add_callout(d, page, from, at, &text, size, color, &author).map(|_| format!("Added a callout on page {page}")),
+                None => glyphbind_core::annotations::add_free_text(d, page, at.0, at.1, &text, size, color, &author).map(|_| format!("Added a text box on page {page}")),
+            });
+        }
+        true
     }
 
     pub fn edit(&mut self, f: impl FnOnce(&mut Document) -> Result<String, GlyphbindError>) {

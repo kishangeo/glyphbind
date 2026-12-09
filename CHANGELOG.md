@@ -5,6 +5,12 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.3.10 - 2026-12-09
+- The Text box tool works without preparing anything: click the page, type the text there, and click the page or press Ctrl+Enter to place it (Esc cancels). (A click did nothing unless "Comment text" in the panel was filled first; only the status bar said so.) Callouts are typed the same way.
+- Text boxes can be read: a light colour such as the highlighter's yellow, the default, is written in black. (The text was yellow on white paper.)
+- "Highlight with a note" on selected words opens the note for typing in the comment list. (The note was filled with the quoted words, which the card shows anyway.)
+- A text box still being typed is placed when you save or pick another tool, so it is not lost.
+
 ## 0.3.9 - 2026-12-09
 - Scrolling is smoother: the view no longer stalls each time a new page comes into sight. (The whole text of every page scrolled past was read, and so were its citations when the pointer was on the page.)
 - Pages a screen above and below the view are rendered ahead, so they are there when you reach them.

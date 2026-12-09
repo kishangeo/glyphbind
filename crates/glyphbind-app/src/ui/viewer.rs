@@ -261,8 +261,12 @@ pub fn apply_selection(ctx: &egui::Context, app: &mut GlyphbindApp, action: SelA
             app.edit(|d| ann::add_text_markup(d, page, &boxes, kind, color, "", &author).map(|_| format!("Marked up text on page {page}")));
         }
         SelAction::Note => {
-            let note = format!("“{}”", text.replace('\n', " "));
-            app.edit(|d| ann::add_text_markup(d, page, &boxes, TextMarkup::Highlight, color, &note, &author).map(|_| format!("Highlighted with a note on page {page} — edit the note in the Comment panel")));
+            // The card quotes the marked words itself: the note starts empty and opens for typing.
+            app.edit(|d| ann::add_text_markup(d, page, &boxes, TextMarkup::Highlight, color, "", &author).map(|_| format!("Highlighted on page {page}: type the note in the comment list")));
+            let newest = app.annotations.iter().filter(|a| a.page == page && a.subtype == "Highlight").map(|a| a.index).max();
+            if newest.is_some() {
+                app.start_comment_edit(page, newest);
+            }
         }
         SelAction::Redact => {
             app.redaction_marks.extend(boxes.iter().map(|b| (page, [b[0] - 0.5, b[1] - 0.5, b[2] + 0.5, b[3] + 0.5])));
@@ -653,6 +657,32 @@ fn draw_pointer(ctx: &egui::Context, page: u32, img: Rect, at: Pos2, ibeam: bool
 
 /// Things drawn over the page image.
 fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
+    // A text box being typed: on the page, where it will be, at the size it will have.
+    if app.type_box.as_ref().is_some_and(|t| t.0 == page) {
+        let size = app.free_text_size;
+        let px = user_rect(app, page, [0.0, 0.0, size, size], img).map_or(size as f32, |r| r.height().max(r.width())).max(9.0);
+        let at = screen(img, app.type_box.as_ref().unwrap().1);
+        let mut done = false;
+        egui::Area::new(Id::unique("type_box")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).inner_margin(2.0).show(ui, |ui| {
+                let (_, _, _, text, asked) = app.type_box.as_mut().unwrap();
+                let r = ui.add(egui::TextEdit::multiline(text).font(egui::FontId::proportional(px)).desired_rows(1).desired_width(px * 14.0).hint_text("Type here"));
+                ui.label(RichText::new("Click the page or Ctrl+Enter to place · Esc to cancel").small().weak());
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    text.clear();
+                    done = true;
+                } else if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter)) {
+                    done = true;
+                } else if !std::mem::replace(asked, true) {
+                    r.request_focus();
+                }
+            });
+        });
+        // Another tool picked: what was typed is placed, not lost.
+        if done || !matches!(app.click_tool, ClickTool::FreeText | ClickTool::Callout) {
+            app.finish_type_box();
+        }
+    }
     // Print production → flattener preview: transparent pictures, or the page, in red.
     if app.show_transparency {
         let found = app.session.as_ref().and_then(|s| glyphbind_core::acrotools::transparency_areas(&s.document, page).ok());
@@ -969,6 +999,10 @@ fn pan_zoom_window(ctx: &egui::Context, app: &mut GlyphbindApp, texture: egui::T
 }
 
 fn commit_click(app: &mut GlyphbindApp, page: u32, (fx, fy): Frac) {
+    // A click away from a text box being typed places it.
+    if app.finish_type_box() {
+        return;
+    }
     let author = app.author.clone();
     match app.click_tool {
         ClickTool::Loupe => {
@@ -1053,8 +1087,11 @@ fn commit_click(app: &mut GlyphbindApp, page: u32, (fx, fy): Frac) {
             }
         }
         ClickTool::FreeText => {
-            let (text, size, color) = (app.note_text.clone(), app.free_text_size, app.markup_color);
-            app.edit(|d| ann::add_free_text(d, page, fx, fy, &text, size, color, &author).map(|_| format!("Added a text box on page {page}")));
+            // With no text prepared in the panel, the text is typed on the page.
+            app.type_box = Some((page, (fx, fy), None, app.note_text.clone(), false));
+            if !app.note_text.trim().is_empty() {
+                app.finish_type_box();
+            }
         }
         ClickTool::Mark => {
             let mark = ann::Mark::ALL[app.mark_kind.min(ann::Mark::ALL.len() - 1)];
@@ -1071,6 +1108,9 @@ fn commit_click(app: &mut GlyphbindApp, page: u32, (fx, fy): Frac) {
 }
 
 fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
+    if app.finish_type_box() {
+        return;
+    }
     let Some(doc) = app.session.as_ref().map(|s| &s.document) else { return };
     let Ok(rect) = page_frac_rect(doc, page, from, to) else { return };
     let (color, author, text) = (app.markup_color, app.author.clone(), app.note_text.clone());
@@ -1240,8 +1280,10 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
             app.image_sel = None;
         }
         ClickTool::Callout => {
-            let size = app.free_text_size;
-            app.edit(|d| ann::add_callout(d, page, from, to, &text, size, color, &author).map(|_| format!("Added a callout on page {page}")));
+            app.type_box = Some((page, to, Some(from), text.clone(), false));
+            if !text.trim().is_empty() {
+                app.finish_type_box();
+            }
         }
         ClickTool::Media => match app.media_file.clone() {
             Some((name, data)) => app.edit(|d| glyphbind_core::multimedia::add_media(d, page, from, to, &name, data).map(|_| format!("Added {name} on page {page}"))),

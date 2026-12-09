@@ -72,6 +72,10 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.10:
+- Text box: click the page and type the text there; it is written in a colour that can be read.
+- "Highlight with a note" opens the note for typing at once.
+
 Version 0.3.9:
 - Smoother scrolling: no stall when a new page comes into view, and pages are rendered ahead.
 - The mouse wheel moves the page further per notch.
