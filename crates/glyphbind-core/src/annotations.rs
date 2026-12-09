@@ -28,6 +28,8 @@ pub struct AnnotationInfo {
     pub date: String,
     /// Where it sits on the page (/Rect, user space); zeros when the file gives none.
     pub rect: [f64; 4],
+    /// The corners of the words a highlight, underline or strike-out covers (/QuadPoints).
+    pub quads: Vec<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +102,7 @@ pub fn list_annotations(doc: &Document) -> Vec<AnnotationInfo> {
                 checked,
                 date: text_of(doc, d, b"M"),
                 rect: <[f64; 4]>::try_from(floats(doc, d.get(b"Rect").ok())).unwrap_or_default(),
+                quads: floats(doc, d.get(b"QuadPoints").ok()),
             });
         }
     }

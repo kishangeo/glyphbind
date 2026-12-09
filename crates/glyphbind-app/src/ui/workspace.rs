@@ -78,7 +78,7 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.add(egui::Image::new(&theme::logo(ctx)).fit_to_exact_size(if narrow { vec2(64.0, 64.0) } else { vec2(84.0, 84.0) }));
             ui.label(RichText::new("Glyphbind PDF Studio").size(if narrow { 24.0 } else { 30.0 }).strong());
             ui.add_space(4.0);
-            ui.label(RichText::new("Read, organize, edit, comment, fill, protect and export PDFs, offline.").color(theme::muted(app.dark)));
+            ui.label(RichText::new("The PDF editor built for research: read, cite, comment, measure and edit, offline.").color(theme::muted(app.dark)));
             ui.add_space(if narrow { 18.0 } else { 30.0 });
             // Narrow screens: one column, as wide as the screen allows.
             let width = if narrow { (ui.available_width() - 24.0).max(240.0) } else { 3.0 * 210.0 + 2.0 * 16.0 };

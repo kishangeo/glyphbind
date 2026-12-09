@@ -420,6 +420,18 @@ Sticky notes, text boxes, callouts, highlight / underline / strike-out, freehand
 rectangles, ellipses, lines, arrows, polygons, clouds, insert marks, stamps (standard or
 your own image) and replies. The side panel's comment tab lists all comments.
 
+**Typing and changing a comment**: after you place a sticky note, its text box opens in the
+comment list: type the note and choose **Save**. To change a comment later, choose **Edit** on
+its card or double-click it on the page. (Text typed under *Comment text* beforehand is used
+for the next note instead.)
+
+**Finding a comment on the page**: each card in the comment list says where its comment
+belongs. A highlight, underline or strike-out card quotes the words it marks, and on a
+manuscript with line numbers the title gives the lines, as in "Highlight · page 2 · L52".
+Click a card's title to bring that comment to the middle of the page with an outline around it;
+rest the pointer on a card to outline its comment when it is in view. The other way round,
+click a comment on the page and its card is picked in the list.
+
 **Reading a comment on the page**: point at a highlight, a sticky note or any other comment
 to see who wrote it and what it says, with any tool. Long comments wrap in the comment list, in
 the Comment tool and in the side panel.

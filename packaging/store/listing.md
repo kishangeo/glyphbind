@@ -72,6 +72,12 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.8:
+- Each comment card quotes the words it marks and gives its manuscript lines.
+- Click a card to jump to its comment on the page; click a comment on the page to find its card.
+- A new sticky note opens for typing in the comment list; Edit changes a comment later.
+- A damaged PDF is called that when it will not open.
+
 Version 0.3.7:
 - The Comment panel opens on files with long comments (it was pushed off the window), and comments wrap in the list.
 - Point at a highlight or note on the page to read the comment.

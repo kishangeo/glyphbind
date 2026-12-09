@@ -475,6 +475,7 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
     if ui.button("📝  Add a sticky note here").clicked() {
         let author = app.author.clone();
         app.edit(|d| ann::add_note(d, page, at.0, at.1, "", &author).map(|_| format!("Added a note on page {page} — type it in the Comment panel")));
+        app.start_comment_edit(page, None);
         ui.close();
     }
     ui.separator();
@@ -1047,6 +1048,9 @@ fn commit_click(app: &mut GlyphbindApp, page: u32, (fx, fy): Frac) {
         ClickTool::Note => {
             let text = app.note_text.clone();
             app.edit(|d| ann::add_note(d, page, fx, fy, &text, &author).map(|_| format!("Added a note on page {page}")));
+            if text.is_empty() {
+                app.start_comment_edit(page, None);
+            }
         }
         ClickTool::FreeText => {
             let (text, size, color) = (app.note_text.clone(), app.free_text_size, app.markup_color);
@@ -1319,6 +1323,8 @@ fn page_scroll_style() -> egui::style::ScrollStyle {
 }
 
 pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
+    // (Single pages show the page asked for from its top; only continuous scrolling centres a spot.)
+    app.jump_to = None;
     if let Some(err) = &app.render_error {
         ui.vertical_centered(|ui| {
             ui.add_space(60.0);
@@ -1489,8 +1495,20 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
         }
         return;
     }
-    // Comments: hovering one on the page shows who wrote it and what it says.
+    // Comments: hovering one on the page shows who wrote it and what it says; a double
+    // click opens its text for typing.
     if let Some(pos) = ui.ctx().pointer_hover_pos().filter(|p| img.contains(*p)) {
+        if shown.clicked() {
+            if let Some(i) = app.annotations.iter().filter(|a| a.page == page).find(|a| user_rect(app, page, a.rect, img).is_some_and(|r| r.expand(1.0).contains(pos))).map(|a| a.index) {
+                app.comment_focus = Some((page, i, true));
+            }
+        }
+        if shown.double_clicked() {
+            let hit = app.annotations.iter().filter(|a| a.page == page && a.subtype != "FreeText").find(|a| user_rect(app, page, a.rect, img).is_some_and(|r| r.expand(1.0).contains(pos))).map(|a| a.index);
+            if hit.is_some() {
+                app.start_comment_edit(page, hit);
+            }
+        }
         let hit = app.annotations.iter().filter(|a| a.page == page && !a.contents.is_empty()).find(|a| user_rect(app, page, a.rect, img).is_some_and(|r| r.expand(1.0).contains(pos)));
         if let Some(a) = hit {
             shown.clone().on_hover_ui_at_pointer(|ui| {
@@ -1778,6 +1796,11 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         let new_w = inner.width().max(widest + 2.0 * GAP);
         let x = new_w / 2.0 + (c.x - old_w / 2.0) * laid_zoom / old_zoom;
         area = area.scroll_offset(vec2((x - rel.x).max(0.0), (y - rel.y).max(0.0)));
+    } else if let Some((p, r)) = app.jump_to.take().filter(|j| j.0 >= 1 && j.0 <= n) {
+        // A spot asked for (a comment picked in the list): its middle to the middle of the view.
+        let fy = app.session.as_ref().and_then(|s| page_user_to_frac(&s.document, p, r[0], (r[1] + r[3]) / 2.0).ok()).map_or(0.0, |f| f.1 as f32);
+        let y = tops[p as usize - 1] + fy * shown_size(app, p).1 * laid_zoom - ui.available_height() / 2.0;
+        area = area.vertical_scroll_offset(y.max(0.0));
     } else if seen != Some(app.selected_page) {
         area = area.vertical_scroll_offset(tops[app.selected_page as usize - 1] - GAP);
     }

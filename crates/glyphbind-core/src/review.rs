@@ -47,6 +47,20 @@ fn nums(doc: &Document, o: Option<&Object>) -> Vec<f64> {
 }
 
 /// Every comment (not links, widgets or pop-ups), with the text under text markups.
+/// The words under a highlight, underline or strike-out (its /QuadPoints).
+pub fn marked_text(glyphs: &[crate::text::Glyph], quads: &[f64]) -> String {
+    quads
+        .chunks_exact(8)
+        .map(|q| {
+            let xs = [q[0], q[2], q[4], q[6]];
+            let ys = [q[1], q[3], q[5], q[7]];
+            let b = [xs.iter().cloned().fold(f64::MAX, f64::min), ys.iter().cloned().fold(f64::MAX, f64::min), xs.iter().cloned().fold(f64::MIN, f64::max), ys.iter().cloned().fold(f64::MIN, f64::max)];
+            crate::text::text_in_rect(glyphs, b).into_iter().map(|l| l.text).collect::<Vec<_>>().join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn comments(doc: &Document) -> Vec<Comment> {
     let mut out = Vec::new();
     for (page, pid) in doc.get_pages() {
@@ -64,20 +78,7 @@ pub fn comments(doc: &Document) -> Vec<Comment> {
             let r = nums(doc, d.get(b"Rect").ok());
             let rect = if r.len() == 4 { [r[0].min(r[2]), r[1].min(r[3]), r[0].max(r[2]), r[1].max(r[3])] } else { [0.0; 4] };
             let quads = nums(doc, d.get(b"QuadPoints").ok());
-            let marked_text = if quads.len() >= 8 {
-                quads
-                    .chunks_exact(8)
-                    .map(|q| {
-                        let xs = [q[0], q[2], q[4], q[6]];
-                        let ys = [q[1], q[3], q[5], q[7]];
-                        let b = [xs.iter().cloned().fold(f64::MAX, f64::min), ys.iter().cloned().fold(f64::MAX, f64::min), xs.iter().cloned().fold(f64::MIN, f64::max), ys.iter().cloned().fold(f64::MIN, f64::max)];
-                        crate::text::text_in_rect(&glyphs, b).into_iter().map(|l| l.text).collect::<Vec<_>>().join(" ")
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            } else {
-                String::new()
-            };
+            let marked_text = marked_text(&glyphs, &quads);
             let ink = match d.get(b"InkList").map(|o| deref(doc, o)) {
                 Ok(Object::Array(s)) => s.iter().map(|st| nums(doc, Some(st)).chunks_exact(2).map(|p| (p[0], p[1])).collect()).collect(),
                 _ => vec![],

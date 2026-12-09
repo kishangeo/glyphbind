@@ -380,10 +380,16 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
         hint(ui, app, "No comments yet. Use the Comment tool to add notes, highlights and boxes.");
         return;
     }
+    if app.fill_comment_where() {
+        ui.ctx().request_repaint();
+    }
     let mut go = None;
+    let mut hovered = None;
     let mut delete = None;
     let mut reply_open = None;
     let mut send_reply = false;
+    let mut edit_open = None;
+    let mut edit_done = None;
     let mut set_state: Option<(u32, usize, String, Option<bool>)> = None;
     // Filters: type, author, status.
     let types: std::collections::BTreeSet<String> = app.annotations.iter().filter(|a| a.reply_to.is_none()).map(|a| a.subtype.clone()).collect();
@@ -434,7 +440,13 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
         };
         // The card's width is what is left minus its own margins and border: asking for all
         // the available width inside the frame made the panel grow a little every frame.
-        let frame = egui::Frame::group(ui.style()).corner_radius(8.0);
+        let focus = app.comment_focus.filter(|f| (f.0, f.1) == (a.page, a.index));
+        let mut frame = egui::Frame::group(ui.style()).corner_radius(8.0);
+        if focus.is_some() {
+            // Same width as the usual border, so picking a card moves nothing.
+            frame = frame.stroke(egui::Stroke::new(frame.stroke.width, theme::accent(app.dark)));
+        }
+        let place = app.comment_where.get(&(a.page, a.rect.map(f64::to_bits)));
         // (A row also puts the usual gap between the indent and the card.)
         let gap = ui.spacing().item_spacing.x;
         let card_w = (ui.available_width() - indent - gap - frame.inner_margin.sum().x - frame.outer_margin.sum().x - 2.0 * frame.stroke.width - 1.0).max(60.0);
@@ -442,16 +454,37 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
         ui.add_space(indent);
         // One thing under another: a card in a row inherits the row's layout, where a long
         // comment ran on one line and pushed the whole tool panel off the window.
-        frame.show(ui, |ui| ui.vertical(|ui| {
+        let card = frame.show(ui, |ui| ui.vertical(|ui| {
             ui.set_width(card_w);
-            let label = if a.reply_to.is_some() { format!("↳ Reply · page {}", a.page) } else { format!("{icon} {} · page {}", a.subtype, a.page) };
-            if ui.link(label).clicked() {
-                go = Some(a.page);
+            let lines = place.filter(|p| !p.1.is_empty()).map(|p| format!(" · {}", p.1)).unwrap_or_default();
+            let label = if a.reply_to.is_some() { format!("↳ Reply · page {}", a.page) } else { format!("{icon} {} · page {}{lines}", a.subtype, a.page) };
+            if ui.link(label).on_hover_text("Show this comment on the page").clicked() {
+                go = Some((a.page, a.reply_to.unwrap_or(a.index)));
             }
             if !a.author.is_empty() {
                 ui.label(RichText::new(&a.author).small().color(theme::muted(app.dark)));
             }
-            if !a.contents.is_empty() {
+            // The words it marks, so the card says where it belongs.
+            if let Some(q) = place.map(|p| &p.0).filter(|q| !q.is_empty()) {
+                let short: String = if q.chars().count() > 140 { q.chars().take(140).chain("…".chars()).collect() } else { q.clone() };
+                ui.label(RichText::new(format!("“{short}”")).small().italics().color(theme::muted(app.dark)));
+            }
+            if let Some(e) = app.edit_comment.as_mut().filter(|e| (e.0, e.1) == (a.page, a.index)) {
+                let r = ui.add(egui::TextEdit::multiline(&mut e.2).desired_rows(2).desired_width(f32::INFINITY).hint_text("Type the comment"));
+                if e.3 {
+                    r.request_focus();
+                    r.scroll_to_me(Some(egui::Align::Center));
+                    e.3 = false;
+                }
+                ui.horizontal(|ui| {
+                    if ui.small_button("Save").on_hover_text("Keep this text").clicked() {
+                        edit_done = Some(true);
+                    }
+                    if ui.small_button("Cancel").on_hover_text("Leave the comment as it was").clicked() {
+                        edit_done = Some(false);
+                    }
+                });
+            } else if !a.contents.is_empty() {
                 ui.label(&a.contents);
             }
             // The card's buttons on one plain row (a right-aligned row nested in the title row
@@ -459,6 +492,9 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.horizontal_wrapped(|ui| {
                 if a.reply_to.is_none() && app.reply_to != Some((a.page, a.index)) && ui.small_button("Reply").on_hover_text("Reply").clicked() {
                     reply_open = Some((a.page, a.index));
+                }
+                if a.subtype != "FreeText" && ui.small_button("Edit").on_hover_text("Change this comment's text (or double-click it on the page)").clicked() {
+                    edit_open = Some((a.page, a.index));
                 }
                 ui.menu_button(RichText::new(a.status.clone().unwrap_or_else(|| "Status".into())).small(), |ui| {
                     for s in glyphbind_core::annotations::REVIEW_STATES {
@@ -475,8 +511,25 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
                     delete = Some((a.page, a.index));
                 }
             });
-        }));
+        })).response;
+        // Picked on the page: bring its card into sight once.
+        if focus.is_some_and(|f| f.2) {
+            card.scroll_to_me(Some(egui::Align::Center));
+            app.comment_focus = focus.map(|f| (f.0, f.1, false));
+        }
+        // The pointer on a card outlines its comment on the page.
+        if a.reply_to.is_none() && a.rect[2] > a.rect[0] && ui.rect_contains_pointer(card.rect) {
+            hovered = Some((a.page, a.rect));
+        }
         });
+    }
+    if let Some((page, index)) = edit_open {
+        app.start_comment_edit(page, Some(index));
+    }
+    if let Some(save) = edit_done {
+        if let (true, Some((page, index, text, _))) = (save, app.edit_comment.take()) {
+            app.edit(|d| glyphbind_core::annotations::set_contents(d, page, index, &text).map(|_| "Changed the comment".to_string()));
+        }
     }
     if let Some((page, index, state, marked)) = set_state {
         let author = app.author.clone();
@@ -508,8 +561,11 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
     if let Some(r) = reply_open {
         app.reply_to = Some(r);
     }
-    if let Some(p) = go {
-        app.select_page(p);
+    if let Some((page, rect)) = hovered {
+        app.cite_flash = Some((page, rect, std::time::Instant::now()));
+    }
+    if let Some((page, index)) = go {
+        app.show_comment(page, index);
     }
     if let Some((page, index)) = delete {
         app.edit(|d| glyphbind_core::annotations::delete_annotation(d, page, index).map(|_| "Deleted comment".to_string()));

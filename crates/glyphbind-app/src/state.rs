@@ -731,6 +731,17 @@ pub struct GlyphbindApp {
     pub ref_matches: Vec<glyphbind_core::reference::Work>,
     pub poly_page: u32,
     pub reply_to: Option<(u32, usize)>,
+    /// The comment whose text is being typed in the comment list: page, index, the text,
+    /// and whether its box still has to take the keyboard.
+    pub edit_comment: Option<(u32, usize, String, bool)>,
+    /// The comment picked in the list or on the page (page, index), and whether the list
+    /// still has to scroll to its card.
+    pub comment_focus: Option<(u32, usize, bool)>,
+    /// A spot the page view is asked to bring to its middle: page and box (user space).
+    pub jump_to: Option<(u32, [f64; 4])>,
+    /// Where each comment belongs, by page and box: the words it marks and its manuscript
+    /// lines ("L18–19"). Filled a little each frame, kept across edits.
+    pub comment_where: std::collections::HashMap<(u32, [u64; 4]), (String, String)>,
     pub reply_text: String,
     pub stamp_image: Option<(String, Vec<u8>)>,
     pub media_file: Option<(String, Vec<u8>)>,
@@ -1190,6 +1201,10 @@ impl GlyphbindApp {
             ref_matches: Vec::new(),
             poly_page: 1,
             reply_to: None,
+            edit_comment: None,
+            comment_focus: None,
+            jump_to: None,
+            comment_where: Default::default(),
             reply_text: String::new(),
             stamp_image: None,
             media_file: None,
@@ -1453,6 +1468,7 @@ impl GlyphbindApp {
 
     pub fn refresh_caches(&mut self) {
         self.spare = None;
+        self.edit_comment = None;
         if let Some(session) = &self.session {
             let doc = &session.document;
             let ov = session.overview();
@@ -1582,6 +1598,55 @@ impl GlyphbindApp {
     }
 
     /// Applies an edit with undo support. On error the document is left untouched.
+    /// Shows a comment on the page: its page, in the middle of the view, outlined for a moment.
+    pub fn show_comment(&mut self, page: u32, index: usize) {
+        if let Some(rect) = self.annotations.iter().find(|a| (a.page, a.index) == (page, index)).map(|a| a.rect) {
+            self.select_page(page);
+            self.jump_to = Some((page, rect));
+            self.cite_flash = Some((page, rect, std::time::Instant::now()));
+            self.comment_focus = Some((page, index, false));
+        }
+    }
+
+    /// Works out where comments belong (marked words, manuscript lines) for the comment list.
+    /// A few milliseconds a frame, a page at a time; true while some are still to do.
+    pub fn fill_comment_where(&mut self) -> bool {
+        let Some(doc) = self.session.as_ref().map(|s| &s.document) else { return false };
+        let start = std::time::Instant::now();
+        let mut page: Option<(u32, Vec<glyphbind_core::text::Glyph>, Vec<(u32, f64)>)> = None;
+        for a in &self.annotations {
+            let key = (a.page, a.rect.map(f64::to_bits));
+            if self.comment_where.contains_key(&key) {
+                continue;
+            }
+            if page.as_ref().map(|p| p.0) != Some(a.page) {
+                if start.elapsed().as_millis() > 20 {
+                    return true;
+                }
+                page = Some((a.page, glyphbind_core::text::page_glyphs(doc, a.page).unwrap_or_default(), glyphbind_core::peerreview::line_numbers(doc, a.page)));
+            }
+            let (_, glyphs, numbers) = page.as_ref().unwrap();
+            let quote = glyphbind_core::review::marked_text(glyphs, &a.quads).split_whitespace().collect::<Vec<_>>().join(" ");
+            let lines = match glyphbind_core::peerreview::lines_of(numbers, a.rect).filter(|_| a.rect[2] > a.rect[0]) {
+                Some((x, y)) if x == y => format!("L{x}"),
+                Some((x, y)) => format!("L{x}–{y}"),
+                None => String::new(),
+            };
+            self.comment_where.insert(key, (quote, lines));
+        }
+        false
+    }
+
+    /// Opens a comment's text for typing in the comment list, with the Comment tool in sight
+    /// (`index` None: the newest sticky note on the page, the one just placed).
+    pub fn start_comment_edit(&mut self, page: u32, index: Option<usize>) {
+        let found = self.annotations.iter().filter(|a| a.page == page && a.subtype != "FreeText" && index.map_or(a.subtype == "Text" && a.reply_to.is_none(), |i| a.index == i)).max_by_key(|a| a.index);
+        if let Some(a) = found {
+            self.edit_comment = Some((a.page, a.index, a.contents.clone(), true));
+            self.tool = Tool::Comment;
+        }
+    }
+
     pub fn edit(&mut self, f: impl FnOnce(&mut Document) -> Result<String, GlyphbindError>) {
         let Some(before) = self.take_copy() else { return };
         let Some(session) = &mut self.session else { return };
@@ -1727,6 +1792,9 @@ impl GlyphbindApp {
         self.cite_spots.clear();
         self.cite_back = None;
         self.cite_flash = None;
+        self.comment_focus = None;
+        self.jump_to = None;
+        self.comment_where.clear();
         // Results that belong to the previous document (its page numbers and findings).
         self.ref_issues = None;
         self.ms_issues = None;
@@ -1967,11 +2035,10 @@ impl GlyphbindApp {
             },
             Err(e) => {
                 // Not a PDF at all (e.g. a .txt chosen with "All files"): say so plainly.
-                let head = std::fs::File::open(&path).and_then(|f| { use std::io::Read; let mut b = Vec::new(); f.take(1024).read_to_end(&mut b).map(|_| b) });
-                let name = crate::actions::display_name(&path);
-                self.status_message = match head {
-                    Ok(b) if !b.windows(4).any(|w| w == b"%PDF") => format!("⚠ {name} is not a PDF file."),
-                    _ => format!("⚠ Could not open {name}: {e}"),
+                // (The core already says "… is not a PDF file" and "… is damaged" by name.)
+                self.status_message = match e {
+                    GlyphbindError::InvalidArgument(m) => format!("⚠ {m}"),
+                    e => format!("⚠ Could not open {}: {e}", crate::actions::display_name(&path)),
                 };
             }
         }

@@ -21,7 +21,8 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
         ui.add_space(2.0);
         // Workspace preset: a compact picker at the top of the rail.
         let current = app.settings.workspace.clone().unwrap_or_else(|| "Everything".into());
-        let short: String = current.split(' ').next().unwrap_or("").chars().take(10).collect();
+        // ("Everything" does not fit the rail beside the arrow: it read "Ever…".)
+        let short: String = if current == "Everything" { "All".into() } else { current.split(' ').next().unwrap_or("").chars().take(10).collect() };
         ui.spacing_mut().combo_width = inner;
         egui::ComboBox::from_id_salt("workspace").width(inner - 2.0).truncate().selected_text(egui::RichText::new(short).small()).show_ui(ui, |ui| {
             for (name, what, _) in crate::state::WORKSPACES {

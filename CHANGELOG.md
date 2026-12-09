@@ -5,6 +5,14 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.3.8 - 2026-12-09
+- Comment list: each card says where the comment belongs. A highlight, underline or strike-out card quotes the words it marks, and on a line-numbered manuscript the title gives the lines ("Highlight · page 2 · L52").
+- Comment list: a click on a card's title brings that comment to the middle of the page and outlines it; resting the pointer on a card outlines its comment on the page.
+- A click on a comment on the page picks its card in the list (accent border, scrolled into view).
+- Sticky notes: after placing a note, its text box opens in the comment list for typing (an empty note used to be left with no way to fill it). Edit on a card, or a double-click on the comment on the page, changes a comment later.
+- Opening a damaged or incomplete PDF says so plainly, in the app and on the command line.
+- Start screen: the tagline says what Glyphbind is for (read, cite, comment, measure and edit, offline); the workspace box reads "All" instead of a cut-off name.
+
 ## 0.3.7 - 2026-12-08
 - Comment: the Comment panel opens on files with long comments. (One long comment ran on a single line and pushed the whole panel off the window, so the Comment button seemed to do nothing.) Comments wrap in the list, in the panel and in the sidebar.
 - Point at a highlight, sticky note or any other comment on the page to read who wrote it and what it says.
