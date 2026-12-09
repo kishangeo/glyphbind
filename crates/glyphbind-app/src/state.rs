@@ -605,7 +605,6 @@ pub struct GlyphbindApp {
     pub selected_page: u32,
     /// Pages picked in the Organize grid / sidebar (Ctrl/Shift-click). Empty = current page.
     pub selection: BTreeSet<u32>,
-    pub page_text_preview: String,
     pub editable_meta: DocumentMetadata,
     pub preflight_issues: Vec<PreflightIssue>,
     pub bookmarks: Vec<BookmarkEntry>,
@@ -739,6 +738,9 @@ pub struct GlyphbindApp {
     pub comment_focus: Option<(u32, usize, bool)>,
     /// A spot the page view is asked to bring to its middle: page and box (user space).
     pub jump_to: Option<(u32, [f64; 4])>,
+    /// The continuous view moved last frame: work that reads a page's text for the pointer
+    /// (citations) waits until it rests, so scrolling does not stall on every new page.
+    pub scrolling: bool,
     /// Where each comment belongs, by page and box: the words it marks and its manuscript
     /// lines ("L18–19"). Filled a little each frame, kept across edits.
     pub comment_where: std::collections::HashMap<(u32, [u64; 4]), (String, String)>,
@@ -1061,6 +1063,8 @@ impl GlyphbindApp {
     /// The app for a given egui context (a window's, or a headless one in tests).
     pub fn with_context(egui_ctx: &egui::Context, settings: crate::settings::Settings) -> Self {
         crate::theme::install_fonts(egui_ctx);
+        // A wheel notch moves 100 points (egui's 40 felt slow next to other PDF readers).
+        egui_ctx.options_mut(|o| o.input_options.line_scroll_speed = 100.0);
         crate::startup_mark("fonts installed");
         let dark = settings.dark.unwrap_or(egui_ctx.global_style().visuals.dark_mode);
         crate::render_worker::NIGHT.store(settings.night, std::sync::atomic::Ordering::Relaxed);
@@ -1099,7 +1103,6 @@ impl GlyphbindApp {
             overview: None,
             selected_page: 1,
             selection: BTreeSet::new(),
-            page_text_preview: String::new(),
             editable_meta: DocumentMetadata::default(),
             preflight_issues: Vec::new(),
             bookmarks: Vec::new(),
@@ -1204,6 +1207,7 @@ impl GlyphbindApp {
             edit_comment: None,
             comment_focus: None,
             jump_to: None,
+            scrolling: false,
             comment_where: Default::default(),
             reply_text: String::new(),
             stamp_image: None,
@@ -1492,11 +1496,6 @@ impl GlyphbindApp {
             self.script_edits = self.scripts.iter().map(|s| s.1.clone()).collect();
             self.label_ranges = glyphbind_core::outline::page_label_ranges(doc);
             self.field_edits = self.fields.iter().map(|f| f.value.clone()).collect();
-            self.page_text_preview = if ov.page_count > 0 {
-                glyphbind_core::inspect::extract_page_text(doc, self.selected_page)
-            } else {
-                String::new()
-            };
             self.overview = Some(ov);
             self.page_input = self.selected_page.to_string();
             self.edit_gen += 1;
@@ -1505,8 +1504,8 @@ impl GlyphbindApp {
             self.render_error = None;
             self.page_view.reset();
             self.thumbs.reset();
-            self.strip.reset();
-            self.split_strip.reset();
+            self.strip.refresh();
+            self.split_strip.refresh();
             if let Ok(mut m) = crate::render_worker::PICTURE_AREAS.lock() {
                 m.clear();
             }
@@ -1532,7 +1531,6 @@ impl GlyphbindApp {
             self.fields.clear();
             self.field_edits.clear();
             self.search_hits.clear();
-            self.page_text_preview.clear();
             self.page_labels.clear();
             self.label_ranges.clear();
             self.redaction_marks.clear();
@@ -1788,6 +1786,8 @@ impl GlyphbindApp {
     /// Forgets per-document derived state when another document comes into view.
     fn new_document_shown(&mut self) {
         self.doc_serial += 1;
+        self.strip.reset();
+        self.split_strip.reset();
         self.cites = None;
         self.cite_spots.clear();
         self.cite_back = None;
@@ -2076,9 +2076,6 @@ impl GlyphbindApp {
         let page_num = page_num.clamp(1, self.page_count().max(1));
         self.selected_page = page_num;
         self.page_input = page_num.to_string();
-        if let Some(session) = &self.session {
-            self.page_text_preview = glyphbind_core::inspect::extract_page_text(&session.document, page_num);
-        }
     }
 
     /// Runs `work` on a background thread; its message lands in the status bar.

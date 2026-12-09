@@ -72,6 +72,11 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.9:
+- Smoother scrolling: no stall when a new page comes into view, and pages are rendered ahead.
+- The mouse wheel moves the page further per notch.
+- No white flash when zooming in and out quickly.
+
 Version 0.3.8:
 - Each comment card quotes the words it marks and gives its manuscript lines.
 - Click a card to jump to its comment on the page; click a comment on the page to find its card.
