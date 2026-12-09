@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.7",
+    "softwareVersion": "0.3.8",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.3.7</a>
+        <a href="#new">New in 0.3.8</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.7, 8 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.3.8, 9 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
         <p class="version-line">Made by <a href="https://kishangeo.github.io/">Kishan Tiwari</a>, a PhD researcher at IIT Kharagpur working on meteorites, who reads and writes papers with it every day. Questions go straight to <a href="mailto:kishantiwari@iitkgp.ac.in">the author</a>.</p>
       </div>
@@ -178,14 +178,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.3.7</h2>
-      <p class="section-lead reveal">Comments that always open and can be read on the page, citations that follow every click, and scale bars read from the microscope's own stamp, on top of 0.3.6's clearer messages.</p>
+      <h2 class="reveal">New in 0.3.8</h2>
+      <p class="section-lead reveal">A comment list that shows where every comment belongs and takes you there, and sticky notes you type straight away, on top of 0.3.7's comments that always open and citations that follow every click.</p>
       <ul class="news reveal">
-        <li><strong>Comments, always there</strong><span>The Comment panel opens on files with long comments (it was pushed off the window), and comments wrap in the list.</span></li>
-        <li><strong>Read a comment where it is</strong><span>Point at a highlight or sticky note on the page to see who wrote it and what it says.</span></li>
-        <li><strong>Citations and scale bars</strong><span>Citation clicks work in continuous scrolling, superscript and table citations are recognised, and scale bars stamped by the microscope are read.</span></li>
-        <li><strong>Clear messages</strong><span>New in 0.3.6: the status bar names the file instead of its whole path, and a file that is not a PDF is called that.</span></li>
-        <li><strong>About tells you more</strong><span>New in 0.3.6: the licence (MIT), offline with no account and no telemetry, and links to this site and the privacy statement.</span></li>
+        <li><strong>Where each comment belongs</strong><span>Every card in the comment list quotes the words it marks and, on a line-numbered manuscript, gives the lines.</span></li>
+        <li><strong>From the list to the page and back</strong><span>Click a card to bring its comment to the middle of the page, outlined; click a comment on the page to find its card.</span></li>
+        <li><strong>Type a note at once</strong><span>A new sticky note opens for typing in the comment list, and Edit changes any comment later.</span></li>
+        <li><strong>Comments, always there</strong><span>New in 0.3.7: the Comment panel opens on files with long comments (it was pushed off the window), and comments wrap in the list.</span></li>
+        <li><strong>Read a comment where it is</strong><span>New in 0.3.7: point at a highlight or sticky note on the page to see who wrote it and what it says.</span></li>
       </ul>
     </section>
 
@@ -514,7 +514,18 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.7 <span class="tag">Latest</span></h3><time datetime="2026-12-08">8 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.7">Downloads for 0.3.7</a></header>
+        <header><h3>0.3.8 <span class="tag">Latest</span></h3><time datetime="2026-12-09">9 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.8">Downloads for 0.3.8</a></header>
+        <ul>
+          <li>Comment list: each card says where the comment belongs. A highlight, underline or strike-out card quotes the words it marks, and on a line-numbered manuscript the title gives the lines ("Highlight · page 2 · L52").</li>
+          <li>Comment list: a click on a card's title brings that comment to the middle of the page and outlines it; resting the pointer on a card outlines its comment on the page.</li>
+          <li>A click on a comment on the page picks its card in the list (accent border, scrolled into view).</li>
+          <li>Sticky notes: after placing a note, its text box opens in the comment list for typing (an empty note used to be left with no way to fill it). Edit on a card, or a double-click on the comment on the page, changes a comment later.</li>
+          <li>Opening a damaged or incomplete PDF says so plainly, in the app and on the command line.</li>
+          <li>Start screen: the tagline says what Glyphbind is for (read, cite, comment, measure and edit, offline); the workspace box reads "All" instead of a cut-off name.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.7</h3><time datetime="2026-12-08">8 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.7">Downloads for 0.3.7</a></header>
         <ul>
           <li>Comment: the Comment panel opens on files with long comments. (One long comment ran on a single line and pushed the whole panel off the window, so the Comment button seemed to do nothing.) Comments wrap in the list, in the panel and in the sidebar.</li>
           <li>Point at a highlight, sticky note or any other comment on the page to read who wrote it and what it says.</li>
