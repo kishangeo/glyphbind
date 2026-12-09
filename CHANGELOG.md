@@ -5,6 +5,12 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.3.9 - 2026-12-09
+- Scrolling is smoother: the view no longer stalls each time a new page comes into sight. (The whole text of every page scrolled past was read, and so were its citations when the pointer was on the page.)
+- Pages a screen above and below the view are rendered ahead, so they are there when you reach them.
+- The mouse wheel moves the page further per notch (100 points instead of 40), in every scrolling list as well.
+- No white flash when zooming in and out quickly: each page keeps its old image, stretched, until the sharper one is ready. The same after an edit such as adding a highlight.
+
 ## 0.3.8 - 2026-12-09
 - Comment list: each card says where the comment belongs. A highlight, underline or strike-out card quotes the words it marks, and on a line-numbered manuscript the title gives the lines ("Highlight · page 2 · L52").
 - Comment list: a click on a card's title brings that comment to the middle of the page and outlines it; resting the pointer on a card outlines its comment on the page.
