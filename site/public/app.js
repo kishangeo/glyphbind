@@ -79,7 +79,7 @@
     const primary = document.getElementById("primary");
     primary.href = latest(file);
     primary.textContent = label;
-    note.textContent = "Other systems and formats are under Download below.";
+    note.textContent = (os === "android" ? "An APK from GitHub, not Google Play: Android asks once to allow installing it. First version, best on tablets. " : "") + "Other systems and formats are under Download below.";
     // This computer's card comes first, so on a phone it is not screens below the heading.
     const card = document.querySelector('.platform[data-os="' + os + '"]');
     if (card) {
@@ -87,6 +87,22 @@
       card.parentElement.prepend(card);
     }
   });
+
+  // Release notes: the latest three; the older ones behind one button (they were about
+  // 16 phone screens between the features and Download).
+  const older = Array.from(document.querySelectorAll("#releases .release")).slice(3);
+  if (older.length) {
+    older.forEach((a) => (a.hidden = true));
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "btn btn-ghost";
+    more.textContent = "Show " + older.length + " older releases";
+    more.addEventListener("click", () => {
+      older.forEach((a) => (a.hidden = false));
+      more.remove();
+    });
+    document.getElementById("releases").append(more);
+  }
 
   // Version of the latest release (GitHub's public API; the page works without it).
   const version = document.getElementById("version");
