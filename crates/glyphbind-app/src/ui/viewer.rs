@@ -1521,7 +1521,7 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
         }
     }
     // Citations: hovering shows the reference, clicking jumps to it.
-    if tool == ClickTool::SelectText {
+    if tool == ClickTool::SelectText && !app.scrolling {
         app.ensure_citations(ui.ctx());
         if let (Some(refs), Some(pos)) = (app.cites.clone(), ui.ctx().pointer_hover_pos().filter(|p| img.contains(*p))) {
             for spot in app.page_citations(page) {
@@ -1724,7 +1724,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     let px = (app.zoom * ppp).min(max_side / 1584.0);
     // Re-render when the zoom changed a lot; until then old bitmaps are stretched.
     if app.strip_px == 0.0 || px > app.strip_px * 1.25 || px < app.strip_px * 0.6 {
-        app.strip.reset();
+        app.strip.refresh();
         app.strip_px = px;
     }
     app.strip.poll(ui.ctx());
@@ -1811,6 +1811,18 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     let (mut clicked_at, mut drag_done) = (None, None);
     let out = area.show_viewport(ui, |ui, viewport| {
         ui.set_height(total);
+        // Pages a screen above and below are rendered ahead, so they are there when scrolled
+        // to. (Asked for first: the workers take the newest request, the pages in view.)
+        if let Some(s) = snapshot.as_ref() {
+            let ahead = viewport.height().max(400.0);
+            for p in 1..=n {
+                let (y0, h) = (tops[p as usize - 1], sizes[p as usize - 1].1 * app.zoom);
+                let near = |m: f32| y0 + h >= viewport.min.y - m && y0 <= viewport.max.y + m;
+                if near(ahead) && !near(400.0) {
+                    app.strip.get(s, p, px);
+                }
+            }
+        }
         let left = ui.min_rect().left();
         let width = ui.available_width().max(widest + 2.0 * GAP);
         ui.set_width(width);
@@ -1848,6 +1860,10 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     if app.auto_scroll.is_some() && (out.state.clamped_offset().y - app.cont_offset).abs() < 0.01 && app.cont_offset > 0.0 {
         app.auto_scroll = None; // reached the end
         app.status_message = "Reached the end of the document.".into();
+    }
+    app.scrolling = (out.state.clamped_offset().y - app.cont_offset).abs() > 0.5;
+    if app.scrolling {
+        ui.ctx().request_repaint(); // one more frame once it rests, for what waited
     }
     app.cont_offset = out.state.clamped_offset().y;
     app.cont_offset_x = out.state.clamped_offset().x;

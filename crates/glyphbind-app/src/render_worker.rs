@@ -390,6 +390,15 @@ impl ThumbWorker {
         self.textures.clear();
     }
 
+    /// The pages have to be rendered again (an edit, another zoom): each old bitmap stays on
+    /// screen until its replacement lands, so nothing flashes white.
+    pub fn refresh(&mut self) {
+        self.generation += 1;
+        self.pending.clear();
+        self.failed.clear();
+        self.textures.values_mut().for_each(|t| t.1 = 0.0);
+    }
+
     /// Moves finished renders into textures. Call once per frame before `get`.
     pub fn poll(&mut self, ctx: &Context) {
         while let Ok(done) = self.done.try_recv() {

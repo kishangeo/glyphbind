@@ -393,7 +393,7 @@ pub fn toggle_read_aloud(app: &mut GlyphbindApp) {
         app.status_message = "Stopped reading.".into();
         return;
     }
-    let text = app.page_text_preview.clone();
+    let text = app.session.as_ref().map(|s| glyphbind_core::inspect::extract_page_text(&s.document, app.selected_page)).unwrap_or_default();
     if text.trim().is_empty() {
         app.status_message = "This page has no text to read (run OCR on scans first).".into();
         return;
