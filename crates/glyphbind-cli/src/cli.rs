@@ -1032,7 +1032,11 @@ fn open(input: &Path) -> Result<DocumentSession, Box<dyn std::error::Error>> {
     if !input.is_file() {
         return Err(format!("{}: file not found", input.display()).into());
     }
-    DocumentSession::open(input).map_err(|e| format!("{}: {e}", input.display()).into())
+    DocumentSession::open(input).map_err(|e| match e {
+        // These already name the file.
+        glyphbind_core::error::GlyphbindError::InvalidArgument(m) => m.into(),
+        e => format!("{}: {e}", input.display()).into(),
+    })
 }
 
 /// `*` and `?` in file names, expanded here because PowerShell and cmd do not do it.

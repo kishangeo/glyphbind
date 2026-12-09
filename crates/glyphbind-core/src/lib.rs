@@ -134,7 +134,16 @@ impl DocumentSession {
                     }
                     return Err(error::GlyphbindError::PasswordRequired);
                 }
-                return Err(e.into());
+                // Say what is wrong with the file by name, not in the engine's words.
+                use std::io::Read;
+                let mut head = Vec::new();
+                std::fs::File::open(&pb)?.take(1024).read_to_end(&mut head)?;
+                let name = pb.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                return Err(error::GlyphbindError::InvalidArgument(if head.windows(4).any(|w| w == b"%PDF") {
+                    format!("{name} is damaged or incomplete and cannot be opened ({e}).")
+                } else {
+                    format!("{name} is not a PDF file.")
+                }));
             }
         };
         Ok(Self { path: Some(pb), document, dirty: false, protection: None, compact: true, fast_web_view: false })

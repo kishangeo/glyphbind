@@ -1804,3 +1804,81 @@ fn search_results_sit_under_the_search_box() {
     let hit = h.find_text("Page 1", None).expect("result not shown");
     assert!(opts.top() < 250.0 && hit.top() < 400.0, "options at {opts:?}, result at {hit:?}");
 }
+
+/// A sticky note placed without text opens for typing in the comment list, and a comment's
+/// text can be changed afterwards. (A note placed first and typed second stayed empty.)
+#[test]
+fn a_new_sticky_note_is_typed_in_its_card_and_can_be_changed_later() {
+    let mut h = Harness::new();
+    let path = h.open_paper("n.pdf", &["Ringwoodite forms polycrystalline aggregates"]);
+    h.app.edit(|d| glyphbind_core::annotations::add_note(d, 1, 0.5, 0.5, "", "K").map(|_| String::new()));
+    h.app.start_comment_edit(1, None);
+    assert_eq!(h.app.tool, Tool::Comment);
+    for _ in 0..6 {
+        h.frame();
+    }
+    let right = Some(Rect::from_min_max(egui::pos2(900.0, 100.0), egui::pos2(1400.0, 900.0)));
+    h.app.edit_comment.as_mut().expect("the note's text box is open").2 = "Check the Raman band".into();
+    h.click_text("Save", right);
+    h.frame();
+    assert_eq!(h.app.annotations[0].contents, "Check the Raman band");
+    assert!(h.app.edit_comment.is_none());
+    // Later: Edit on the card opens the same box with the text in it; Cancel leaves it alone.
+    h.click_text("Edit", right);
+    h.frame();
+    assert_eq!(h.app.edit_comment.as_ref().map(|e| e.2.as_str()), Some("Check the Raman band"));
+    h.click_text("Cancel", right);
+    h.frame();
+    assert_eq!(h.app.annotations[0].contents, "Check the Raman band");
+    // A file that is not a PDF, and a PDF cut short, are named plainly.
+    let txt = h.dir.join("notes.txt");
+    std::fs::write(&txt, "not a pdf").unwrap();
+    assert_eq!(glyphbind_core::DocumentSession::open(&txt).err().map(|e| e.to_string()).as_deref(), Some("notes.txt is not a PDF file."));
+    let cut = h.dir.join("cut.pdf");
+    std::fs::write(&cut, &std::fs::read(&path).unwrap()[..200]).unwrap();
+    let e = glyphbind_core::DocumentSession::open(&cut).err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(e.starts_with("cut.pdf is damaged or incomplete"), "{e}");
+}
+
+/// A comment's card says where it belongs (the words it marks) and takes you there: its title
+/// brings the comment to the middle of the page view and outlines it; a click on the comment
+/// on the page picks its card.
+#[test]
+fn a_comment_card_quotes_its_words_and_shows_the_comment_on_the_page() {
+    let mut h = Harness::new();
+    h.open_paper("q.pdf", &["Ringwoodite forms polycrystalline aggregates", "and more words on a second line here"]);
+    h.app.edit(|d| {
+        let g = glyphbind_core::text::page_glyphs(d, 1)?;
+        let lines = glyphbind_core::text::glyph_lines(&g);
+        let b = lines[0].iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, g| [a[0].min(g.bbox[0]), a[1].min(g.bbox[1]), a[2].max(g.bbox[2]), a[3].max(g.bbox[3])]);
+        glyphbind_core::annotations::add_text_markup(d, 1, &[b], glyphbind_core::annotations::TextMarkup::Highlight, [1.0, 0.9, 0.2], "Check against the Raman map", "K").map(|_| String::new())
+    });
+    h.app.show_left = true;
+    h.app.left_tab = crate::state::LeftTab::Comments;
+    for _ in 0..8 {
+        h.frame();
+    }
+    let a = h.app.annotations[0].clone();
+    assert!(!a.quads.is_empty());
+    assert!(h.find_text("\u{201c}Ringwoodite forms", None).is_some(), "the marked words are not on the card: {:?}", h.app.comment_where);
+    h.click_text("Highlight \u{b7} page 1", None);
+    assert_eq!(h.app.comment_focus.map(|f| (f.0, f.1)), Some((1, a.index)));
+    assert_eq!(h.app.cite_flash.map(|f| (f.0, f.1)), Some((1, a.rect)));
+    for _ in 0..3 {
+        h.frame();
+    }
+    assert!(h.app.jump_to.is_none(), "the page view did not take the jump");
+    // On the page: a click on the highlight picks its card.
+    h.app.comment_focus = None;
+    let (from, to) = h.line_ends(0);
+    h.click(Pos2::new((from.x + to.x) / 2.0, (from.y + to.y) / 2.0));
+    h.frame();
+    assert_eq!(h.app.comment_focus.map(|f| (f.0, f.1)), Some((1, a.index)));
+    // Continuous scrolling takes the jump as well.
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    h.frame();
+    h.app.show_comment(1, a.index);
+    h.frame();
+    h.frame();
+    assert!(h.app.jump_to.is_none());
+}
