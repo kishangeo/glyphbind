@@ -1,0 +1,35 @@
+{
+ "lib_build_s": "88",
+ "lib_update_s": "1.2",
+ "lib_size_mb": "17.7",
+ "lib_query_med_ms": "623",
+ "lib_query_max_ms": "1419",
+ "lib_n_queries": 10,
+ "lib_start_ms": "202",
+ "lib_query_times_ms": {
+  "ringwoodite": 624,
+  "shock melt vein": 660,
+  "\"high-pressure polymorph\"": 612,
+  "bridgmanite raman": 622,
+  "ringwoodite 20-25 GPa": 701,
+  "majorite year:2010-2020": 1419,
+  "wadsleyite olivine transformation kinetics": 642,
+  "\"back-scattered electron\"": 574,
+  "zzzznotaword": 577,
+  "jadeite": 608
+ },
+ "lib_output_lines": {
+  "ringwoodite": 100,
+  "shock melt vein": 100,
+  "\"high-pressure polymorph\"": 100,
+  "bridgmanite raman": 100,
+  "ringwoodite 20-25 GPa": 100,
+  "majorite year:2010-2020": 100,
+  "wadsleyite olivine transformation kinetics": 100,
+  "\"back-scattered electron\"": 100,
+  "zzzznotaword": 0,
+  "jadeite": 100
+ },
+ "lib_files_text": 630,
+ "lib_pages": "9,208"
+}

@@ -1,0 +1,19 @@
+{
+ "core_files": "70",
+ "app_files": "30",
+ "cli_files": "3",
+ "core_loc": "31,942",
+ "app_loc": "19,236",
+ "cli_loc": "2,686",
+ "core_tests_loc": "559",
+ "total_files": "109",
+ "total_loc": "54,461",
+ "uitest_loc": "1,840",
+ "ui_tests": "57",
+ "core_unit_tests": "216",
+ "core_integration_tests": "16",
+ "n_releases": "20",
+ "dup_groups": 79,
+ "dup_identical": 7,
+ "dup_files": 166
+}
