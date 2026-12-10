@@ -57,9 +57,18 @@ pub struct Glyph {
     pub font: Option<ObjectId>,
     pub code: Vec<u8>,
     pub width: f64,
+    /// A space character comes right before this glyph in the file.
+    pub space_before: bool,
 }
 
 impl Glyph {
+    /// A word starts at this glyph, `gap` after the previous glyph on its line: a visible gap,
+    /// or any gap at all where the file itself has a space (justified lines set tight have
+    /// word gaps under 0.2 em).
+    pub fn starts_word(&self, gap: f64) -> bool {
+        gap > self.size * 0.2 || (self.space_before && gap > self.size * 0.05)
+    }
+
     fn center(&self) -> (f64, f64) {
         ((self.bbox[0] + self.bbox[2]) / 2.0, (self.bbox[1] + self.bbox[3]) / 2.0)
     }
@@ -122,6 +131,74 @@ pub(crate) fn glyph_name_to_text(name: &[u8]) -> Option<String> {
     Some(s.to_string())
 }
 
+/// A font's /ToUnicode map, read leniently: every bfchar and bfrange entry in the stream,
+/// whatever surrounds them. lopdf parses these maps strictly, rejects many that real files
+/// carry (printer drivers, old distillers) and then answers with StandardEncoding.
+// ponytail: keyed by code value alone; key by (length, value) if a file mixes 1- and 2-byte codes.
+fn to_unicode_map(data: &[u8]) -> HashMap<u32, String> {
+    fn utf16(b: &[u8], add: u32) -> String {
+        let mut u: Vec<u16> = b.chunks(2).map(|c| c.iter().fold(0u16, |v, x| (v << 8) | *x as u16)).collect();
+        if let Some(last) = u.last_mut() {
+            *last = last.wrapping_add(add as u16);
+        }
+        String::from_utf16_lossy(&u)
+    }
+    let code = |b: &[u8]| b.iter().fold(0u32, |v, x| (v << 8) | *x as u32);
+    let mut map = HashMap::new();
+    // mode: 0 outside, 1 in a bfchar section, 2 in a bfrange section.
+    let (mut mode, mut hexes, mut in_array) = (0u8, Vec::<Vec<u8>>::new(), false);
+    let mut i = 0;
+    while i < data.len() {
+        match data[i] {
+            b'<' if mode != 0 => {
+                let end = data[i..].iter().position(|b| *b == b'>').map_or(data.len(), |p| i + p);
+                let digits: Vec<u8> = data[i + 1..end].iter().filter_map(|b| (*b as char).to_digit(16).map(|d| d as u8)).collect();
+                hexes.push(digits.chunks(2).map(|p| (p[0] << 4) | p.get(1).copied().unwrap_or(0)).collect());
+                i = end + 1;
+                if mode == 1 && hexes.len() == 2 {
+                    map.insert(code(&hexes[0]), utf16(&hexes[1], 0));
+                    hexes.clear();
+                } else if mode == 2 && !in_array && hexes.len() == 3 {
+                    let lo = code(&hexes[0]);
+                    for c in lo..=code(&hexes[1]).min(lo.saturating_add(65_535)) {
+                        map.insert(c, utf16(&hexes[2], c - lo));
+                    }
+                    hexes.clear();
+                }
+            }
+            b'[' if mode == 2 && hexes.len() == 2 => {
+                in_array = true;
+                i += 1;
+            }
+            b']' if in_array => {
+                let lo = code(&hexes[0]);
+                for (k, dst) in hexes[2..].iter().enumerate() {
+                    map.insert(lo + k as u32, utf16(dst, 0));
+                }
+                hexes.clear();
+                in_array = false;
+                i += 1;
+            }
+            b if b.is_ascii_alphabetic() => {
+                let end = data[i..].iter().position(|b| !b.is_ascii_alphabetic()).map_or(data.len(), |p| i + p);
+                mode = match &data[i..end] {
+                    b"beginbfchar" => 1,
+                    b"beginbfrange" => 2,
+                    b"endbfchar" | b"endbfrange" => 0,
+                    _ => mode,
+                };
+                if matches!(&data[i..end], b"beginbfchar" | b"beginbfrange" | b"endbfchar" | b"endbfrange") {
+                    hexes.clear();
+                    in_array = false;
+                }
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    map
+}
+
 /// A run of glyphs on one line.
 #[derive(Debug, Clone)]
 pub struct TextLine {
@@ -142,6 +219,11 @@ struct Font<'a> {
     /// Glyph names from a simple font's /Differences, for codes its ToUnicode map
     /// leaves empty (publishers' fonts often do this for ligatures such as "fi").
     names: HashMap<u8, Vec<u8>>,
+    /// The font's /ToUnicode map, by code.
+    unicode: HashMap<u32, String>,
+    /// lopdf gave up on the /Differences (one glyph name it does not know is enough) and
+    /// answered with StandardEncoding: the names are read here instead.
+    differences_lost: bool,
 }
 
 impl Font<'_> {
@@ -150,12 +232,21 @@ impl Font<'_> {
     }
 
     fn decode(&self, bytes: &[u8]) -> String {
+        let blank = |s: &str| s.is_empty() || s.chars().all(|c| c.is_control() || c == '\u{fffd}');
+        // The font's own ToUnicode map comes first (ISO 32000-2, 9.10.2).
+        if let Some(s) = self.unicode.get(&bytes.iter().fold(0u32, |c, b| (c << 8) | *b as u32)).filter(|s| !blank(s)) {
+            return s.clone();
+        }
+        if self.differences_lost {
+            if let Some(s) = bytes.first().and_then(|b| self.names.get(b)).and_then(|n| glyph_name_to_text(n)) {
+                return s;
+            }
+        }
         let s = match &self.encoding {
             Some(e) => e.bytes_to_string(bytes).unwrap_or_default(),
             None => bytes.iter().map(|b| *b as char).collect(),
         };
-        let unknown = s.is_empty() || s.chars().all(|c| c.is_control() || c == '\u{fffd}');
-        if !unknown || self.two_byte {
+        if !blank(&s) || self.two_byte {
             return s;
         }
         // Fall back to the glyph names, then to WinAnsi.
@@ -260,7 +351,16 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
             }
         }
     }
-    Font { two_byte, widths, default_width, scale, encoding: dict.get_font_encoding(doc).ok(), id: None, names }
+    let unicode = dict
+        .get(b"ToUnicode")
+        .ok()
+        .and_then(|o| deref(doc, o).as_stream().ok())
+        .and_then(|s| s.get_plain_content_with_limit(16 << 20).ok())
+        .map(|d| to_unicode_map(&d))
+        .unwrap_or_default();
+    let encoding = dict.get_font_encoding(doc).ok();
+    let differences_lost = !names.is_empty() && matches!(encoding, Some(Encoding::OneByteEncoding(_)));
+    Font { two_byte, widths, default_width, scale, encoding, id: None, names, unicode, differences_lost }
 }
 
 #[derive(Clone)]
@@ -510,7 +610,7 @@ impl<'a> Walker<'a, '_> {
                             kept.extend_from_slice(code_bytes);
                             let len = (trm[0] * trm[0] + trm[1] * trm[1]).sqrt().max(1e-9);
                             let dir = if fs * st.th < 0.0 { (-trm[0] / len, -trm[1] / len) } else { (trm[0] / len, trm[1] / len) };
-                            self.glyphs.push(Glyph { text, bbox: bb, size: scale, dir, op: self.top, font: font.and_then(|f| f.id), code: code_bytes.to_vec(), width: w0 });
+                            self.glyphs.push(Glyph { text, bbox: bb, size: scale, dir, op: self.top, font: font.and_then(|f| f.id), code: code_bytes.to_vec(), width: w0, space_before: false });
                         }
                         *tm = mul(&[1.0, 0.0, 0.0, 1.0, tx, 0.0], tm);
                     }
@@ -598,6 +698,11 @@ pub fn page_glyphs(doc: &Document, page: u32) -> Result<Vec<Glyph>> {
     let (ops, res) = page_ops(doc, id)?;
     let mut w = Walker { doc, glyphs: Vec::new(), redact: None, forms: Vec::new(), images: Vec::new(), top: 0 };
     w.run(ops, &res, IDENTITY, 0);
+    let mut space = false;
+    for g in &mut w.glyphs {
+        g.space_before = space;
+        space = g.text.trim().is_empty();
+    }
     Ok(w.glyphs)
 }
 
@@ -684,7 +789,7 @@ fn make_line(gs: &[&Glyph], f: &Frame) -> TextLine {
     let mut prev: Option<&Glyph> = None;
     for g in gs {
         if let Some(p) = prev {
-            if f.span(g).0 - f.span(p).1 > g.size * 0.2 && !text.ends_with(' ') && !g.text.starts_with(' ') {
+            if g.starts_word(f.span(g).0 - f.span(p).1) && !text.ends_with(' ') && !g.text.starts_with(' ') {
                 text.push(' ');
             }
         }
@@ -836,7 +941,10 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
     // The fewest crossings, and the most column-width splits.
     let mut best: Option<(usize, f64)> = None;
     let mut best_split: Option<(usize, f64)> = None;
-    if width > 0.0 {
+    // One point per step on any real page; a damaged file can put a glyph at 1e15, and a
+    // scan of that width in points would never end.
+    if width > 0.0 && width.is_finite() {
+        let step = (width / 4000.0).max(1.0);
         let mut x = lo + width * 0.3;
         while x <= lo + width * 0.7 {
             let n = lines.iter().filter(|l| crosses(x, l)).count();
@@ -847,7 +955,7 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
             if best_split.is_none_or(|(bs, _)| s > bs) {
                 best_split = Some((s, x));
             }
-            x += 1.0;
+            x += step;
         }
     }
     let sides = |x: f64| {
@@ -910,13 +1018,14 @@ fn sidebar_apart<'g>(lines: &[Vec<&'g Glyph>], f: &Frame, lo: f64, width: f64) -
         !crosses(x, l) && !p.is_empty() && !q.is_empty() && (narrow(&p) && !q.windows(2).any(gap) || narrow(&q) && !p.windows(2).any(gap))
     };
     let mut best: Option<(usize, f64)> = None;
+    let step = (width / 4000.0).max(1.0);
     let mut x = lo + 0.1 * width;
     while x < lo + 0.9 * width {
         let n = lines.iter().filter(|l| both(x, l)).count();
         if n >= 3 && best.is_none_or(|(bn, _)| n > bn) {
             best = Some((n, x));
         }
-        x += 1.0;
+        x += step;
     }
     let (_, sx) = best?;
     let mut out = Vec::new();
@@ -1315,6 +1424,48 @@ mod tests {
         assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Secret olivine", "Public data"]);
         assert_eq!(find_on_page(&g, "OLIVINE").len(), 1);
         assert_eq!(find_on_page(&g, "public data").len(), 1);
+    }
+
+    #[test]
+    fn tounicode_maps_are_read_leniently() {
+        // Sections on one line, a range with an array, a pair of surrogates, text around them.
+        let m = to_unicode_map(b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /x def\n1 begincodespacerange <01> <5b> endcodespacerange\n2 beginbfrange\n<01> <02> <0041>\n<10> <11> [<0066 0069> <D835 DC00>]\nendbfrange 1 beginbfchar <0003> <0020> endbfchar endcmap");
+        assert_eq!((m[&1].as_str(), m[&2].as_str(), m[&0x10].as_str(), m[&0x11].as_str(), m[&3].as_str()), ("A", "B", "fi", "\u{1D400}", " "));
+    }
+
+    #[test]
+    fn tounicode_and_glyph_names_win_over_a_lost_encoding() {
+        // One glyph name lopdf does not know (/C223) costs it the whole /Differences.
+        let mut d = doc();
+        let cmap = d.add_object(Stream::new(dictionary! {}, b"1 beginbfchar <01> <0066> endbfchar".to_vec()));
+        let font = d.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "ToUnicode" => cmap,
+            "Encoding" => dictionary! { "Type" => "Encoding", "Differences" => vec![1.into(), "C223".into(), "r".into(), "o".into(), "m".into()] },
+        });
+        let f = load_font(&d, d.get_dictionary(font).unwrap());
+        assert_eq!([1u8, 2, 3, 4].iter().map(|b| f.decode(&[*b])).collect::<String>(), "from");
+    }
+
+    #[test]
+    fn a_glyph_far_off_the_page_does_not_stall_the_column_scan() {
+        // From a damaged paper: one coordinate of 1e15 made the search for the gutter run
+        // for ever (it stepped across the text width one point at a time).
+        let mut d = doc();
+        let c = d.add_object(Stream::new(dictionary! {}, b"BT /F1 20 Tf 100 700 Td (near) Tj 1000000000000000 0 Td (far) Tj ET".to_vec()));
+        let page = d.page_iter().next().unwrap();
+        d.get_dictionary_mut(page).unwrap().set("Contents", c);
+        assert!(page_text(&d, 1).contains("near"));
+    }
+
+    #[test]
+    fn a_tight_justified_line_keeps_its_spaces() {
+        // Word spacing of -2.4 pt at 20 pt leaves a word gap of 0.16 em: under the visible-gap
+        // limit, but the file has a space there.
+        let mut d = doc();
+        let c = d.add_object(Stream::new(dictionary! {}, b"BT /F1 20 Tf -2.4 Tw 100 700 Td (site population and the unit) Tj ET".to_vec()));
+        let page = d.page_iter().next().unwrap();
+        d.get_dictionary_mut(page).unwrap().set("Contents", c);
+        assert_eq!(page_text(&d, 1).trim(), "site population and the unit");
     }
 
     #[test]

@@ -259,7 +259,7 @@ fn table_rows(doc: &Document, page: u32) -> Vec<Vec<String>> {
                 let gap = g.bbox[0] - p.bbox[2];
                 if gap > g.size * 1.5 {
                     cells.push(std::mem::take(&mut cur));
-                } else if gap > g.size * 0.2 {
+                } else if g.starts_word(gap) {
                     cur.push(' ');
                 }
             }
