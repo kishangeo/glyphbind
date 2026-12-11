@@ -1162,7 +1162,9 @@ compare-papers *.pdf --model llama3.1 --columns "Sample; Pressure (GPa)" --markd
 ### 19.2 macOS
 
 Open the `.dmg` and drag Glyphbind into Applications. It runs on Apple Silicon and Intel Macs
-(macOS 11 or newer). If macOS says the app cannot be checked, right-click it → **Open** once.
+(macOS 11 or newer). The app is not yet signed with an Apple
+developer certificate, so macOS stops the first start: open it once, then choose **Open Anyway**
+under System Settings → Privacy & Security (macOS 14 or older: right-click the app → **Open**).
 Open PDFs with File → Open or by dragging them onto the window: a PDF double-clicked in Finder,
 and a `glyphbind://` link, start Glyphbind but do not open the file yet (the window library it
 uses does not receive Finder's "open this file" message). The command-line tool is inside the app:
