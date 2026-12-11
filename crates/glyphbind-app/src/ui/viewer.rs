@@ -1313,6 +1313,8 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
                 match glyphbind_core::measure::parse_length(&app.calib_text).and_then(|(v, u)| glyphbind_core::measure::Scale::from_bar(d, v, &u)) {
                     Some(s) => {
                         app.status_message = format!("Page {page} calibrated: {} = {} pt, so 1 pt = {} {}. Now measure.", app.calib_text.trim(), glyphbind_core::measure::fmt(d), glyphbind_core::measure::fmt(s.units_per_pt), s.unit);
+                        // A scale set by hand is for the whole page.
+                        app.picture_scales.retain(|(p, _)| *p != page);
                         app.calibrations.insert(page, s);
                         app.click_tool = ClickTool::Measure;
                     }
@@ -1323,6 +1325,9 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
             let m = crate::state::Measurement { page, points: vec![from, to], area: false, size_pt: d, perimeter_pt: 0.0 };
             let (v, unit, _) = app.measured(&m);
             app.status_message = format!("Length #{}: {} {unit}", app.measurements.len() + 1, glyphbind_core::measure::fmt(v));
+            if app.calibrations.contains_key(&page) && app.scale_for(&m).is_none() {
+                app.status_message += " ⚠ Outside the picture the scale was read from: in millimetres of the page. Use this picture's own bar first.";
+            }
             app.measurements.push(m);
         }
         _ => {}
@@ -1592,6 +1597,8 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
                     app.cite_back_y = app.cont_offset;
                     app.cite_flash = Some((target.page, target.bbox, std::time::Instant::now()));
                     app.select_page(target.page);
+                    // The reference itself into view, not the top of its page.
+                    app.jump_to = Some((target.page, target.bbox));
                     return;
                 }
                 break;

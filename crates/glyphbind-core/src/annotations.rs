@@ -625,7 +625,8 @@ pub fn add_free_text(doc: &mut Document, page: u32, fx: f64, fy: f64, text: &str
     let rect = [x, y - h, x + w, y];
     // Text in a light colour (the default highlighter yellow) cannot be read on paper: black then.
     let [r, g, b] = if 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2] > 0.6 { [0.0; 3] } else { color };
-    let mut ap = format!("BT /Helv {size:.2} Tf {r} {g} {b} rg {:.2} TL 3 {:.2} Td ", size * 1.2, h - 2.0 - size * 0.9);
+    // On white paper of its own: placed over a paragraph, the text could not be read.
+    let mut ap = format!("1 1 1 rg 0 0 {w:.2} {h:.2} re f BT /Helv {size:.2} Tf {r} {g} {b} rg {:.2} TL 3 {:.2} Td ", size * 1.2, h - 2.0 - size * 0.9);
     for (i, l) in lines.iter().enumerate() {
         if i > 0 {
             ap.push_str("T* ");

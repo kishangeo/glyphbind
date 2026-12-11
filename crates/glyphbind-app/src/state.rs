@@ -357,6 +357,7 @@ pub struct Tab {
     sig_status: Vec<glyphbind_core::sign::SignatureStatus>,
     measurements: Vec<Measurement>,
     calibrations: std::collections::HashMap<u32, glyphbind_core::measure::Scale>,
+    picture_scales: Vec<(u32, glyphbind_core::measure::Scale)>,
     ref_doi: String,
     ref_query: String,
     ref_work: Option<glyphbind_core::reference::Work>,
@@ -397,6 +398,14 @@ pub struct Measurement {
 }
 
 impl GlyphbindApp {
+    /// The scale that holds for a measurement: its page's, unless that was read from a
+    /// picture's bar and the measurement leaves that picture.
+    pub fn scale_for(&self, m: &Measurement) -> Option<&glyphbind_core::measure::Scale> {
+        let user: Vec<(f64, f64)> = self.session.as_ref().map(|s| m.points.iter().filter_map(|p| glyphbind_core::stamp::page_frac_to_user(&s.document, m.page, p.0, p.1).ok()).collect()).unwrap_or_default();
+        // The newest scale of a picture the measurement lies in, else the page's.
+        self.picture_scales.iter().rev().find(|(p, s)| *p == m.page && s.covers(&user)).map(|(_, s)| s).or_else(|| self.calibrations.get(&m.page).filter(|s| s.covers(&user)))
+    }
+
     /// A measurement's value and unit, using its page's scale (else millimetres of the page).
     pub fn measured(&self, m: &Measurement) -> (f64, String, bool) {
         // On a geo-registered map: distances and areas on the Earth.
@@ -413,7 +422,7 @@ impl GlyphbindApp {
                 };
             }
         }
-        match self.calibrations.get(&m.page) {
+        match self.scale_for(m) {
             Some(s) if m.area => (s.area(m.size_pt), format!("{}²", s.unit), true),
             Some(s) => (s.length(m.size_pt), s.unit.clone(), true),
             None if m.area => (m.size_pt * (25.4 / 72.0f64).powi(2), "mm²".into(), false),
@@ -696,6 +705,8 @@ pub struct GlyphbindApp {
     pub poly_points: Vec<(f64, f64)>,
     /// Scale per page, from a scale bar (e.g. on an SEM image).
     pub calibrations: std::collections::HashMap<u32, glyphbind_core::measure::Scale>,
+    /// Scales read from pictures' own bars (page, scale): a page can hold several pictures.
+    pub picture_scales: Vec<(u32, glyphbind_core::measure::Scale)>,
     /// The scale bar's label, e.g. "50 µm".
     pub calib_text: String,
     /// Scale bars found on a page: (page, bar, the value as shown for checking).
@@ -1183,6 +1194,7 @@ impl GlyphbindApp {
             image_sel: None,
             poly_points: Vec::new(),
             calibrations: Default::default(),
+            picture_scales: Vec::new(),
             calib_text: "50 µm".into(),
             scale_bars: Vec::new(),
             measurements: Vec::new(),
@@ -1751,6 +1763,7 @@ impl GlyphbindApp {
             sig_status: std::mem::take(&mut self.sig_status),
             measurements: std::mem::take(&mut self.measurements),
             calibrations: std::mem::take(&mut self.calibrations),
+            picture_scales: std::mem::take(&mut self.picture_scales),
             ref_doi: std::mem::take(&mut self.ref_doi),
             ref_query: std::mem::take(&mut self.ref_query),
             ref_work: self.ref_work.take(),
@@ -1779,6 +1792,7 @@ impl GlyphbindApp {
         self.sig_status = t.sig_status;
         self.measurements = t.measurements;
         self.calibrations = t.calibrations;
+        self.picture_scales = t.picture_scales;
         self.scale_bars.clear();
         self.ref_doi = t.ref_doi;
         self.ref_query = t.ref_query;
@@ -1953,6 +1967,7 @@ impl GlyphbindApp {
         self.protection = Protection::default();
         self.page_view.clear(); // never show the previous file's page
         self.calibrations.clear();
+        self.picture_scales.clear();
         self.scale_bars.clear();
         self.measurements.clear();
         self.ref_work = None;

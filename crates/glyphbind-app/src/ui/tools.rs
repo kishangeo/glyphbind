@@ -103,7 +103,12 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
             ui.add_space(20.0);
         });
         // The panel widens to fit its widest row, as far as its cap; past that the row scrolls.
-        ui.set_min_width((rows.content_size.x + 6.0).min(max_w - 20.0));
+        // Not while a tool is being used on the page: at Fit width a wider panel makes the page
+        // smaller, and the spot aimed at moved between two measurements. It widens once the
+        // tool is put down.
+        if click_tool == ClickTool::None {
+            ui.set_min_width((rows.content_size.x + 6.0).min(max_w - 20.0));
+        }
     });
     // Narrow screens: a tool that works on the page (sticky note, highlight, measure…) was
     // chosen: show the page to use it on.
@@ -2945,17 +2950,27 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     if let Some(i) = use_bar {
         let (p, b, text) = app.scale_bars[i].clone();
         if let Some(s) = parse_length(&text).and_then(|(v, u)| glyphbind_core::measure::Scale::from_bar(b.length_pt, v, &u)) {
-            app.status_message = format!("Page {p} calibrated from its scale bar: {} = {} pt, so 1 pt = {} {}.", text.trim(), fmt(b.length_pt), fmt(s.units_per_pt), s.unit);
+            // The typed value may differ from the one read; the picture is the bar's.
+            let s = glyphbind_core::measure::Scale { within: b.scale.within, ..s };
+            let whose = if s.within.is_some() { "The bar's picture" } else { "Page" };
+            app.status_message = format!("{whose} on page {p} calibrated: {} = {} pt, so 1 pt = {} {}.", text.trim(), fmt(b.length_pt), fmt(s.units_per_pt), s.unit);
             app.calib_text = text.trim().to_string();
+            if s.within.is_some() {
+                app.picture_scales.retain(|(q, o)| !(*q == p && o.within == s.within));
+                app.picture_scales.push((p, s.clone()));
+            }
             app.calibrations.insert(p, s);
             app.click_tool = ClickTool::Measure;
         }
     }
     match app.calibrations.get(&page).cloned() {
         Some(s) => {
-            ui.label(RichText::new(format!("Page {page}: 1 pt = {} {}", fmt(s.units_per_pt), s.unit)).color(theme::OK));
+            let whose = if s.within.is_some() { " (the bar's picture only)" } else { "" };
+            ui.label(RichText::new(format!("Page {page}{whose}: 1 pt = {} {}", fmt(s.units_per_pt), s.unit)).color(theme::OK));
             ui.horizontal(|ui| {
                 if ui.small_button("Use on all pages").on_hover_text("When every image has the same magnification").clicked() {
+                    let s = glyphbind_core::measure::Scale { within: None, ..s.clone() };
+                    app.picture_scales.clear();
                     for p in 1..=app.page_count() {
                         app.calibrations.insert(p, s.clone());
                     }
@@ -2963,6 +2978,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 }
                 if ui.small_button("Remove scale").on_hover_text("Measure in millimetres of the page again").clicked() {
                     app.calibrations.remove(&page);
+                    app.picture_scales.retain(|(p, _)| *p != page);
                 }
             });
         }
@@ -3016,7 +3032,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if ui.button("📋 Copy as CSV").on_hover_text("Paste into Excel or Origin").clicked() {
             let mut csv = String::from("number,page,type,value,unit,equivalent_diameter,perimeter\n");
             for ((n, p, area, v, unit, d), m) in rows.iter().zip(&app.measurements) {
-                let perim = if *area { app.calibrations.get(p).map_or(m.perimeter_pt * 25.4 / 72.0, |s| s.length(m.perimeter_pt)) } else { 0.0 };
+                let perim = if *area { app.scale_for(m).map_or(m.perimeter_pt * 25.4 / 72.0, |s| s.length(m.perimeter_pt)) } else { 0.0 };
                 let (d, perim) = if *area { (d.to_string(), perim.to_string()) } else { (String::new(), String::new()) };
                 csv.push_str(&format!("{n},{p},{},{v},{unit},{d},{perim}\n", if *area { "area" } else { "length" }));
             }

@@ -31,6 +31,7 @@ pub struct ScaleBar {
     pub from_image: bool,
 }
 
+
 /// A label candidate: value, unit, text and box in pixels `[x0, y0, x1, y1]` (y down).
 struct Label {
     value: f64,
@@ -79,7 +80,7 @@ fn parse_ocr_length(text: &str) -> Option<(f64, String)> {
     // "rn" is a misread "m".
     let unit = unit.trim().to_lowercase().replace("rn", "m");
     let unit = match unit.as_str() {
-        "pm" | "jm" | "ym" | "um" | "jum" | "pum" | "µm" | "μm" | "hm" => "µm".to_string(),
+        "pm" | "jm" | "ym" | "um" | "wm" | "jum" | "pum" | "µm" | "μm" | "hm" => "µm".to_string(),
         "a" => return None, // a stray "A" (panel letter) is not Ångström
         // A microscope's data bar never prints metres: the µ was lost.
         "m" if slashed => "µm".to_string(),
@@ -381,7 +382,10 @@ pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tes
     let add = |l: Label, b: Bar, found: &mut Vec<(Label, Bar)>| found.push((l, b));
     let same = |a: &Bar, b: &Bar| a.x0.abs_diff(b.x0) <= 2 && a.x1.abs_diff(b.x1) <= 2 && a.y0.abs_diff(b.y0) <= 3;
     for l in labels {
-        if let Some(b) = bar_for(&img, &l, region_of(&l), &text_boxes) {
+        // A label typeset on the picture's edge can have its bar drawn just outside the picture.
+        let (r, pad) = (region_of(&l), if l.from_image { 0.0 } else { 2.0 * (l.bbox[3] - l.bbox[1]) });
+        let r = [(r[0] - pad).max(0.0), (r[1] - pad).max(0.0), (r[2] + pad).min(w), (r[3] + pad).min(h)];
+        if let Some(b) = bar_for(&img, &l, r, &text_boxes) {
             add(l, b, &mut found);
         }
     }
@@ -389,6 +393,9 @@ pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tes
     // figures misread digits: "50" came out as "90") and around other bar-like strokes
     // whose label was not read at all. Only these enlarged readings give the value.
     if let Some(t) = tesseract {
+        // Each crop is read on its own, so all crops of the page are collected first and read
+        // on several threads (a figure page took a minute with one Tesseract run after another).
+        let mut jobs: Vec<([f64; 4], Bar, Option<[f64; 4]>)> = Vec::new();
         for r in &regions {
             let win = [r[0].max(0.0) as u32, r[1].max(0.0) as u32, (r[2] as u32).min(img.width), (r[3] as u32).min(img.height)];
             let mut cands = bars_in(&img, win, 12, 24, ((r[2] - r[0]) * 0.5) as u32);
@@ -404,7 +411,11 @@ pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tes
                     located.push((*b, Some(l.bbox)));
                 }
             }
-            for (b, label) in located.into_iter().chain(cands.into_iter().map(|b| (b, None))).take(12) {
+            jobs.extend(located.into_iter().chain(cands.into_iter().map(|b| (b, None))).take(12).map(|(b, l)| (*r, b, l)));
+        }
+        let read = |&(r, b, label): &([f64; 4], Bar, Option<[f64; 4]>)| -> Vec<(Label, Bar)> {
+            let mut found: Vec<(Label, Bar)> = Vec::new();
+            {
                 let crop = match label {
                     Some(lb) => {
                         let pad = 0.6 * (lb[3] - lb[1]);
@@ -433,8 +444,10 @@ pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tes
                         crop = half;
                         Some(lb)
                     })
+                    // ... or the crop as it is (see the data-bar note below).
+                    .or_else(|| ocr_labels(&img, crop, t, 1, None, false).first().map(|l| l.bbox))
                 });
-                let Some(lb) = label else { continue };
+                let Some(lb) = label else { return found };
                 let z = (40.0 / (lb[3] - lb[1]).max(1.0)).round().clamp(1.0, 4.0) as u32;
                 // Thickened strokes only when the plain readings did not agree twice (dot-matrix fonts).
                 let before = found.len();
@@ -452,12 +465,43 @@ pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tes
                         let gap_y = (l.bbox[1] - b.y1 as f64).max(b.y0 as f64 - l.bbox[3]).max(0.0);
                         let gap_x = (l.bbox[0] - b.x1 as f64).max(b.x0 as f64 - l.bbox[2]).max(0.0);
                         if gap_y < 3.0 * lh && gap_x < 3.0 * lh && (b.x1 - b.x0) as f64 >= 0.5 * (l.bbox[2] - l.bbox[0]) {
-                            add(l, b, &mut found);
+                            found.push((l, b));
                         }
                     }
                 }
+                // A microscope's data bar (small light text in a dark strip) reads badly once
+                // filtered by colour: "100 µm" came out as "100 cm", "10 µm" as "10 nm". When the
+                // readings do not settle it, the label alone is read as it is, at two sizes, both
+                // ways round. Three of those must agree, with each other and with the number read
+                // before: this settles a unit, it never overrules a number.
+                let same = |a: &Label, b: &Label| (a.value, &a.unit) == (b.value, &b.unit);
+                let settled = found.len() >= 2 && found.iter().all(|(l, _)| same(l, &found[0].0));
+                let number = found.first().map(|(l, _)| l.value);
+                if !settled && found.iter().all(|(l, _)| Some(l.value) == number) {
+                    let pad = 0.6 * (lb[3] - lb[1]);
+                    let alone = [(lb[0] - pad).max(r[0]), (lb[1] - pad).max(r[1]), (lb[2] + pad).min(r[2]), (lb[3] + pad).min(r[3])];
+                    let plain: Vec<Label> = [1, 2].into_iter().flat_map(|zoom| ocr_labels(&img, alone, t, zoom, None, false)).collect();
+                    if plain.len() >= 3 && plain.iter().all(|l| same(l, &plain[0])) && number.is_none_or(|n| n == plain[0].value) {
+                        found = plain.into_iter().map(|l| (l, b)).collect();
+                    }
+                }
             }
-        }
+            found
+        };
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 6).min(jobs.len().max(1));
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let done: std::sync::Mutex<Vec<Vec<(Label, Bar)>>> = std::sync::Mutex::new(jobs.iter().map(|_| Vec::new()).collect());
+        std::thread::scope(|s| {
+            for _ in 0..workers {
+                s.spawn(|| loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(job) = jobs.get(i) else { break };
+                    let v = read(job);
+                    done.lock().unwrap()[i] = v;
+                });
+            }
+        });
+        found.extend(done.into_inner().unwrap().into_iter().flatten());
     }
     found.retain(|(l, _)| !l.from_image || l.zoom > 0);
     // Image readings at the same spot that disagree ("710 µm" here, "410 µm" there) cancel out.
@@ -518,12 +562,45 @@ pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tes
             chosen.push((Label { text, unit: found[j].0.unit.clone(), ..found[j].0 }, found[j].1));
         }
     }
+    // The scale holds inside the picture the bar is on, not for other pictures of the page.
+    let inside = |cx: f64, cy: f64| regions.iter().find(|r| cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3]).copied();
+    let whole: Vec<Option<[f64; 4]>> = chosen.iter().map(|(l, b)| inside((b.x0 + b.x1) as f64 / 2.0, (b.y0 + b.y1) as f64 / 2.0).or_else(|| inside((l.bbox[0] + l.bbox[2]) / 2.0, (l.bbox[1] + l.bbox[3]) / 2.0))).collect();
+    // One image file can hold several panels at different magnifications (a figure assembled
+    // before it was placed). Bars of different scale then share the picture between them:
+    // a bar sits at the foot of its panel, so one above another are cut just under the upper
+    // bar's label. Side by side, the panels' border is not known: each keeps only its own
+    // side, as far as its bar, and a length drawn in between is not given a scale.
+    let mut areas = whole.clone();
+    let per_px = |(l, b): &(Label, Bar)| l.value / (b.x1 - b.x0 + 1) as f64;
+    for i in 0..chosen.len() {
+        for j in 0..chosen.len() {
+            let ((li, bi), (lj, bj)) = (&chosen[i], &chosen[j]);
+            let same_scale = li.unit == lj.unit && (per_px(&chosen[i]) / per_px(&chosen[j]) - 1.0).abs() < 0.03;
+            if i == j || whole[i].is_none() || whole[i] != whole[j] || same_scale {
+                continue;
+            }
+            let (dx, dy) = ((bj.x0 + bj.x1) as f64 / 2.0 - (bi.x0 + bi.x1) as f64 / 2.0, (bj.y0 + bj.y1) as f64 / 2.0 - (bi.y0 + bi.y1) as f64 / 2.0);
+            let (hi, hj) = ((li.bbox[3] - li.bbox[1]).max(6.0), (lj.bbox[3] - lj.bbox[1]).max(6.0));
+            if dy.abs() >= dx.abs() && dy > 0.0 {
+                let cut = (bi.y1 as f64).max(li.bbox[3]) + hi;
+                areas[i] = areas[i].map(|r| [r[0], r[1], r[2], r[3].min(cut)]);
+                areas[j] = areas[j].map(|r| [r[0], r[1].max(cut), r[2], r[3]]);
+            } else if dx.abs() > dy.abs() && dx > 0.0 {
+                areas[i] = areas[i].map(|r| [r[0], r[1], r[2].min((bi.x1 as f64).max(li.bbox[2]) + hi), r[3]]);
+                areas[j] = areas[j].map(|r| [r[0].max((bj.x0 as f64).min(lj.bbox[0]) - hj), r[1], r[2], r[3]]);
+            }
+        }
+    }
     let mut out = Vec::new();
-    for (l, b) in chosen {
+    for ((l, b), area) in chosen.into_iter().zip(areas) {
         let y = (b.y0 + b.y1) as f64 / 2.0 + 0.5;
         let (start, end) = (to_user(b.x0 as f64, y)?, to_user(b.x1 as f64 + 1.0, y)?);
         let length_pt = crate::measure::distance(start, end);
-        let Some(scale) = Scale::from_bar(length_pt, l.value, &l.unit) else { continue };
+        let Some(mut scale) = Scale::from_bar(length_pt, l.value, &l.unit) else { continue };
+        if let Some(r) = area {
+            let (p, q) = (to_user(r[0], r[1])?, to_user(r[2], r[3])?);
+            scale.within = Some([p.0.min(q.0), p.1.min(q.1), p.0.max(q.0), p.1.max(q.1)]);
+        }
         out.push(ScaleBar { label: l.text, value: l.value, unit: l.unit, start, end, length_pt, scale, from_image: l.from_image });
     }
     Ok(out)
@@ -603,8 +680,42 @@ mod tests {
         let s = &found[0];
         assert!(s.from_image && s.value == 50.0 && s.unit == "µm", "{s:?}");
         assert!((s.length_pt - 60.0).abs() < 1.0, "bar measured {} pt", s.length_pt);
+        // The scale belongs to the picture (100..300 x 100..200 pt), not to the rest of the page.
+        let r = s.scale.within.expect("the bar's picture");
+        assert!((r[0] - 100.0).abs() < 1.0 && (r[2] - 300.0).abs() < 1.0 && (r[1] - 100.0).abs() < 1.0 && (r[3] - 200.0).abs() < 1.0, "{r:?}");
+        assert!(s.scale.covers(&[(150.0, 150.0), (250.0, 180.0)]) && !s.scale.covers(&[(150.0, 150.0), (150.0, 250.0)]));
         // Without OCR the label cannot be read, so nothing is claimed.
         assert!(find_scale_bars(&doc, &snap, 1, None).unwrap().is_empty());
+    }
+
+    /// One image file with two panels at different magnifications, one above the other
+    /// (a figure assembled before it was placed): each bar's scale holds in its own panel.
+    #[test]
+    fn two_panels_in_one_image_get_a_scale_each() {
+        let Some(tess) = crate::ocr::find_tesseract() else { return };
+        let mut art = crate::pages::blank_document(200.0, 200.0);
+        let pid = art.get_pages()[&1];
+        let panel = |y: i32, bar_x: i32, bar: i32| format!("0.45 g 0 {y} 200 100 re f 0 g 0 {y} 200 40 re f 1 g {bar_x} {} {bar} 5 re f BT /F1 14 Tf 1 g 118 {} Td (50 @m) Tj ET ", y + 14, y + 24);
+        let content = format!("{}{}", panel(0, 110, 60), panel(100, 125, 45)).into_bytes().into_iter().map(|c| if c == b'@' { 0xb5 } else { c }).collect::<Vec<u8>>();
+        let c = art.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), content));
+        let font = art.add_object(lopdf::dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding" });
+        let p = art.get_dictionary_mut(pid).unwrap();
+        p.set("Contents", c);
+        p.set("Resources", lopdf::dictionary! { "Font" => lopdf::dictionary! { "F1" => font } });
+        let png = RenderSnapshot::from_document(&art).unwrap().render_page(1, 3.0).unwrap().to_png().unwrap();
+        let mut doc = crate::pages::blank_document(400.0, 400.0);
+        crate::media::add_image(&mut doc, 1, (0.25, 0.25), (0.75, 0.75), &png).unwrap();
+        let snap = RenderSnapshot::from_document(&doc).unwrap();
+        let mut found = find_scale_bars(&doc, &snap, 1, Some(&tess)).unwrap();
+        assert_eq!(found.len(), 2, "{found:?}");
+        found.sort_by(|a, b| a.length_pt.total_cmp(&b.length_pt));
+        let (upper, lower) = (&found[0], &found[1]);
+        assert!((upper.length_pt - 45.0).abs() < 1.0 && (lower.length_pt - 60.0).abs() < 1.0, "{found:?}");
+        // The upper panel is y 200..300 on the page, the lower one 100..200.
+        let (u, l) = (upper.scale.within.unwrap(), lower.scale.within.unwrap());
+        assert!(u[1] > 190.0 && u[1] < 215.0 && (u[1] - l[3]).abs() < 0.01, "{u:?} {l:?}");
+        assert!(upper.scale.covers(&[(150.0, 250.0), (250.0, 280.0)]) && !upper.scale.covers(&[(150.0, 150.0), (250.0, 150.0)]));
+        assert!(lower.scale.covers(&[(150.0, 150.0), (250.0, 180.0)]) && !lower.scale.covers(&[(150.0, 250.0), (250.0, 250.0)]));
     }
 
     #[test]

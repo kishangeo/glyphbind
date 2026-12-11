@@ -282,7 +282,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     }
 
     if app.show_about {
-        let mut open = true;
+        let mut open = !ctx.input(|i| i.key_pressed(egui::Key::Escape));
         Window::new("About Glyphbind").open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add(egui::Image::new(&theme::logo(ctx)).fit_to_exact_size(egui::vec2(64.0, 64.0)));
