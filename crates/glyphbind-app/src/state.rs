@@ -720,6 +720,8 @@ pub struct GlyphbindApp {
     pub lib_query: String,
     /// Pages recognised so far by a running OCR job.
     pub ocr_progress: Option<std::sync::Arc<glyphbind_core::library::Progress>>,
+    /// The scale-bar search under way: pictures read so far.
+    pub scale_progress: Option<std::sync::Arc<glyphbind_core::library::Progress>>,
     /// Autosave: edits made, edits already copied, when, and copies offered after a crash.
     pub edits: u64,
     pub autosaved_edits: u64,
@@ -1203,6 +1205,7 @@ impl GlyphbindApp {
             lib_progress: None,
             lib_query: String::new(),
             ocr_progress: None,
+            scale_progress: None,
             edits: 0,
             autosaved_edits: 0,
             last_autosave: std::time::Instant::now(),
@@ -2215,17 +2218,25 @@ impl GlyphbindApp {
                 }
                 JobResult::Validation(Err(e)) => self.status_message = format!("⚠ Could not add validation data: {e}"),
                 JobResult::ScaleBars(page, Ok(bars)) => {
+                    let stopped = self.scale_progress.take().is_some_and(|p| p.done.load(std::sync::atomic::Ordering::Relaxed) < p.total.load(std::sync::atomic::Ordering::Relaxed));
                     self.status_message = match bars.len() {
+                        0 if stopped => format!("Scale-bar search stopped on page {page}: nothing found so far."),
                         0 => format!("No scale bar found on page {page}: calibrate by hand (type the length, then drag along the bar)."),
                         n => format!("Found {n} scale bar(s) on page {page}: check the value, then press Use."),
                     };
-                    self.scale_bars.retain(|(p, _, _)| *p != page);
+                    // A search stopped before it found anything leaves the earlier list as it was.
+                    if !(stopped && bars.is_empty()) {
+                        self.scale_bars.retain(|(p, _, _)| *p != page);
+                    }
                     self.scale_bars.extend(bars.into_iter().map(|b| {
                         let text = format!("{} {}", b.value, b.unit);
                         (page, b, text)
                     }));
                 }
-                JobResult::ScaleBars(_, Err(e)) => self.status_message = format!("⚠ Scale-bar search failed: {e}"),
+                JobResult::ScaleBars(_, Err(e)) => {
+                    self.scale_progress = None;
+                    self.status_message = format!("⚠ Scale-bar search failed: {e}");
+                }
                 JobResult::GrainBatch(Ok((r, skipped))) => {
                     let n: usize = r.iter().map(|r| r.grains.len()).sum();
                     self.status_message = format!("Measured {n} grain(s) in {} image(s).", r.len());

@@ -1906,6 +1906,9 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
                     painter.text(rect.center(), Align2::CENTER_CENTER, app.page_label(p).to_string(), FontId::proportional(22.0), Color32::from_gray(170));
                 }
             }
+            if p == asked {
+                app.page_rect = Some((p, rect)); // where the current page is on screen, as in the single view
+            }
             overlays(ui, app, p, rect);
             let resp = ui.interact(rect, Id::unique(("page_input", p)), Sense::click_and_drag());
             page_input(ui, app, p, &resp, rect, &mut clicked_at, &mut drag_done);

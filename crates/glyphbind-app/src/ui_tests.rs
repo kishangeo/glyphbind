@@ -899,6 +899,49 @@ fn choosing_a_page_tool_does_not_move_the_page() {
     assert!(h.app.selected_page == page && by > 10.0 && by < 60.0, "the page moved when the tool was chosen: page {} by {by}", h.app.selected_page);
 }
 
+/// Page tools are used where the page is read: in the scrolling and two-page views too
+/// (they were swapped for the single page, which moved the page under the pointer).
+#[test]
+fn page_tools_work_in_the_scrolling_views() {
+    for mode in [crate::state::ViewMode::Rendered, crate::state::ViewMode::Continuous, crate::state::ViewMode::TwoPage] {
+        let mut h = Harness::new();
+        h.open_paper("tools.pdf", &["First line of text", "Second line of text"]);
+        h.app.view_mode = mode;
+        h.settle();
+        let count = |h: &Harness| glyphbind_core::annotations::list_annotations(&h.app.session.as_ref().unwrap().document).len();
+        let (_, img) = h.app.page_rect.unwrap();
+        let at = |fx: f32, fy: f32| img.min + Vec2::new(fx * img.width(), fy * img.height());
+        for (i, tool) in [ClickTool::Rectangle, ClickTool::Line, ClickTool::Ellipse, ClickTool::Redact, ClickTool::Ink].into_iter().enumerate() {
+            let before = count(&h);
+            h.app.click_tool = tool;
+            h.settle();
+            // Near the top: the foot of the page is below the window.
+            let y = 0.10 + 0.04 * i as f32;
+            h.drag(at(0.2, y), at(0.5, y + 0.03));
+            h.settle();
+            // Pencil strokes are gathered until Finish; shapes are added on release.
+            let added = match tool {
+                ClickTool::Ink => !std::mem::take(&mut h.app.ink_strokes).is_empty(),
+                ClickTool::Redact => !std::mem::take(&mut h.app.redaction_marks).is_empty(), // marked, applied later
+                _ => count(&h) == before + 1,
+            };
+            assert!(added, "{tool:?} added nothing in {mode:?}");
+        }
+        let before = count(&h);
+        h.app.click_tool = ClickTool::Note;
+        h.app.note_text = "Seen".into();
+        h.settle();
+        h.click(at(0.7, 0.12));
+        h.settle();
+        assert_eq!(count(&h), before + 1, "a sticky note was not placed in {mode:?}");
+        h.app.click_tool = ClickTool::Measure;
+        h.settle();
+        h.drag(at(0.6, 0.2), at(0.9, 0.2));
+        h.settle();
+        assert_eq!(h.app.measurements.len(), 1, "no length measured in {mode:?}");
+    }
+}
+
 /// At Fit width the page is as wide as the room beside the tool panel. The panel widens to fit
 /// its rows (the table of measurements after the first one): not while a page tool is in use,
 /// or the page would shrink under the pointer between two measurements.

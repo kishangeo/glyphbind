@@ -195,6 +195,10 @@ Open the **Measure** tool (rail, or 📏 on the toolbar).
    offered when two readings agree and it is a usual scale value (1, 2, 2.5, 3, 4 or 5 × a
    power of ten); labels it cannot read reliably are skipped rather than guessed, so some bars
    (very small data-bar text, for example) still need step 2.
+   Reading the pictures of a page takes a quarter of a minute or so: a bar shows how many
+   are done, and **Stop** ends the search and keeps what was found. A scale read from a bar
+   holds in that bar's picture only (in its own panel, when one picture holds several): a
+   length drawn elsewhere is given in millimetres of the page, with a warning.
 2. **Calibrate** by hand: type the length written on the scale bar, e.g. `50 µm`, `0.5 mm`, `200 nm`,
    press **📐 Calibrate** and drag along the scale bar from end to end. Zoom in first; hold
    **Shift** to keep the line straight.

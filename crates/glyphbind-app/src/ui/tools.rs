@@ -2915,21 +2915,41 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         }
     });
     let page = app.selected_page;
+    const SEARCH: &str = "Looking for scale bars";
+    let searching = app.jobs.iter().position(|j| j.label == SEARCH);
+    if let (Some(i), Some(p)) = (searching, app.scale_progress.clone()) {
+        // Reading the pictures takes a while (a quarter of a minute on a page of micrographs).
+        use std::sync::atomic::Ordering::Relaxed;
+        let (done, total) = (p.done.load(Relaxed), p.total.load(Relaxed));
+        ui.horizontal(|ui| {
+            let stopping = app.jobs[i].cancel.as_ref().is_some_and(|c| c.load(Relaxed));
+            if ui.add_enabled(!stopping, egui::Button::new(if stopping { "Stopping…" } else { "Stop" })).on_hover_text("Stops after the pictures being read now; what was found so far is kept").clicked() {
+                if let Some(c) = &app.jobs[i].cancel {
+                    c.store(true, Relaxed);
+                }
+            }
+            let text = if total == 0 { "Reading the page…".to_string() } else { format!("{done} / {total} pictures") };
+            ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32).text(text));
+        });
+        ctx.request_repaint_after(std::time::Duration::from_millis(300));
+    }
     if ui
-        .add(egui::Button::new("🔍 Find scale bar").min_size(egui::vec2(ui.available_width(), 0.0)))
+        .add_enabled(searching.is_none(), egui::Button::new("🔍 Find scale bar").min_size(egui::vec2(ui.available_width(), 0.0)))
         .on_hover_text("Looks for a label such as \"50 µm\" (in the page text, or read from the image with Tesseract) and the bar next to it")
         .clicked()
     {
         if let Some(s) = &app.session {
             let doc = s.document.clone();
             let snapshot = app.render.clone();
-            app.spawn_job(ctx, "Looking for scale bars", move || {
+            let progress = std::sync::Arc::new(glyphbind_core::library::Progress::default());
+            app.scale_progress = Some(progress.clone());
+            app.spawn_cancellable(ctx, SEARCH, move |stop| {
                 let tess = glyphbind_core::ocr::find_tesseract();
                 let result = match snapshot {
                     Some(s) => Ok(s),
                     None => glyphbind_core::render::RenderSnapshot::from_document(&doc).map(std::sync::Arc::new).map_err(|e| e.to_string()),
                 }
-                .and_then(|snap| glyphbind_core::scalebar::find_scale_bars(&doc, &snap, page, tess.as_deref()).map_err(|e| e.to_string()));
+                .and_then(|snap| glyphbind_core::scalebar::find_scale_bars_watched(&doc, &snap, page, tess.as_deref(), stop, &progress).map_err(|e| e.to_string()));
                 JobResult::ScaleBars(page, result)
             });
         }

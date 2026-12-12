@@ -335,6 +335,13 @@ fn bar_for(img: &RenderedPage, l: &Label, region: [f64; 4], text_boxes: &[[f64; 
 /// `tesseract` is given — from text burned into the page's images.
 // ponytail: horizontal bars only (vertical ones are rare); segmented (checkered) bars are not joined.
 pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tesseract: Option<&Path>) -> Result<Vec<ScaleBar>> {
+    find_scale_bars_watched(doc, snapshot, page, tesseract, &std::sync::atomic::AtomicBool::new(false), &crate::library::Progress::default())
+}
+
+/// `find_scale_bars` for a caller that shows how far it is and can stop it: `progress` counts
+/// the pictures read, and once `stop` is set no further picture is started (what was found
+/// until then is still returned).
+pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: u32, tesseract: Option<&Path>, stop: &std::sync::atomic::AtomicBool, progress: &crate::library::Progress) -> Result<Vec<ScaleBar>> {
     let img = snapshot.render_page(page, PX_PER_PT)?;
     let (w, h) = (img.width as f64, img.height as f64);
     let to_px = |x: f64, y: f64| crate::stamp::page_user_to_frac(doc, page, x, y).map(|(fx, fy)| (fx * w, fy * h)).unwrap_or((0.0, 0.0));
@@ -490,14 +497,16 @@ pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tes
         };
         let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 6).min(jobs.len().max(1));
         let next = std::sync::atomic::AtomicUsize::new(0);
+        progress.total.store(jobs.len(), std::sync::atomic::Ordering::Relaxed);
         let done: std::sync::Mutex<Vec<Vec<(Label, Bar)>>> = std::sync::Mutex::new(jobs.iter().map(|_| Vec::new()).collect());
         std::thread::scope(|s| {
             for _ in 0..workers {
                 s.spawn(|| loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(job) = jobs.get(i) else { break };
+                    let Some(job) = jobs.get(i).filter(|_| !stop.load(std::sync::atomic::Ordering::Relaxed)) else { break };
                     let v = read(job);
                     done.lock().unwrap()[i] = v;
+                    progress.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 });
             }
         });
@@ -716,6 +725,11 @@ mod tests {
         assert!(u[1] > 190.0 && u[1] < 215.0 && (u[1] - l[3]).abs() < 0.01, "{u:?} {l:?}");
         assert!(upper.scale.covers(&[(150.0, 250.0), (250.0, 280.0)]) && !upper.scale.covers(&[(150.0, 150.0), (250.0, 150.0)]));
         assert!(lower.scale.covers(&[(150.0, 150.0), (250.0, 180.0)]) && !lower.scale.covers(&[(150.0, 250.0), (250.0, 250.0)]));
+        // Stopped before it starts: no picture is read, and the count says so.
+        use std::sync::atomic::Ordering::Relaxed;
+        let (stop, progress) = (std::sync::atomic::AtomicBool::new(true), crate::library::Progress::default());
+        assert!(find_scale_bars_watched(&doc, &snap, 1, Some(&tess), &stop, &progress).unwrap().is_empty());
+        assert!(progress.total.load(Relaxed) > 0 && progress.done.load(Relaxed) == 0);
     }
 
     #[test]
