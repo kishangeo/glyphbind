@@ -1757,6 +1757,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     }
     signature_bar(ui, app);
     cite_back_bar(ui, app);
+    banner(ui, app);
     selection_bar(ui, app);
     zoom_with_wheel(ui, app);
     const GAP: f32 = 16.0;
@@ -1812,6 +1813,10 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     // Last frame's zoom, document and view's top-left on screen.
     let anchor_id = Id::unique("continuous_zoom_anchor");
     let zoom_from = ui.data(|d| d.get_temp::<(f32, u64, Rect)>(anchor_id));
+    let banner_id = Id::unique("continuous_banner");
+    let banner_now = app.click_tool != ClickTool::None;
+    let banner_changed = ui.data(|d| d.get_temp::<bool>(banner_id)) == Some(!banner_now);
+    ui.data_mut(|d| d.insert_temp(banner_id, banner_now));
     let focus = zoom_focus(app);
     // Both ways: zoomed past the window's width, the sides of the page are reached with the
     // bottom scroll bar (or the hand tool).
@@ -1852,6 +1857,10 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         area = area.vertical_scroll_offset(y.max(0.0));
     } else if seen != Some(app.selected_page) {
         area = area.vertical_scroll_offset(tops[app.selected_page as usize - 1] - GAP);
+    } else if let Some(dy) = zoom_from.map(|a| ui.cursor().top() - a.2.top()).filter(|d| d.abs() > 0.5 && banner_changed) {
+        // A tool's banner came or went above the pages: they stay where they are on screen,
+        // so the spot aimed at is still under the pointer.
+        area = area.vertical_scroll_offset((app.cont_offset + dy).max(0.0));
     }
     let snapshot = app.render.clone();
     let mut visible_page = None;

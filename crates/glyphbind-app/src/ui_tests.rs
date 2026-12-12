@@ -893,7 +893,10 @@ fn choosing_a_page_tool_does_not_move_the_page() {
         h.frame();
     }
     assert_eq!(h.app.click_tool, ClickTool::Note);
-    assert_eq!((h.app.selected_page, h.app.cont_offset), (page, at), "the page moved when the tool was chosen");
+    // The view stays the scrolling one (it was swapped for the single page, at its top), and
+    // scrolls on by the banner's height, which leaves the page where it was on screen.
+    let by = h.app.cont_offset - at;
+    assert!(h.app.selected_page == page && by > 10.0 && by < 60.0, "the page moved when the tool was chosen: page {} by {by}", h.app.selected_page);
 }
 
 /// At Fit width the page is as wide as the room beside the tool panel. The panel widens to fit
