@@ -72,6 +72,11 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.11:
+- Find scale bar reads electron-microscope data bars and keeps a scale for each picture; a progress bar and Stop.
+- Page tools work in the scrolling and two-page views without moving the page.
+- Cleaner copied text from tightly set lines and unusual fonts.
+
 Version 0.3.10:
 - Text box: click the page and type the text there; it is written in a colour that can be read.
 - "Highlight with a note" opens the note for typing at once.

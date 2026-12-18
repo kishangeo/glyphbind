@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.10",
+    "softwareVersion": "0.3.11",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.3.10</a>
+        <a href="#new">New in 0.3.11</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.10, 9 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.3.11, 18 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
         <p class="version-line">Made by <a href="https://kishangeo.github.io/">Kishan Tiwari</a>, a PhD researcher at IIT Kharagpur working on meteorites, who reads and writes papers with it every day. Questions go straight to <a href="mailto:kishantiwari@iitkgp.ac.in">the author</a>.</p>
       </div>
@@ -178,14 +178,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.3.10</h2>
-      <p class="section-lead reveal">Text boxes you type on the page and highlight notes that open for typing, on top of 0.3.9's smoother scrolling and zooming without white flashes.</p>
+      <h2 class="reveal">New in 0.3.11</h2>
+      <p class="section-lead reveal">Scale bars read from electron-microscope pictures, a scale for each picture, and page tools that work while you scroll, on top of 0.3.10's text boxes typed on the page.</p>
       <ul class="news reveal">
-        <li><strong>Type a text box on the page</strong><span>Click where the text should go, type it there and click to place it, in a colour that can be read.</span></li>
-        <li><strong>A comment on marked words</strong><span>Select the words, choose Highlight with a note, and the note opens for typing.</span></li>
-        <li><strong>Scrolling that keeps up</strong><span>New in 0.3.9: no stall when a new page comes into view, pages rendered ahead, and a wheel that moves further per notch.</span></li>
-        <li><strong>Zoom without flashes</strong><span>New in 0.3.9: each page keeps its image while a sharper one is made, so quick zooming no longer flashes white.</span></li>
-        <li><strong>Where each comment belongs</strong><span>New in 0.3.8: every card in the comment list quotes the words it marks and, on a line-numbered manuscript, gives the lines.</span></li>
+        <li><strong>Microscope data bars</strong><span>Find scale bar reads the small &quot;10 µm&quot; bar of SEM pictures, shows its progress and can be stopped.</span></li>
+        <li><strong>A scale for each picture</strong><span>Each scale holds in its own picture or panel; a length drawn elsewhere comes with a warning.</span></li>
+        <li><strong>Tools while you scroll</strong><span>Measure, notes, text boxes and shapes work in the scrolling and two-page views, and the page stays put.</span></li>
+        <li><strong>Type a text box on the page</strong><span>New in 0.3.10: click where the text should go, type it there and click to place it.</span></li>
+        <li><strong>Scrolling that keeps up</strong><span>New in 0.3.9: no stall when a new page comes into view, and no white flash when zooming.</span></li>
       </ul>
     </section>
 
@@ -514,11 +514,25 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.10 <span class="tag">Latest</span></h3><time datetime="2026-12-09">9 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.10">Downloads for 0.3.10</a></header>
+        <header><h3>0.3.11 <span class="tag">Latest</span></h3><time datetime="2026-12-18">18 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.11">Downloads for 0.3.11</a></header>
         <ul>
-          <li>The Text box tool works without preparing anything: click the page, type the text there, and click the page or press Ctrl+Enter to place it (Esc cancels). (A click did nothing unless &quot;Comment text&quot; in the panel was filled first; only the status bar said so.) Callouts are typed the same way.</li>
+          <li>Find scale bar reads the data bar of electron-microscope pictures (a small "10 µm" between tick marks), and it reads the pictures of a page in parallel.</li>
+          <li>A scale read from a bar holds in that bar's picture only, in its own panel when one picture holds several. A length drawn elsewhere is given in millimetres of the page, with a warning. (One scale used to apply to the whole page.)</li>
+          <li>The scale-bar search shows how many pictures are done, and Stop ends it and keeps what was found.</li>
+          <li>Page tools (measure, sticky note, text box, shapes, pencil, redaction) work in the scrolling and two-page views. (Starting one switched to the single-page view at the top of the page, so the spot you aimed at moved.)</li>
+          <li>The tool panel no longer widens while a page tool is in use, so at Fit width the page keeps its size between two measurements.</li>
+          <li>Text boxes have a white background; clicking a citation scrolls to its reference; Escape closes About.</li>
+          <li>Copied and exported text keeps word spaces on tightly justified lines, and text in some Type 3, Identity-H and Type 1 fonts is no longer garbled.</li>
+          <li>A damaged file that puts a letter far outside the page no longer makes reading its text hang.</li>
+          <li>Command line: `scale-bars` says which picture each scale holds in.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.10</h3><time datetime="2026-12-09">9 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.10">Downloads for 0.3.10</a></header>
+        <ul>
+          <li>The Text box tool works without preparing anything: click the page, type the text there, and click the page or press Ctrl+Enter to place it (Esc cancels). (A click did nothing unless "Comment text" in the panel was filled first; only the status bar said so.) Callouts are typed the same way.</li>
           <li>Text boxes can be read: a light colour such as the highlighter's yellow, the default, is written in black. (The text was yellow on white paper.)</li>
-          <li>&quot;Highlight with a note&quot; on selected words opens the note for typing in the comment list. (The note was filled with the quoted words, which the card shows anyway.)</li>
+          <li>"Highlight with a note" on selected words opens the note for typing in the comment list. (The note was filled with the quoted words, which the card shows anyway.)</li>
           <li>A text box still being typed is placed when you save or pick another tool, so it is not lost.</li>
         </ul>
       </article>
