@@ -1147,6 +1147,8 @@ fn run(cli: Cli) -> Res {
                         "bar_pt": (b.length_pt * 100.0).round() / 100.0,
                         "start": [b.start.0.round(), b.start.1.round()], "end": [b.end.0.round(), b.end.1.round()],
                         "units_per_pt": b.scale.units_per_pt, "from_image": b.from_image,
+                        // The picture the scale holds in (page space); null = the whole page.
+                        "picture": b.scale.within.map(|r| r.map(f64::round)),
                     }));
                 }
             }

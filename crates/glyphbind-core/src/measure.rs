@@ -7,12 +7,20 @@
 pub struct Scale {
     pub units_per_pt: f64,
     pub unit: String,
+    /// The picture the scale was read from, `[x0, y0, x1, y1]` in page space: a page can
+    /// hold pictures at different magnifications. `None` = the whole page.
+    pub within: Option<[f64; 4]>,
 }
 
 impl Scale {
     /// A scale bar `bar_pt` points long that stands for `real` `unit`.
     pub fn from_bar(bar_pt: f64, real: f64, unit: &str) -> Option<Scale> {
-        (bar_pt > 0.5 && real > 0.0 && real.is_finite()).then(|| Scale { units_per_pt: real / bar_pt, unit: unit.to_string() })
+        (bar_pt > 0.5 && real > 0.0 && real.is_finite()).then(|| Scale { units_per_pt: real / bar_pt, unit: unit.to_string(), within: None })
+    }
+
+    /// True when every point lies in the picture the scale belongs to (1 pt of slack).
+    pub fn covers(&self, points: &[(f64, f64)]) -> bool {
+        self.within.is_none_or(|r| points.iter().all(|p| p.0 >= r[0] - 1.0 && p.0 <= r[2] + 1.0 && p.1 >= r[1] - 1.0 && p.1 <= r[3] + 1.0))
     }
 
     pub fn length(&self, pt: f64) -> f64 {

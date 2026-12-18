@@ -868,6 +868,120 @@ fn scale_bar_is_found_and_calibrates_the_page() {
     assert_eq!(h.app.click_tool, ClickTool::Measure, "ready to measure");
 }
 
+/// Choosing a tool that works on the page (sticky note, text box) puts a banner over the
+/// page: the page must stay where it was scrolled to, so the click lands where it was aimed.
+#[test]
+fn choosing_a_page_tool_does_not_move_the_page() {
+    let mut h = Harness::new();
+    h.open_paper("still.pdf", &["Text"]);
+    for p in 1..=3 {
+        h.app.edit(|d| glyphbind_core::pages::insert_blank_page(d, p, 595.0, 842.0).map(|_| String::new()));
+    }
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    h.settle();
+    h.app.tool = Tool::Comment;
+    h.settle();
+    // Partway down page 2, as when reading.
+    h.app.scroll_by = 1100.0;
+    for _ in 0..6 {
+        h.frame();
+    }
+    let (page, at) = (h.app.selected_page, h.app.cont_offset);
+    assert!(at > 100.0, "scrolled to {at}");
+    h.click_text("Sticky note", None);
+    for _ in 0..4 {
+        h.frame();
+    }
+    assert_eq!(h.app.click_tool, ClickTool::Note);
+    // The view stays the scrolling one (it was swapped for the single page, at its top), and
+    // scrolls on by the banner's height, which leaves the page where it was on screen.
+    let by = h.app.cont_offset - at;
+    assert!(h.app.selected_page == page && by > 10.0 && by < 60.0, "the page moved when the tool was chosen: page {} by {by}", h.app.selected_page);
+}
+
+/// Page tools are used where the page is read: in the scrolling and two-page views too
+/// (they were swapped for the single page, which moved the page under the pointer).
+#[test]
+fn page_tools_work_in_the_scrolling_views() {
+    for mode in [crate::state::ViewMode::Rendered, crate::state::ViewMode::Continuous, crate::state::ViewMode::TwoPage] {
+        let mut h = Harness::new();
+        h.open_paper("tools.pdf", &["First line of text", "Second line of text"]);
+        h.app.view_mode = mode;
+        h.settle();
+        let count = |h: &Harness| glyphbind_core::annotations::list_annotations(&h.app.session.as_ref().unwrap().document).len();
+        let (_, img) = h.app.page_rect.unwrap();
+        let at = |fx: f32, fy: f32| img.min + Vec2::new(fx * img.width(), fy * img.height());
+        for (i, tool) in [ClickTool::Rectangle, ClickTool::Line, ClickTool::Ellipse, ClickTool::Redact, ClickTool::Ink].into_iter().enumerate() {
+            let before = count(&h);
+            h.app.click_tool = tool;
+            h.settle();
+            // Near the top: the foot of the page is below the window.
+            let y = 0.10 + 0.04 * i as f32;
+            h.drag(at(0.2, y), at(0.5, y + 0.03));
+            h.settle();
+            // Pencil strokes are gathered until Finish; shapes are added on release.
+            let added = match tool {
+                ClickTool::Ink => !std::mem::take(&mut h.app.ink_strokes).is_empty(),
+                ClickTool::Redact => !std::mem::take(&mut h.app.redaction_marks).is_empty(), // marked, applied later
+                _ => count(&h) == before + 1,
+            };
+            assert!(added, "{tool:?} added nothing in {mode:?}");
+        }
+        let before = count(&h);
+        h.app.click_tool = ClickTool::Note;
+        h.app.note_text = "Seen".into();
+        h.settle();
+        h.click(at(0.7, 0.12));
+        h.settle();
+        assert_eq!(count(&h), before + 1, "a sticky note was not placed in {mode:?}");
+        h.app.click_tool = ClickTool::Measure;
+        h.settle();
+        h.drag(at(0.6, 0.2), at(0.9, 0.2));
+        h.settle();
+        assert_eq!(h.app.measurements.len(), 1, "no length measured in {mode:?}");
+    }
+}
+
+/// At Fit width the page is as wide as the room beside the tool panel. The panel widens to fit
+/// its rows (the table of measurements after the first one): not while a page tool is in use,
+/// or the page would shrink under the pointer between two measurements.
+#[test]
+fn the_page_keeps_its_zoom_while_measuring() {
+    let mut h = Harness::new();
+    h.open_paper("zoom.pdf", &["Text"]);
+    h.app.tool = Tool::Measure;
+    h.app.click_tool = ClickTool::Measure;
+    h.settle();
+    let zoom = h.app.zoom;
+    for i in 0..3 {
+        h.app.measurements.push(crate::state::Measurement { page: 1, points: vec![(0.2, 0.2), (0.6, 0.2 + 0.1 * i as f64)], area: i == 2, size_pt: 123456.789, perimeter_pt: 98765.4321 });
+    }
+    for _ in 0..6 {
+        h.frame();
+    }
+    assert_eq!(h.app.zoom, zoom, "the page was re-zoomed when the measurements were listed");
+}
+
+/// A page can hold pictures at different magnifications: a scale read from one picture's
+/// bar is not applied to a length drawn outside that picture.
+#[test]
+fn a_pictures_scale_is_not_used_outside_the_picture() {
+    let mut h = Harness::new();
+    h.open_paper("two-scales.pdf", &["Text"]);
+    let doc = &h.app.session.as_ref().unwrap().document;
+    let f = |x: f64, y: f64| glyphbind_core::stamp::page_user_to_frac(doc, 1, x, y).unwrap();
+    let line = |a: (f64, f64), b: (f64, f64)| crate::state::Measurement { page: 1, points: vec![f(a.0, a.1), f(b.0, b.1)], area: false, size_pt: 100.0, perimeter_pt: 0.0 };
+    let (inside, outside, other) = (line((120.0, 150.0), (220.0, 150.0)), line((120.0, 150.0), (120.0, 350.0)), line((120.0, 450.0), (220.0, 450.0)));
+    let scale = |k: f64, unit: &str, r: [f64; 4]| glyphbind_core::measure::Scale { units_per_pt: k, unit: unit.into(), within: Some(r) };
+    h.app.picture_scales.push((1, scale(0.1, "mm", [100.0, 400.0, 300.0, 500.0])));
+    h.app.picture_scales.push((1, scale(11.0, "µm", [100.0, 100.0, 300.0, 200.0])));
+    h.app.calibrations.insert(1, scale(11.0, "µm", [100.0, 100.0, 300.0, 200.0]));
+    assert_eq!(h.app.measured(&inside), (1100.0, "µm".to_string(), true));
+    assert_eq!(h.app.measured(&other), (10.0, "mm".to_string(), true), "the other picture keeps its own scale");
+    let (v, unit, calibrated) = h.app.measured(&outside);
+    assert!(!calibrated && unit == "mm" && (v - 100.0 * 25.4 / 72.0).abs() < 1e-9, "{v} {unit}");
+}
+
 #[test]
 fn edit_history_jumps_back_and_forward_several_steps() {
     let mut h = Harness::new();

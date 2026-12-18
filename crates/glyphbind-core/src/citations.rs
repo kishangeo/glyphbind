@@ -224,7 +224,7 @@ fn line_string<'a>(line: &[&'a Glyph]) -> (String, Vec<&'a Glyph>) {
     let mut s = String::new();
     let mut map = Vec::new();
     for (i, g) in line.iter().enumerate() {
-        if i > 0 && g.bbox[0] - line[i - 1].bbox[2] > g.size * 0.2 {
+        if i > 0 && g.starts_word(g.bbox[0] - line[i - 1].bbox[2]) {
             s.push(' ');
             map.push(line[i - 1]);
         }

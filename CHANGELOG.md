@@ -5,6 +5,17 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.3.11 - 2026-12-18
+- Find scale bar reads the data bar of electron-microscope pictures (a small "10 µm" between tick marks), and it reads the pictures of a page in parallel.
+- A scale read from a bar holds in that bar's picture only, in its own panel when one picture holds several. A length drawn elsewhere is given in millimetres of the page, with a warning. (One scale used to apply to the whole page.)
+- The scale-bar search shows how many pictures are done, and Stop ends it and keeps what was found.
+- Page tools (measure, sticky note, text box, shapes, pencil, redaction) work in the scrolling and two-page views. (Starting one switched to the single-page view at the top of the page, so the spot you aimed at moved.)
+- The tool panel no longer widens while a page tool is in use, so at Fit width the page keeps its size between two measurements.
+- Text boxes have a white background; clicking a citation scrolls to its reference; Escape closes About.
+- Copied and exported text keeps word spaces on tightly justified lines, and text in some Type 3, Identity-H and Type 1 fonts is no longer garbled.
+- A damaged file that puts a letter far outside the page no longer makes reading its text hang.
+- Command line: `scale-bars` says which picture each scale holds in.
+
 ## 0.3.10 - 2026-12-09
 - The Text box tool works without preparing anything: click the page, type the text there, and click the page or press Ctrl+Enter to place it (Esc cancels). (A click did nothing unless "Comment text" in the panel was filled first; only the status bar said so.) Callouts are typed the same way.
 - Text boxes can be read: a light colour such as the highlighter's yellow, the default, is written in black. (The text was yellow on white paper.)

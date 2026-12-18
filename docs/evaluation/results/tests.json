@@ -1,0 +1,6 @@
+{
+ "n_tests_total": 305,
+ "app_tests": 73,
+ "test_minutes": "about 100 s, of which 45 s are the interface tests,",
+ "tests_after_repair": 309
+}

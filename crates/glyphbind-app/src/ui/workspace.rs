@@ -18,7 +18,8 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
             organize_grid(ui, ctx, app);
         } else if app.view_mode == ViewMode::Text {
             reflow_view(ui, app);
-        } else if matches!(app.view_mode, ViewMode::Continuous | ViewMode::TwoPage) && matches!(app.click_tool, crate::state::ClickTool::None | crate::state::ClickTool::Hand) {
+        } else if matches!(app.view_mode, ViewMode::Continuous | ViewMode::TwoPage) {
+            // Page tools work here too: swapping to the single page moved the page under the pointer.
             let cols = if app.view_mode == ViewMode::TwoPage { 2 } else { 1 };
             super::viewer::continuous(ui, app, cols);
         } else {

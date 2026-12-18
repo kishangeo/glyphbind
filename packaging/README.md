@@ -103,7 +103,7 @@ OV/EV code-signing certificate, add `WINDOWS_PFX_BASE64` (the .pfx, base64) and
 
 ## macOS signing and notarisation (optional)
 
-Without them the app is ad-hoc signed: users right-click → **Open** the first time. With an Apple
+Without them the app is ad-hoc signed: users open it once, then choose **Open Anyway** under System Settings → Privacy & Security (macOS 14 or older: right-click → **Open**). With an Apple
 Developer ID, add `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`
 (`Developer ID Application: … (TEAMID)`), `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`
 (an app-specific password). The .dmg is then signed, notarised and stapled.
