@@ -72,6 +72,11 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.12:
+- Continuous scrolling moves steadily from one page to the next, and the view stays put after zooming in.
+- Page Up and Page Down scroll by a screen; tabs and reopened files return to the spot you were reading.
+- Unsaved work is safer after a crash, and failed exports say why.
+
 Version 0.3.11:
 - Find scale bar reads electron-microscope data bars and keeps a scale for each picture; a progress bar and Stop.
 - Page tools work in the scrolling and two-page views without moving the page.
