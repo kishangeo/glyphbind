@@ -40,7 +40,7 @@ fn go(app: &mut GlyphbindApp, page: u32) {
         p.prev = shown;
         p.since = None;
     }
-    app.selected_page = page;
+    app.select_page(page);
 }
 
 pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {

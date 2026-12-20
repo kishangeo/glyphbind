@@ -213,7 +213,8 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
         }
     }
     let n = app.page_count();
-    let mut target = app.selected_page;
+    let before = app.selected_page;
+    let mut target = before;
     if app.settings.keymap.as_deref() == Some("vim") {
         let ctrl = Modifiers::CTRL;
         let half = (app.view_size.y / 2.0).max(100.0);
@@ -266,21 +267,37 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
             }
         }
     }
-    ctx.input(|i| {
-        if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::PageDown) {
-            target = (target + 1).min(n);
+    // Scrolling views: Page Up / Down move by a screen, less a little to find the line again,
+    // so no text is skipped on a page taller than the window.
+    let scrolls = app.tool != Tool::Organize && matches!(app.view_mode, crate::state::ViewMode::Continuous | crate::state::ViewMode::TwoPage);
+    let screen = (app.view_size.y - 60.0).max(60.0);
+    // (`key_pressed` is also true while a key is held down.)
+    let key = |k| ctx.input(|i| i.key_pressed(k) && i.modifiers.is_none());
+    for (k, by) in [(Key::PageDown, 1), (Key::PageUp, -1)] {
+        if key(k) {
+            if scrolls { app.scroll_by += screen * by as f32 } else { app.turn_page(by) }
         }
-        if i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::PageUp) {
-            target = target.saturating_sub(1).max(1);
+    }
+    if app.tool != Tool::Organize && app.view_mode != crate::state::ViewMode::Text {
+        for (k, by) in [(Key::ArrowDown, 60.0), (Key::ArrowUp, -60.0)] {
+            if key(k) {
+                app.scroll_by += by;
+            }
         }
-        if i.key_pressed(Key::Home) {
-            target = 1;
+    }
+    for (k, by) in [(Key::ArrowRight, 1), (Key::ArrowLeft, -1)] {
+        if key(k) {
+            app.turn_page(by);
         }
-        if i.key_pressed(Key::End) {
-            target = n;
-        }
-    });
-    if target != app.selected_page {
+    }
+    // Also from partway down the first or last page.
+    if key(Key::Home) {
+        app.select_page(1);
+    }
+    if key(Key::End) {
+        app.select_page(n);
+    }
+    if target != before {
         app.select_page(target);
     }
     if ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -331,12 +348,28 @@ pub fn statusbar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
                         });
                         ctx.request_repaint_after(std::time::Duration::from_secs(1));
                     }
-                    let msg = app.status_message.clone();
+                    let msg = readable(&app.status_message);
                     ui.add(egui::Label::new(RichText::new(&msg).small()).truncate()).on_hover_text(msg);
                 });
             });
         });
     });
+}
+
+/// The status line without Windows' "(os error 32)" codes, which mean nothing to a reader.
+fn readable(msg: &str) -> String {
+    let mut out = msg.to_string();
+    while let Some(i) = out.find(" (os error ") {
+        let Some(j) = out[i..].find(')') else { break };
+        out.replace_range(i..i + j + 1, "");
+    }
+    out
+}
+
+#[test]
+fn os_error_codes_are_hidden() {
+    assert_eq!(readable("⚠ Access is denied. (os error 5): a.pdf (os error 32)"), "⚠ Access is denied.: a.pdf");
+    assert_eq!(readable("Saved"), "Saved");
 }
 
 /// Zoom, page size, protection, selection, PDF version and the section trail.
@@ -355,7 +388,7 @@ fn status_details(ui: &mut Ui, app: &mut GlyphbindApp) {
         ui.separator();
     }
     if app.session.as_ref().is_some_and(|s| s.protection.is_some()) {
-        ui.label(RichText::new("🔒 Protected on save").small().color(theme::WARN));
+        ui.label(RichText::new("🔒 Protected on save").small().color(theme::warn(ui)));
         ui.separator();
     }
     if !app.selection.is_empty() {

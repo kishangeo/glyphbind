@@ -13,7 +13,7 @@ use crate::render::RenderSnapshot;
 /// Share of dark pixels on a page rendered small (0 = white page).
 fn ink_share(snap: &RenderSnapshot, page: u32) -> Result<f64> {
     let img = snap.render_page(page, 0.5)?;
-    let dark = img.rgba.chunks_exact(4).filter(|p| (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000 < 200).count();
+    let dark = img.rgba.as_chunks::<4>().0.iter().filter(|p| (p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000 < 200).count();
     Ok(dark as f64 / (img.width * img.height).max(1) as f64)
 }
 
@@ -70,7 +70,7 @@ pub fn auto_rotate(doc: &mut Document, tesseract: &Path) -> Result<Vec<(u32, i64
         // 300 dpi grayscale: at 150 dpi in colour Tesseract's confidence was low and a
         // sparse page could come out upside down.
         let img = snap.render_page(p, 300.0 / 72.0)?;
-        let luma: Vec<u8> = img.rgba.chunks_exact(4).map(|px| ((px[0] as u32 * 299 + px[1] as u32 * 587 + px[2] as u32 * 114) / 1000) as u8).collect();
+        let luma: Vec<u8> = img.rgba.as_chunks::<4>().0.iter().map(|px| ((px[0] as u32 * 299 + px[1] as u32 * 587 + px[2] as u32 * 114) / 1000) as u8).collect();
         let mut png = Vec::new();
         image::GrayImage::from_raw(img.width, img.height, luma).ok_or_else(|| GlyphbindError::InvalidArgument("Bad page picture".into()))?.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| GlyphbindError::InvalidArgument(e.to_string()))?;
         if let Some(r) = osd_rotation(tesseract, &png).filter(|r| r % 360 != 0) {
@@ -89,7 +89,7 @@ pub fn separator_pages(doc: &Document, marker: &str, blank: bool) -> Result<Vec<
     let mut out = Vec::new();
     for p in 1..=doc.get_pages().len() as u32 {
         let img = snap.render_page(p, 150.0 / 72.0)?;
-        let luma: Vec<u8> = img.rgba.chunks_exact(4).map(|px| ((px[0] as u32 * 299 + px[1] as u32 * 587 + px[2] as u32 * 114) / 1000) as u8).collect();
+        let luma: Vec<u8> = img.rgba.as_chunks::<4>().0.iter().map(|px| ((px[0] as u32 * 299 + px[1] as u32 * 587 + px[2] as u32 * 114) / 1000) as u8).collect();
         let qr = rxing::helpers::detect_in_luma(luma, img.width, img.height, Some(rxing::BarcodeFormat::QR_CODE)).ok().is_some_and(|r| r.getText().to_lowercase().contains(&marker));
         if qr || (blank && crate::text::page_text(doc, p).trim().is_empty() && ink_share(&snap, p)? <= 0.002) {
             out.push(p);

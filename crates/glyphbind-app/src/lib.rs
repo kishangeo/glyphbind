@@ -41,6 +41,17 @@ impl eframe::App for GlyphbindApp {
         if n < 3 {
             startup_mark(&format!("frame {n} start"));
         }
+        // The first window (1360 x 860) can be larger than a laptop screen, or be placed partly
+        // off it, with its Close button out of reach.
+        if n < 5 {
+            let ctx = ui.ctx().clone();
+            let (monitor, outer) = ctx.input(|i| (i.viewport().monitor_size, i.viewport().outer_rect));
+            match monitor.zip(outer).and_then(|(m, o)| fit_window(m, o)) {
+                Some(WindowFit::Maximise) => ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true)),
+                Some(WindowFit::MoveTo(p)) => ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(p)),
+                None => {}
+            }
+        }
         let t = std::time::Instant::now();
         self.frame(ui);
         if n < 3 {
@@ -48,6 +59,39 @@ impl eframe::App for GlyphbindApp {
         }
         slow_frame(t.elapsed(), &self.status_message);
     }
+}
+
+#[derive(Debug, PartialEq)]
+enum WindowFit {
+    Maximise,
+    MoveTo(egui::Pos2),
+}
+
+/// What a new window needs to lie on its screen: nothing if it fits. 48 is room for the taskbar.
+/// Only the screen's size is known, not where it lies, so a window that starts outside
+/// 0..size is on another monitor and is never moved.
+fn fit_window(monitor: egui::Vec2, outer: egui::Rect) -> Option<WindowFit> {
+    let free = egui::vec2(monitor.x, monitor.y - 48.0);
+    if outer.width() > free.x || outer.height() > free.y {
+        return Some(WindowFit::Maximise);
+    }
+    let here = (0.0..monitor.x).contains(&outer.left()) && (0.0..monitor.y).contains(&outer.top());
+    if here && (outer.right() > free.x || outer.bottom() > free.y) {
+        return Some(WindowFit::MoveTo(egui::pos2(outer.left().min(free.x - outer.width()), outer.top().min(free.y - outer.height()))));
+    }
+    None
+}
+
+#[test]
+fn a_new_window_is_kept_on_its_screen() {
+    let at = |x: f32, y: f32, w: f32, h: f32| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
+    let m = egui::vec2(1920.0, 1080.0);
+    assert_eq!(fit_window(m, at(78.0, 78.0, 1376.0, 899.0)), None);
+    assert_eq!(fit_window(m, at(234.0, 234.0, 1376.0, 899.0)), Some(WindowFit::MoveTo(egui::pos2(234.0, 133.0))));
+    assert_eq!(fit_window(egui::vec2(1280.0, 720.0), at(20.0, 20.0, 1376.0, 899.0)), Some(WindowFit::Maximise));
+    // On a monitor to the right, or to the left: left where it is.
+    assert_eq!(fit_window(m, at(2600.0, 234.0, 1376.0, 899.0)), None);
+    assert_eq!(fit_window(m, at(-1500.0, 234.0, 1376.0, 899.0)), None);
 }
 
 /// With GLYPHBIND_FRAME_LOG=file set, appends every frame slower than 50 ms (time and the
@@ -77,6 +121,7 @@ impl GlyphbindApp {
         }
         self.poll_snapshot();
         self.poll_jobs();
+        self.scale_bar_hover = None;
         #[cfg(feature = "demo")]
         demo::apply(self, ctx);
         texsync::poll(self);
@@ -86,9 +131,9 @@ impl GlyphbindApp {
         }
         // Autosave: copy unsaved edits for crash recovery every couple of minutes.
         if self.is_dirty() && self.edits != self.autosaved_edits && self.last_autosave.elapsed() >= recovery::INTERVAL {
-            let path = self.session.as_ref().and_then(|s| s.path.clone());
-            if let Some(doc) = self.take_copy() {
-                recovery::write(doc, path);
+            let doc = self.take_copy();
+            if let (Some(doc), Some(s)) = (doc, &self.session) {
+                recovery::write(doc, s);
             }
             self.autosaved_edits = self.edits;
             self.last_autosave = std::time::Instant::now();

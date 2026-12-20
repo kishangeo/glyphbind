@@ -60,7 +60,26 @@ fn readers_survive_random_and_damaged_input() {
         let _ = synctex::SyncTex::parse(&format!("Content:\n{{1\n[{text}\n"), std::path::Path::new("."));
         let _ = plugins::run_check(&text, &doc);
         let _ = review::signature_from_photo(&rnd);
-        let _ = media::images_to_pdf(&[rnd.clone()]);
+        let _ = media::images_to_pdf(std::slice::from_ref(&rnd));
+    }
+}
+
+/// Pictures with broken dictionaries (odd /Decode, absurd size, short data) go through
+/// the picture tools without a panic.
+#[test]
+fn broken_pictures_do_not_crash_the_tools() {
+    for (decode, w, data) in [(vec![0.0, 1.0, 0.5], 2i64, vec![0u8; 12]), (vec![], 4_000_000_000, vec![1u8; 5]), (vec![1.0], 3, vec![])] {
+        let mut doc = pages::blank_document(100.0, 100.0);
+        let mut dict = lopdf::dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => w, "Height" => w, "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8 };
+        if !decode.is_empty() {
+            dict.set("Decode", decode.into_iter().map(lopdf::Object::Real).collect::<Vec<_>>());
+        }
+        let id = doc.add_object(lopdf::Stream::new(dict, data));
+        let _ = edittools::invert_colours(&mut doc.clone());
+        let _ = media::monochrome_images(&mut doc.clone(), true);
+        let _ = media::grayscale_image(&mut doc.clone(), id);
+        let _ = media::cmyk_image(&mut doc.clone(), id, &|p| [p[0], p[1], p[2], 0]);
+        let _ = colour::convert_to_grayscale(&mut doc.clone());
     }
 }
 
@@ -73,10 +92,23 @@ fn damaged_papers_open_read_and_draw_without_crashing() {
     stamp::add_text_block(&mut doc, 1, 0.1, 0.1, &vec!["Ringwoodite at 20 GPa (see Fig. 1).".to_string(); 4], &stamp::TextStyle { size: 10.0, ..Default::default() }, 14.0).unwrap();
     let mut good = Vec::new();
     doc.save_to(&mut good).unwrap();
+    assert_damaged_copies_survive(&good, 200);
+}
+
+/// The same on a real paper (more structure to damage): set GLYPHBIND_FUZZ_PDF to a PDF and
+/// run with --ignored.
+#[test]
+#[ignore]
+fn damaged_real_paper_survives() {
+    let good = std::fs::read(std::env::var("GLYPHBIND_FUZZ_PDF").expect("GLYPHBIND_FUZZ_PDF")).unwrap();
+    assert_damaged_copies_survive(&good, 300);
+}
+
+fn assert_damaged_copies_survive(good: &[u8], rounds: usize) {
     let mut cases: Vec<Vec<u8>> = (1..=40).map(|i| good[..good.len() * i / 41].to_vec()).collect();
     let mut seed = 0x2545_F491_4F6C_DD1Du64;
-    for round in 0..200 {
-        cases.push(damaged(&good, &mut seed, 1 + round % 6));
+    for round in 0..rounds {
+        cases.push(damaged(good, &mut seed, 1 + round % 6));
     }
     let mut crashed = Vec::new();
     for (i, c) in cases.into_iter().enumerate() {
@@ -85,9 +117,40 @@ fn damaged_papers_open_read_and_draw_without_crashing() {
             let n = doc.get_pages().len() as u32;
             for p in 1..=n.min(3) {
                 let _ = text::page_text(&doc, p);
+                let _ = text::page_images(&doc, p);
+                let _ = text::reflow_paragraphs(&doc, p);
                 let _ = plotdata::series_in(&doc, p, [0.0, 0.0, 1.0, 1.0]);
+                let _ = peerreview::line_numbers(&doc, p);
+                let _ = accessibility::extract_tables(&doc, p);
+                let _ = production::page_boxes(&doc, p);
+                let _ = ocr::needs_ocr(&doc, p);
             }
             let _ = peerreview::check_manuscript(&doc);
+            // What opening a paper and its side panels read.
+            let _ = citations::reference_list(&doc);
+            let _ = figures::find_figures(&doc);
+            let _ = annotations::list_annotations(&doc);
+            let _ = review::comments(&doc);
+            let _ = outline::list_bookmarks(&doc);
+            let _ = outline::list_attachments(&doc);
+            let _ = outline::page_labels(&doc);
+            let _ = forms::list_fields(&doc);
+            let _ = layers::list_layers(&doc);
+            let _ = inspect::inspect_document(&doc);
+            let _ = reference::document_doi(&doc);
+            let _ = reference::guess_title(&doc);
+            let _ = patterns::web_links(&doc);
+            let _ = acccheck::full_check(&doc);
+            let _ = preflight::run_preflight(&doc);
+            let _ = standards::check_pdfa(&doc);
+            let _ = convert::to_rtf(&doc);
+            let _ = office::to_docx(&doc);
+            // Whole-document tools a reader runs on an opened paper.
+            let _ = edittools::invert_colours(&mut doc.clone());
+            let _ = edittools::remove_all_images(&mut doc.clone());
+            let _ = colour::convert_to_grayscale(&mut doc.clone());
+            let _ = media::monochrome_images(&mut doc.clone(), true);
+            let _ = pagetools::remove_blank_pages(&mut doc.clone(), 0.002);
             if let Ok(snap) = render::RenderSnapshot::from_document(&doc) {
                 for p in 1..=n.min(2) {
                     let _ = snap.render_page(p, 0.25);

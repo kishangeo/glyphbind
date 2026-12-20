@@ -331,6 +331,20 @@ fn bar_for(img: &RenderedPage, l: &Label, region: [f64; 4], text_boxes: &[[f64; 
         })
 }
 
+/// Sorts `items` row by row, then from left to right; places less than `row` apart in height
+/// from the first of a row are in that row.
+fn reading_order<T>(items: &mut [T], at: impl Fn(&T) -> (f64, f64), row: f64) {
+    items.sort_by(|a, b| at(a).1.total_cmp(&at(b).1));
+    let mut rest = items;
+    while !rest.is_empty() {
+        let top = at(&rest[0]).1;
+        let n = rest.iter().take_while(|i| at(i).1 - top < row).count();
+        let (line, below) = rest.split_at_mut(n);
+        line.sort_by(|a, b| at(a).0.total_cmp(&at(b).0));
+        rest = below;
+    }
+}
+
 /// Finds scale bars on `page`. Labels come from the page's text, and — when
 /// `tesseract` is given — from text burned into the page's images.
 // ponytail: horizontal bars only (vertical ones are rare); segmented (checkered) bars are not joined.
@@ -571,6 +585,8 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
             chosen.push((Label { text, unit: found[j].0.unit.clone(), ..found[j].0 }, found[j].1));
         }
     }
+    // Listed as the panels are lettered, a b / c d, so a row of the list is easy to match to its panel.
+    reading_order(&mut chosen, |(_, b)| (b.x0 as f64, b.y0 as f64), 20.0 * PX_PER_PT as f64);
     // The scale holds inside the picture the bar is on, not for other pictures of the page.
     let inside = |cx: f64, cy: f64| regions.iter().find(|r| cx >= r[0] && cx <= r[2] && cy >= r[1] && cy <= r[3]).copied();
     let whole: Vec<Option<[f64; 4]>> = chosen.iter().map(|(l, b)| inside((b.x0 + b.x1) as f64 / 2.0, (b.y0 + b.y1) as f64 / 2.0).or_else(|| inside((l.bbox[0] + l.bbox[2]) / 2.0, (l.bbox[1] + l.bbox[3]) / 2.0))).collect();
@@ -618,6 +634,15 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bars_are_listed_in_the_order_of_the_panels() {
+        // Panels a b / c d whose bars are not quite level.
+        let mut v = vec![('c', 10.0, 300.0), ('b', 200.0, 98.0), ('d', 200.0, 296.0), ('a', 10.0, 100.0)];
+        reading_order(&mut v, |p| (p.1, p.2), 20.0);
+        assert_eq!(v.iter().map(|p| p.0).collect::<String>(), "abcd");
+        reading_order(&mut [] as &mut [(char, f64, f64)], |p| (p.1, p.2), 20.0);
+    }
 
     #[test]
     fn ocr_misreadings_of_units() {

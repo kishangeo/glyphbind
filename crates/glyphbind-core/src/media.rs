@@ -82,10 +82,10 @@ pub fn embed_image(doc: &mut Document, data: &[u8]) -> Result<(ObjectId, u32, u3
             png::ColorType::Rgb => (buf, None),
             png::ColorType::Grayscale => (buf, None),
             png::ColorType::Rgba => (
-                buf.chunks(4).flat_map(|p| [p[0], p[1], p[2]]).collect(),
-                Some(buf.chunks(4).map(|p| p[3]).collect()),
+                buf.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect(),
+                Some(buf.chunks_exact(4).map(|p| p[3]).collect()),
             ),
-            png::ColorType::GrayscaleAlpha => (buf.chunks(2).map(|p| p[0]).collect(), Some(buf.chunks(2).map(|p| p[1]).collect())),
+            png::ColorType::GrayscaleAlpha => (buf.chunks_exact(2).map(|p| p[0]).collect(), Some(buf.chunks_exact(2).map(|p| p[1]).collect())),
             png::ColorType::Indexed => return Err(bad("Unsupported PNG palette")),
         };
         let cs = if matches!(info.color_type, png::ColorType::Grayscale | png::ColorType::GrayscaleAlpha) { "DeviceGray" } else { "DeviceRGB" };
@@ -530,8 +530,9 @@ fn decode_pixels(doc: &Document, s: &Stream) -> Result<(u32, u32, u8, Vec<u8>)> 
     }
     let data = if filters.is_empty() { s.content.clone() } else { s.decompressed_content().map_err(|e| bad(&format!("{e}")))? };
     let (n, palette) = color_info(doc, s).ok_or_else(|| bad("Unsupported image colour space"))?;
-    let px = (w * h) as usize;
-    if data.len() < px * n {
+    // In usize, so a bogus Width/Height cannot overflow; such an image fails the length check.
+    let px = w as usize * h as usize;
+    if data.len() < px.saturating_mul(n) {
         return Err(bad("Image data is truncated"));
     }
     Ok(match (n, palette) {
@@ -684,7 +685,7 @@ pub fn monochrome_images(doc: &mut Document, scans: bool) -> Result<DownsampleRe
         if w > u16::MAX as u32 || w < 8 || h < 8 {
             continue;
         }
-        let gray: Vec<u8> = if ch == 1 { data } else { data.chunks(3).map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8).collect() };
+        let gray: Vec<u8> = if ch == 1 { data } else { data.chunks_exact(3).map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8).collect() };
         let two_tone = gray.iter().filter(|v| **v > 40 && **v < 215).count() * 100 < gray.len();
         // A scanned text page is mostly paper and ink; a photo is not, and stays as it is.
         let mostly = gray.iter().filter(|v| **v < 64 || **v > 192).count() * 10 >= gray.len() * 9;
@@ -762,7 +763,7 @@ pub fn grayscale_image(doc: &mut Document, id: ObjectId) -> Result<bool> {
     if ch == 1 {
         return Ok(false);
     }
-    let gray: Vec<u8> = data.chunks(3).map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8).collect();
+    let gray: Vec<u8> = data.chunks_exact(3).map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8).collect();
     let mut dict = s.dict.clone();
     dict.remove(b"DecodeParms");
     dict.remove(b"Decode");
@@ -814,7 +815,7 @@ pub fn cmyk_image(doc: &mut Document, id: ObjectId, conv: &dyn Fn([u8; 3]) -> [u
         return Ok(false);
     }
     let Ok((_, _, 3, data)) = decode_pixels(doc, s) else { return Ok(false) };
-    let cmyk: Vec<u8> = data.chunks(3).flat_map(|p| conv([p[0], p[1], p[2]])).collect();
+    let cmyk: Vec<u8> = data.chunks_exact(3).flat_map(|p| conv([p[0], p[1], p[2]])).collect();
     let mut dict = s.dict.clone();
     for k in [b"DecodeParms".as_slice(), b"Decode", b"Filter"] {
         dict.remove(k);

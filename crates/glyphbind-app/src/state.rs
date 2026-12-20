@@ -349,6 +349,7 @@ pub struct HeaderFooter {
 pub struct Tab {
     pub session: DocumentSession,
     selected_page: u32,
+    page_spot: f32,
     zoom: f32,
     fit_width: bool,
     fit_page: bool,
@@ -376,7 +377,7 @@ pub struct Tab {
 impl Tab {
     /// Where this background tab was left.
     pub fn position(&self) -> Option<crate::settings::Recent> {
-        Some(crate::settings::Recent { path: self.session.path.clone()?, page: self.selected_page, zoom: self.zoom, fit_width: self.fit_width, fit_page: self.fit_page })
+        Some(crate::settings::Recent { path: self.session.path.clone()?, page: self.selected_page, zoom: self.zoom, fit_width: self.fit_width, fit_page: self.fit_page, spot: self.page_spot })
     }
 
     pub fn name(&self) -> String {
@@ -574,8 +575,8 @@ pub struct GlyphbindApp {
     pub cite_spots: std::collections::HashMap<u32, Vec<glyphbind_core::citations::Spot>>,
     pub cite_spots_gen: u64,
     pub cite_back: Option<u32>,
-    /// Where continuous scrolling was when the citation was clicked, to return to the same spot.
-    pub cite_back_y: f32,
+    /// Where on that page the view was when the citation was clicked, to return to the same spot.
+    pub cite_back_spot: f32,
     pub cite_flash: Option<(u32, [f64; 4], std::time::Instant)>,
     /// Markdown comment summaries carry glyphbind:// links to the pages.
     pub md_links: bool,
@@ -711,6 +712,8 @@ pub struct GlyphbindApp {
     pub calib_text: String,
     /// Scale bars found on a page: (page, bar, the value as shown for checking).
     pub scale_bars: Vec<(u32, glyphbind_core::scalebar::ScaleBar, String)>,
+    /// The found bar whose row the mouse is on, in this frame: it is lit up on the page.
+    pub scale_bar_hover: Option<usize>,
     pub measurements: Vec<Measurement>,
     /// Reference panel: DOI (editable), title search, the chosen work and search matches.
     /// Library tool: the index (None while loading or building), progress, search and duplicates.
@@ -727,6 +730,8 @@ pub struct GlyphbindApp {
     pub autosaved_edits: u64,
     pub last_autosave: std::time::Instant,
     pub recovery_offer: Vec<crate::recovery::Recovery>,
+    /// Why the last "Recover" failed, shown in the same window.
+    pub recovery_error: Option<String>,
     pub lib_hits: Vec<glyphbind_core::library::Hit>,
     pub lib_dups: Option<Vec<glyphbind_core::library::DuplicateGroup>>,
     /// Library → Literature map, once made.
@@ -854,7 +859,7 @@ pub struct GlyphbindApp {
     pub split_page: Option<u32>,
     /// Split view follows the main view at this page offset.
     pub split_follow: Option<i64>,
-    /// Vim keys: points to scroll the view by (consumed by the page views), and when `g`
+    /// Keys: points to scroll the view by (consumed by the page views), and when `g`
     /// was last pressed (for `gg`).
     pub scroll_by: f32,
     /// Name for the next saved reading session.
@@ -905,6 +910,11 @@ pub struct GlyphbindApp {
     /// View → Automatically scroll: points per second (continuous view), and where it is.
     pub auto_scroll: Option<f32>,
     pub cont_offset: f32,
+    /// The continuous view has to go to this spot of the selected page (0 = its top): a page was
+    /// chosen. Scrolling into another page never sets it, so the view is not moved then.
+    pub go_to: Option<f32>,
+    /// Where the top of the view is on the selected page (fraction of the page's height).
+    pub page_spot: f32,
     /// Continuous view's sideways scroll position.
     pub cont_offset_x: f32,
     /// How far the hand tool dragged the page since the last frame.
@@ -1095,7 +1105,7 @@ impl GlyphbindApp {
             cite_spots: Default::default(),
             cite_spots_gen: 0,
             cite_back: None,
-            cite_back_y: 0.0,
+            cite_back_spot: 0.0,
             cite_flash: None,
             md_links: true,
             grid_scale: 1.0,
@@ -1199,6 +1209,7 @@ impl GlyphbindApp {
             picture_scales: Vec::new(),
             calib_text: "50 µm".into(),
             scale_bars: Vec::new(),
+            scale_bar_hover: None,
             measurements: Vec::new(),
             library: None,
             library_loaded: false,
@@ -1210,6 +1221,7 @@ impl GlyphbindApp {
             autosaved_edits: 0,
             last_autosave: std::time::Instant::now(),
             recovery_offer: crate::recovery::pending(),
+            recovery_error: None,
             lib_hits: Vec::new(),
             lib_dups: None,
             lib_map: None,
@@ -1316,6 +1328,8 @@ impl GlyphbindApp {
             zoom_click_seen: None,
             auto_scroll: None,
             cont_offset: 0.0,
+            go_to: None,
+            page_spot: 0.0,
             cont_offset_x: 0.0,
             hand_pan: egui::Vec2::ZERO,
             grid_mm: 10.0,
@@ -1753,11 +1767,12 @@ impl GlyphbindApp {
         let session = self.session.take()?;
         if session.dirty {
             // Kept for crash recovery while it sits in the background.
-            crate::recovery::write(session.document.clone(), session.path.clone());
+            crate::recovery::write(session.document.clone(), &session);
         }
         Some(Tab {
             session,
             selected_page: self.selected_page,
+            page_spot: self.page_spot,
             zoom: self.zoom,
             fit_width: self.fit_width,
             fit_page: self.fit_page,
@@ -1815,7 +1830,7 @@ impl GlyphbindApp {
         self.page_view.clear();
         self.selected_page = t.selected_page;
         self.refresh_caches();
-        self.select_page(t.selected_page);
+        self.select_spot(t.selected_page, t.page_spot);
     }
 
     /// Forgets per-document derived state when another document comes into view.
@@ -1944,7 +1959,7 @@ impl GlyphbindApp {
         self.new_document_shown();
         self.remember_position();
         if let Some(old) = &self.session {
-            crate::recovery::clear(old.path.as_deref());
+            crate::recovery::clear(old.path.as_deref(), old.id);
         }
         self.edits = 0;
         self.autosaved_edits = 0;
@@ -1961,7 +1976,7 @@ impl GlyphbindApp {
         self.pdfa_report = None;
         self.revocation.clear();
         self.session = Some(session);
-        self.selected_page = 1;
+        self.select_page(1);
         self.selection.clear();
         self.undo.clear();
         self.redo.clear();
@@ -1986,7 +2001,7 @@ impl GlyphbindApp {
             self.zoom = r.zoom;
             self.fit_width = r.fit_width;
             self.fit_page = r.fit_page;
-            self.select_page(r.page);
+            self.select_spot(r.page, r.spot);
         }
         crate::settings::set_last_dir(path.as_deref().and_then(|p| p.parent()));
         self.remember_position();
@@ -1997,7 +2012,7 @@ impl GlyphbindApp {
     pub fn session_snapshot(&self) -> Vec<crate::settings::Recent> {
         let mut v: Vec<crate::settings::Recent> = self.tabs.iter().flatten().filter_map(Tab::position).collect();
         if let Some(path) = self.session.as_ref().and_then(|s| s.path.clone()) {
-            v.push(crate::settings::Recent { path, page: self.selected_page, zoom: self.zoom, fit_width: self.fit_width, fit_page: self.fit_page });
+            v.push(crate::settings::Recent { path, page: self.selected_page, zoom: self.zoom, fit_width: self.fit_width, fit_page: self.fit_page, spot: self.page_spot });
         }
         v
     }
@@ -2016,14 +2031,14 @@ impl GlyphbindApp {
             self.fit_width = t.fit_width;
             self.fit_page = t.fit_page;
             let n = self.page_count().max(1);
-            self.select_page(t.page.clamp(1, n));
+            self.select_spot(t.page.clamp(1, n), t.spot);
         }
         missing
     }
 
     pub fn remember_position(&mut self) {
         if let Some(path) = self.session.as_ref().and_then(|s| s.path.clone()) {
-            self.settings.remember(crate::settings::Recent { path, page: self.selected_page, zoom: self.zoom, fit_width: self.fit_width, fit_page: self.fit_page });
+            self.settings.remember(crate::settings::Recent { path, page: self.selected_page, zoom: self.zoom, fit_width: self.fit_width, fit_page: self.fit_page, spot: self.page_spot });
         }
         self.settings.dark = Some(self.dark);
         self.settings.single_page = self.view_mode == ViewMode::Rendered;
@@ -2099,7 +2114,7 @@ impl GlyphbindApp {
     pub fn close_document(&mut self) {
         self.remember_position();
         if let Some(old) = &self.session {
-            crate::recovery::clear(old.path.as_deref());
+            crate::recovery::clear(old.path.as_deref(), old.id);
         }
         self.session = None;
         self.undo.clear();
@@ -2108,10 +2123,33 @@ impl GlyphbindApp {
         self.refresh_caches();
     }
 
+    /// Goes to the top of a page.
     pub fn select_page(&mut self, page_num: u32) {
-        let page_num = page_num.clamp(1, self.page_count().max(1));
-        self.selected_page = page_num;
-        self.page_input = page_num.to_string();
+        self.select_spot(page_num, 0.0);
+    }
+
+    /// Goes to a spot of a page (fraction of its height from the top).
+    pub fn select_spot(&mut self, page_num: u32, spot: f32) {
+        self.page_in_view(page_num);
+        let spot = if spot.is_finite() { spot.clamp(-1.0, 1.0) } else { 0.0 };
+        self.page_spot = spot;
+        self.go_to = Some(spot);
+    }
+
+    /// Scrolling brought this page into view: it becomes the current one, and nothing moves.
+    pub fn page_in_view(&mut self, page_num: u32) {
+        self.selected_page = page_num.clamp(1, self.page_count().max(1));
+        self.page_input = self.selected_page.to_string();
+    }
+
+    /// The next (`by` = 1) or previous (-1) page; in the two-page view, pair of pages.
+    pub fn turn_page(&mut self, by: i64) {
+        let pair = if self.view_mode == ViewMode::TwoPage { 2 } else { 1 };
+        let first = (self.selected_page.max(1) as i64 - 1) / pair * pair + 1;
+        let to = first + by * pair;
+        if to >= 1 && to <= self.page_count() as i64 {
+            self.select_page(to as u32);
+        }
     }
 
     /// Runs `work` on a background thread; its message lands in the status bar.
@@ -2130,7 +2168,11 @@ impl GlyphbindApp {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(work());
+            // If the work crashes, `tx` is dropped unused: poll_jobs reports it.
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+                Ok(r) => drop(tx.send(r)),
+                Err(_) => drop(tx),
+            }
             ctx.request_repaint();
         });
         self.status_message = format!("{label}…");
@@ -2146,14 +2188,23 @@ impl GlyphbindApp {
 
     pub fn poll_jobs(&mut self) {
         let mut finished = Vec::new();
+        let mut crashed = None;
         self.jobs.retain(|job| match job.rx.try_recv() {
             Ok(r) => {
                 finished.push(r);
                 false
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
-            Err(_) => false,
+            Err(_) => {
+                crashed = Some(job.label.clone());
+                false
+            }
         });
+        if let Some(label) = crashed {
+            self.ocr_progress = None;
+            self.scale_progress = None;
+            self.status_message = format!("⚠ {label}: stopped by an error inside Glyphbind. The document itself is unchanged.");
+        }
         for r in finished {
             match r {
                 JobResult::Status(s) => self.status_message = s,
@@ -2392,12 +2443,15 @@ impl GlyphbindApp {
 impl Drop for GlyphbindApp {
     fn drop(&mut self) {
         self.remember_position();
+        if std::thread::panicking() {
+            return; // a crash: the recovery copies are what is left of the changes
+        }
         // A clean exit: changes were saved or deliberately discarded.
         if let Some(s) = &self.session {
-            crate::recovery::clear(s.path.as_deref());
+            crate::recovery::clear(s.path.as_deref(), s.id);
         }
         for t in self.tabs.iter().flatten() {
-            crate::recovery::clear(t.session.path.as_deref());
+            crate::recovery::clear(t.session.path.as_deref(), t.session.id);
         }
     }
 }

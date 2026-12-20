@@ -384,7 +384,7 @@ pub fn erase_ink(doc: &mut Document, page: u32, path: &[(f64, f64)], radius: f64
             Ok(Object::Array(s)) => s
                 .iter()
                 .filter_map(|st| deref(doc, st).as_array().ok())
-                .map(|st| st.iter().filter_map(|v| v.as_float().ok().map(f64::from).or_else(|| v.as_i64().ok().map(|i| i as f64))).collect::<Vec<f64>>().chunks_exact(2).map(|c| (c[0], c[1])).collect())
+                .map(|st| st.iter().filter_map(|v| v.as_float().ok().map(f64::from).or_else(|| v.as_i64().ok().map(|i| i as f64))).collect::<Vec<f64>>().as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect())
                 .collect(),
             _ => vec![],
         };

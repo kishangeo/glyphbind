@@ -25,7 +25,7 @@ pub fn apply(app: &mut GlyphbindApp, ctx: &egui::Context) {
         if let Some(list) = value("recent") {
             app.settings.recent = list
                 .split('|')
-                .filter_map(|e| e.rsplit_once(':').and_then(|(p, n)| Some(crate::settings::Recent { path: p.into(), page: n.parse().ok()?, zoom: 1.0, fit_width: true, fit_page: false })))
+                .filter_map(|e| e.rsplit_once(':').and_then(|(p, n)| Some(crate::settings::Recent { path: p.into(), page: n.parse().ok()?, zoom: 1.0, fit_width: true, fit_page: false, spot: 0.0 })))
                 .collect();
         }
         // tick=0,2: those recent files ticked, to open together.

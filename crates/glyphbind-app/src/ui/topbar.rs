@@ -453,18 +453,19 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 
     let n = app.page_count();
     if icon(ui, app.selected_page > 1, "⏴", "Previous page (←)") {
-        app.select_page(app.selected_page - 1);
+        app.turn_page(-1);
     }
     let resp = ui.add(egui::TextEdit::singleline(&mut app.page_input).desired_width(34.0).align(egui::Align2::CENTER_CENTER));
     if resp.lost_focus() {
         match app.page_input.trim().parse::<u32>() {
-            Ok(p) if (1..=n).contains(&p) => app.select_page(p),
+            // Clicking the box and then elsewhere is not a request to go anywhere.
+            Ok(p) if (1..=n).contains(&p) && (p != app.selected_page || ui.input(|i| i.key_pressed(egui::Key::Enter))) => app.select_page(p),
             _ => app.page_input = app.selected_page.to_string(),
         }
     }
     ui.label(format!("/ {n}"));
     if icon(ui, app.selected_page < n, "⏵", "Next page (→)") {
-        app.select_page(app.selected_page + 1);
+        app.turn_page(1);
     }
     if phone {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

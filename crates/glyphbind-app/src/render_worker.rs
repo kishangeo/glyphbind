@@ -111,7 +111,7 @@ fn spawn(name: &str, ctx: Context, latest_only: bool) -> (Sender<Job>, Receiver<
 /// Like [`spawn`] with several render threads sharing one queue (newest job first;
 /// jobs for an older version of the document are dropped). Used for thumbnails and
 /// the continuous view, where many pages are wanted at once.
-fn spawn_pool(name: &str, ctx: Context, workers: usize) -> (Sender<Job>, Receiver<Done>) {
+fn spawn_pool(name: &str, ctx: Context, workers: usize, wanted: Arc<std::sync::Mutex<(u32, u32)>>) -> (Sender<Job>, Receiver<Done>) {
     let (jobs, job_rx) = channel::<Job>();
     let (done_tx, done) = channel::<Done>();
     // (queue, closed)
@@ -136,7 +136,7 @@ fn spawn_pool(name: &str, ctx: Context, workers: usize) -> (Sender<Job>, Receive
             .expect("failed to spawn render queue");
     }
     for i in 0..workers.max(1) {
-        let (shared, done_tx, ctx) = (shared.clone(), done_tx.clone(), ctx.clone());
+        let (shared, done_tx, ctx, wanted) = (shared.clone(), done_tx.clone(), ctx.clone(), wanted.clone());
         thread::Builder::new()
             .name(format!("{name}-{i}"))
             .spawn(move || loop {
@@ -153,6 +153,10 @@ fn spawn_pool(name: &str, ctx: Context, workers: usize) -> (Sender<Job>, Receive
                         q = c.wait(q).unwrap();
                     }
                 };
+                let (first, last) = *wanted.lock().unwrap();
+                if job.page < first || job.page > last {
+                    continue; // scrolled past before its turn came
+                }
                 let image = job.snapshot.render_page(job.page, job.px_per_pt).map_err(|e| e.to_string());
                 if done_tx.send(Done { generation: job.generation, page: job.page, image }).is_err() {
                     return;
@@ -360,6 +364,8 @@ pub struct ThumbWorker {
     /// Each page's bitmap and the scale it was rendered at (the sidebar and the Organize grid
     /// share them, at different sizes).
     textures: HashMap<u32, (TextureHandle, f32)>,
+    /// Pages worth rendering and keeping (first, last); see `keep`.
+    wanted: Arc<std::sync::Mutex<(u32, u32)>>,
     /// Page strips follow night reading; sidebar thumbnails keep their real colours.
     follows_night: bool,
 }
@@ -370,7 +376,8 @@ impl ThumbWorker {
     }
 
     pub fn with_night(ctx: Context, follows_night: bool) -> Self {
-        let (jobs, done) = spawn_pool("thumbnails", ctx, pool_size());
+        let wanted = Arc::new(std::sync::Mutex::new((1, u32::MAX)));
+        let (jobs, done) = spawn_pool("thumbnails", ctx, pool_size(), wanted.clone());
         Self {
             jobs,
             done,
@@ -378,6 +385,7 @@ impl ThumbWorker {
             pending: HashMap::new(),
             failed: HashSet::new(),
             textures: HashMap::new(),
+            wanted,
             follows_night,
         }
     }
@@ -399,12 +407,30 @@ impl ThumbWorker {
         self.textures.values_mut().for_each(|t| t.1 = 0.0);
     }
 
+    /// Forgets the bitmaps of pages outside `first..=last` and skips their waiting renders:
+    /// a long document read at full size filled the graphics memory, page by page.
+    pub fn keep(&mut self, first: u32, last: u32) {
+        *self.wanted.lock().unwrap() = (first, last);
+        self.textures.retain(|p, _| (first..=last).contains(p));
+        self.pending.retain(|p, _| (first..=last).contains(p));
+    }
+
+    #[cfg(test)]
+    pub fn kept(&self) -> usize {
+        self.textures.len()
+    }
+
     /// Moves finished renders into textures. Call once per frame before `get`.
     pub fn poll(&mut self, ctx: &Context) {
-        while let Ok(done) = self.done.try_recv() {
-            if done.generation != self.generation {
-                continue; // render of a document that has since been edited
+        // Full-size pages finishing together go to the graphics card over several frames:
+        // all in one frame held it up, which showed as a jerk while scrolling.
+        let mut pixels = 0;
+        while pixels < 1_500_000 {
+            let Ok(done) = self.done.try_recv() else { return };
+            if done.generation != self.generation || !self.pending.contains_key(&done.page) {
+                continue; // of a document that has since been edited, or a page scrolled past
             }
+            pixels += done.image.as_ref().map_or(0, |i| i.width as usize * i.height as usize);
             let px = self.pending.remove(&done.page).unwrap_or(0.0);
             match done.image {
                 Ok(img) => {
@@ -416,6 +442,7 @@ impl ThumbWorker {
                 }
             }
         }
+        ctx.request_repaint(); // the rest in the next frame
     }
 
     /// Returns the thumbnail if ready; otherwise queues it (once) and returns `None`. A bitmap
@@ -652,6 +679,13 @@ mod tests {
         assert_eq!(w.get(&s, 1, 1.0).unwrap().resolution(), [100, 200]);
         assert_eq!(w.get(&s, 1, 0.5).unwrap().resolution(), [100, 200]);
         assert!(w.pending.is_empty());
+
+        // Pages scrolled past are forgotten, and rendered again when they come back.
+        w.keep(2, 3);
+        assert!(!w.textures.contains_key(&1) && w.textures.contains_key(&2));
+        w.keep(1, u32::MAX);
+        assert!(w.get(&s, 1, 0.5).is_none());
+        eventually(|| { w.poll(&ctx); w.textures.contains_key(&1) });
 
         // An out-of-range page fails once and is not re-queued every frame.
         w.get(&s, 9, 0.5);

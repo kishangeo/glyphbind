@@ -265,8 +265,8 @@ pub fn run(ctx: &Context, app: &mut GlyphbindApp, id: &str) {
             };
         }
         "first_page" if has => app.select_page(1),
-        "prev_page" if has => app.select_page(app.selected_page.saturating_sub(1).max(1)),
-        "next_page" if has => app.select_page((app.selected_page + 1).min(n.max(1))),
+        "prev_page" if has => app.turn_page(-1),
+        "next_page" if has => app.turn_page(1),
         "last_page" if has => app.select_page(n.max(1)),
         "rotate_left" | "rotate_right" if has => {
             let p = app.target_pages();
@@ -465,33 +465,6 @@ pub fn customize_window(ctx: &Context, app: &mut GlyphbindApp) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn commands_are_unique_and_menus_map_to_them() {
-        let all = all();
-        let mut ids: Vec<&str> = all.iter().map(|c| c.id.as_str()).collect();
-        ids.sort();
-        let n = ids.len();
-        ids.dedup();
-        assert_eq!(ids.len(), n, "duplicate command ids");
-        for (text, id) in [("💾  Save", "save"), ("🗐  Combine files…", "combine"), ("Fit width", "fit_width"), ("📂  Open…", "open"), ("Two pages", "view_two"), ("🔍  Find…", "find")] {
-            assert_eq!(by_menu_text(text).map(|c| c.id), Some(id.to_string()), "{text}");
-        }
-        assert!(by_menu_text("About Glyphbind").is_none());
-        for (t, _, _) in CLICK_TOOLS {
-            assert!(by_id(&click_tool_id(*t)).is_some());
-        }
-        assert!(by_id("tool:Measure").is_some() && by_id("tool:Library").is_some());
-        // The research features are reached by the words people type for them.
-        for (query, id) in [("bibtex", "section:Inspect:reference"), ("cite", "section:Inspect:reference"), ("ris", "section:Inspect:reference"), ("retracted", "section:Comment:peer_review"), ("manuscript", "section:Comment:peer_review:manuscript"), ("grains", "section:Measure:grains"), ("digitize", "section:Measure:digitize"), ("rename", "section:Inspect:reference:rename"), ("reviewers", "section:Comment:response_letter")] {
-            assert!(palette_hits(query, true).iter().take(3).any(|c| c.id == id), "{query}: {:?}", palette_hits(query, true).iter().take(3).map(|c| &c.label).collect::<Vec<_>>());
-        }
-    }
-}
-
 /// How well a typed query matches a command name: its letters must appear in order;
 /// runs of letters and word starts score higher. `None` when it does not match.
 fn fuzzy(query: &str, label: &str) -> Option<i32> {
@@ -604,4 +577,31 @@ pub fn palette_window(ctx: &Context, app: &mut GlyphbindApp) {
 #[cfg(test)]
 pub fn fuzzy_for_test(query: &str, label: &str) -> Option<i32> {
     fuzzy(query, label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_are_unique_and_menus_map_to_them() {
+        let all = all();
+        let mut ids: Vec<&str> = all.iter().map(|c| c.id.as_str()).collect();
+        ids.sort();
+        let n = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "duplicate command ids");
+        for (text, id) in [("💾  Save", "save"), ("🗐  Combine files…", "combine"), ("Fit width", "fit_width"), ("📂  Open…", "open"), ("Two pages", "view_two"), ("🔍  Find…", "find")] {
+            assert_eq!(by_menu_text(text).map(|c| c.id), Some(id.to_string()), "{text}");
+        }
+        assert!(by_menu_text("About Glyphbind").is_none());
+        for (t, _, _) in CLICK_TOOLS {
+            assert!(by_id(&click_tool_id(*t)).is_some());
+        }
+        assert!(by_id("tool:Measure").is_some() && by_id("tool:Library").is_some());
+        // The research features are reached by the words people type for them.
+        for (query, id) in [("bibtex", "section:Inspect:reference"), ("cite", "section:Inspect:reference"), ("ris", "section:Inspect:reference"), ("retracted", "section:Comment:peer_review"), ("manuscript", "section:Comment:peer_review:manuscript"), ("grains", "section:Measure:grains"), ("digitize", "section:Measure:digitize"), ("rename", "section:Inspect:reference:rename"), ("reviewers", "section:Comment:response_letter")] {
+            assert!(palette_hits(query, true).iter().take(3).any(|c| c.id == id), "{query}: {:?}", palette_hits(query, true).iter().take(3).map(|c| &c.label).collect::<Vec<_>>());
+        }
+    }
 }

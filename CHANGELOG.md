@@ -5,6 +5,18 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.3.12 - 2026-12-20
+- Continuous scrolling moves steadily from one page to the next, down and up. (The view snapped to the top of each page that came into sight.)
+- After zooming in, the view stays on the spot you zoomed at. Fit page keeps one zoom when pages differ in size, and a page turned in the single-page view opens at its top.
+- Page Up and Page Down scroll by a screen, so no text is skipped, and the up and down arrows scroll a little. The left and right arrows still turn pages, by pairs in the two-page view (they were stuck on the first pair).
+- A tab you return to, another page view and a file opened again are at the same spot of the page, not just on the same page.
+- Long documents use less memory: only the pages near the view are kept as pictures.
+- Unsaved work is safer: every new document has its own recovery copy, a copy that cannot be opened is kept until you discard it, and a crash inside Glyphbind no longer deletes the copies.
+- A background task that crashes says so in the status bar (it stayed at "Exporting…"), and exports report a full disk or a folder that cannot be written.
+- CBZ, EPUB and video exports no longer freeze the window.
+- Scale bars found on a page are listed in panel order (a, b, c, d), and pointing at one in the list highlights it on the page.
+- Error, success and warning texts are easier to read in both themes.
+
 ## 0.3.11 - 2026-12-18
 - Find scale bar reads the data bar of electron-microscope pictures (a small "10 µm" between tick marks), and it reads the pictures of a page in parallel.
 - A scale read from a bar holds in that bar's picture only, in its own panel when one picture holds several. A length drawn elsewhere is given in millimetres of the page, with a warning. (One scale used to apply to the whole page.)

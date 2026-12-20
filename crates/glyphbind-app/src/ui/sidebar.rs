@@ -92,7 +92,9 @@ pub fn thumb_cell(
     }
     if resp.secondary_clicked() && !app.selection.contains(&page) {
         app.selection.clear();
-        app.select_page(page);
+        if page != app.selected_page {
+            app.select_page(page);
+        }
     }
     resp.context_menu(|ui| thumb_menu(ui, app, info));
 
@@ -174,23 +176,28 @@ pub fn thumb_cell(
 fn pages_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let Some(overview) = app.overview.clone() else { return };
     // Keep the selected thumbnail in view when the page changes elsewhere
-    // (arrow keys, toolbar). Remembers last frame's selection and visible rows.
+    // (arrow keys, toolbar, scrolling): moved only as far as needed, so the list follows the
+    // reading steadily. Remembers last frame's selection and the part of the list in view.
     let follow_id = Id::unique("thumb_follow");
-    let (last_sel, first_vis, last_vis) = ui.data(|d| d.get_temp::<(u32, usize, usize)>(follow_id)).unwrap_or((0, 0, 0));
-    let sel_row = app.selected_page.saturating_sub(1) as usize;
+    let (last_sel, from, height) = ui.data(|d| d.get_temp::<(u32, f32, f32)>(follow_id)).unwrap_or((0, 0.0, 0.0));
+    let top = app.selected_page.saturating_sub(1) as f32 * (ROW_H + ui.spacing().item_spacing.y);
     let mut scroll = ScrollArea::vertical().id_salt("thumbs").auto_shrink(false);
-    if app.selected_page != last_sel && (sel_row < first_vis || sel_row >= last_vis) {
-        let row_pitch = ROW_H + ui.spacing().item_spacing.y;
-        scroll = scroll.vertical_scroll_offset(sel_row as f32 * row_pitch);
+    if app.selected_page != last_sel {
+        if top < from {
+            scroll = scroll.vertical_scroll_offset(top);
+        } else if top + ROW_H > from + height {
+            scroll = scroll.vertical_scroll_offset((top + ROW_H - height).max(0.0));
+        }
     }
+    let shown = app.selected_page;
     app.thumbs.poll(ctx);
-    scroll.show_rows(ui, ROW_H, overview.pages.len(), |ui, rows| {
-        ui.data_mut(|d| d.insert_temp(follow_id, (app.selected_page, rows.start, rows.end)));
+    let out = scroll.show_rows(ui, ROW_H, overview.pages.len(), |ui, rows| {
         for idx in rows {
             let size = vec2(ui.available_width(), ROW_H);
             thumb_cell(ui, app, &overview.pages[idx], size, true);
         }
     });
+    ui.data_mut(|d| d.insert_temp(follow_id, (shown, out.state.clamped_offset().y, out.inner_rect.height())));
 }
 
 /// Named destinations: places links and other documents can point to by name.

@@ -258,12 +258,14 @@ pub fn pdf_to_epub(doc: &Document, title: &str) -> Result<Vec<u8>> {
     let mut items = String::new();
     let mut spine = String::new();
     let mut nav = String::new();
+    let h1 = regex::Regex::new(r"<h1>(.*?)</h1>").unwrap();
+    let nav_re = regex::Regex::new(r"<nav>.*?</nav>").unwrap();
     for (i, (name, html)) in chapters.iter().enumerate() {
         let file = format!("c{:03}.xhtml", i + 1);
-        let heading = regex::Regex::new(r"<h1>(.*?)</h1>").unwrap().captures(html).map(|c| c[1].to_string()).unwrap_or_else(|| name.clone());
+        let heading = h1.captures(html).map(|c| c[1].to_string()).unwrap_or_else(|| name.clone());
         // XHTML: the section's body, with void tags closed.
         let body = body_of(html).replace("<br>", "<br/>").replace("<hr>", "<hr/>");
-        let body = regex::Regex::new(r"<nav>.*?</nav>").unwrap().replace_all(&body, "");
+        let body = nav_re.replace_all(&body, "");
         zip.add(&format!("OEBPS/{file}"), format!("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>{heading}</title></head><body>{body}</body></html>").as_bytes())?;
         items.push_str(&format!("<item id=\"c{i}\" href=\"{file}\" media-type=\"application/xhtml+xml\"/>"));
         spine.push_str(&format!("<itemref idref=\"c{i}\"/>"));

@@ -131,7 +131,7 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
         )).strong());
         super::more::histogram(ui, &all, unit);
         if results.iter().any(|r| r.um_per_px.is_none()) && unit == "µm" {
-            ui.label(RichText::new("Images without a scale are left out of the totals: type µm per pixel above and measure again.").small().color(crate::theme::DANGER));
+            ui.label(RichText::new("Images without a scale are left out of the totals: type µm per pixel above and measure again.").small().color(crate::theme::danger(ui)));
         }
         ui.horizontal(|ui| {
             if ui.button("💾 Save summary CSV…").on_hover_text("One line per image and one for all").clicked() {

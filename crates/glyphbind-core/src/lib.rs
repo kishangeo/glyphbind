@@ -86,6 +86,29 @@ pub struct DocumentSession {
     /// Save linearized ("Fast Web View"): the first page shows while the rest loads.
     /// Ignored for password-protected saves (linearization is written unencrypted).
     pub fast_web_view: bool,
+    /// Different for every document opened in this process (a new one has no path to tell it apart by).
+    pub id: u64,
+}
+
+fn next_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Writes `bytes` beside `path`, then swaps the file in, so a failed write (full disk, lost
+/// network drive) never destroys the file being overwritten.
+pub fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("glyphbind-tmp");
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    let result = written.and_then(|_| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// A copy of `doc`, its objects copied on several threads: about 2.5× faster than `clone()` for
@@ -146,25 +169,22 @@ impl DocumentSession {
                 }));
             }
         };
-        Ok(Self { path: Some(pb), document, dirty: false, protection: None, compact: true, fast_web_view: false })
+        Ok(Self { path: Some(pb), document, dirty: false, protection: None, compact: true, fast_web_view: false, id: next_id() })
     }
 
     /// Opens a certificate-encrypted file with a digital ID it was encrypted for.
     pub fn open_with_id<P: AsRef<Path>>(path: P, id: &sign::DigitalId) -> Result<Self> {
         let pb = path.as_ref().to_path_buf();
         let (document, _) = certsec::open_with_id(&std::fs::read(&pb)?, id)?;
-        Ok(Self { path: Some(pb), document, dirty: false, protection: None, compact: true, fast_web_view: false })
+        Ok(Self { path: Some(pb), document, dirty: false, protection: None, compact: true, fast_web_view: false, id: next_id() })
     }
 
     pub fn from_document(document: Document) -> Self {
-        Self { path: None, document, dirty: true, protection: None, compact: true, fast_web_view: false }
+        Self { path: None, document, dirty: true, protection: None, compact: true, fast_web_view: false, id: next_id() }
     }
 
     pub fn save_as<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
         let pb = path.as_ref().to_path_buf();
-        // Write beside the target, then swap it in, so a failed save never
-        // destroys the file being overwritten.
-        let tmp = pb.with_extension("glyphbind-tmp");
         let bytes = match &self.protection {
             Some(p) => {
                 let mut copy = self.document.clone();
@@ -174,8 +194,7 @@ impl DocumentSession {
             None if self.fast_web_view => linearize::linearize(&self.document)?,
             None => save_bytes(&mut self.document, self.compact)?,
         };
-        std::fs::write(&tmp, bytes)?;
-        std::fs::rename(&tmp, &pb)?;
+        write_file(&pb, &bytes)?;
         self.path = Some(pb);
         self.dirty = false;
         Ok(())
@@ -204,6 +223,20 @@ pub fn data_dir() -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn failed_write_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("glyphbind-write-test-{}", std::process::id()));
+        let target = dir.join("paper.pdf");
+        std::fs::create_dir_all(target.join("in the way")).unwrap(); // a folder cannot be replaced by a file
+        assert!(super::write_file(&target, b"new").is_err());
+        assert!(target.is_dir() && std::fs::read_dir(&dir).unwrap().count() == 1, "temporary file left");
+        let file = dir.join("other.pdf");
+        super::write_file(&file, b"old").unwrap();
+        super::write_file(&file, b"new").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn fast_clone_is_an_exact_copy() {
         let mut doc = crate::pages::blank_document(300.0, 300.0);

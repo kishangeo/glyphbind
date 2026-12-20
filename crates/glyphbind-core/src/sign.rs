@@ -361,9 +361,9 @@ fn place_signature(target: &mut Document, reference: &Document, page_id: ObjectI
         let form = target.catalog()?.get(b"AcroForm").and_then(Object::as_reference).ok();
         match form {
             Some(af) => {
-                if !target.objects.contains_key(&af) {
+                if let std::collections::btree_map::Entry::Vacant(e) = target.objects.entry(af) {
                     let d = reference.get_dictionary(af)?.clone();
-                    target.objects.insert(af, Object::Dictionary(d));
+                    e.insert(Object::Dictionary(d));
                 }
                 target.get_dictionary_mut(af)?.set("SigFlags", Object::Integer(3));
             }

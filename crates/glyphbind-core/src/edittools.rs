@@ -174,11 +174,9 @@ pub fn invert_colours(doc: &mut Document) -> Result<usize> {
             _ if s.dict.get(b"Filter").ok().and_then(|f| f.as_name().ok()) == Some(b"JPXDecode".as_slice()) => continue,
             _ => 3,
         };
-        let bpc = s.dict.get(b"BitsPerComponent").and_then(Object::as_i64).unwrap_or(8);
-        let max = ((1i64 << bpc) - 1) as f32;
-        let old: Vec<f32> = s.dict.get(b"Decode").and_then(Object::as_array).map(|a| a.iter().filter_map(|v| v.as_float().ok()).collect()).unwrap_or_else(|_| (0..comps).flat_map(|_| [0.0, if comps == 4 { 1.0 } else { 1.0 }]).collect());
-        let _ = max;
-        let new: Vec<Object> = old.chunks(2).flat_map(|p| [Object::Real(p[1]), Object::Real(p[0])]).collect();
+        let old: Vec<f32> = s.dict.get(b"Decode").and_then(Object::as_array).map(|a| a.iter().filter_map(|v| v.as_float().ok()).collect()).unwrap_or_else(|_| (0..comps).flat_map(|_| [0.0, 1.0]).collect());
+        // chunks_exact: a broken Decode array of odd length must not crash the app.
+        let new: Vec<Object> = old.chunks_exact(2).flat_map(|p| [Object::Real(p[1]), Object::Real(p[0])]).collect();
         s.dict.set("Decode", Object::Array(new));
     }
     page_background(doc, [0.0, 0.0, 0.0])?;
@@ -244,7 +242,7 @@ pub fn scanner_effect(doc: &Document, dpi: f32, seed: u32) -> Result<Document> {
         let angle = ((rnd() % 1200) as f64 / 1000.0 - 0.6).to_radians();
         let (s, c) = angle.sin_cos();
         let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
-        let gray: Vec<u8> = img.rgba.chunks_exact(4).map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8).collect();
+        let gray: Vec<u8> = img.rgba.as_chunks::<4>().0.iter().map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8).collect();
         let mut px = vec![0u8; (w * h) as usize];
         for y in 0..h {
             for x in 0..w {

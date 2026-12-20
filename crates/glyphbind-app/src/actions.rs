@@ -90,7 +90,8 @@ pub fn rename_current(app: &mut GlyphbindApp, new_name: &str) {
         app.status_message = "The file already has this name.".into();
         return;
     }
-    if target.exists() {
+    // On Windows and macOS a new name that differs only in letter case finds the file itself.
+    if target.exists() && std::fs::canonicalize(&target).ok() != std::fs::canonicalize(&old).ok() {
         app.status_message = format!("⚠ {} already exists in that folder.", new_name);
         return;
     }
@@ -155,12 +156,12 @@ pub fn save_as(app: &mut GlyphbindApp) -> bool {
 
 fn save_to(app: &mut GlyphbindApp, path: PathBuf) -> bool {
     let Some(session) = &mut app.session else { return false };
-    let before = session.path.clone();
+    let (before, id) = (session.path.clone(), session.id);
     match session.save_as(&path) {
         Ok(()) => {
             // Saved: the recovery copy (under the old or new name) is no longer needed.
-            crate::recovery::clear(before.as_deref());
-            crate::recovery::clear(Some(&path));
+            crate::recovery::clear(before.as_deref(), id);
+            crate::recovery::clear(Some(&path), id);
             let lock = if session.protection.is_some() { " (password protected)" } else { "" };
             app.status_message = format!("Saved {}{lock}", display_name(&path));
             sync_notes(app, &path);
@@ -190,8 +191,8 @@ fn sync_notes(app: &mut GlyphbindApp, saved: &std::path::Path) {
 /// Saves a document produced by an export (extract / split part) to a chosen path.
 pub fn save_new_document(app: &mut GlyphbindApp, mut doc: lopdf::Document, suggested: &str) {
     if let Some(path) = pdf_dialog().set_file_name(suggested).save_file() {
-        match doc.save(&path) {
-            Ok(_) => app.status_message = format!("Saved {}", display_name(&path)),
+        match glyphbind_core::save_bytes(&mut doc, true).map_err(|e| e.to_string()).and_then(|b| glyphbind_core::write_file(&path, &b).map_err(|e| e.to_string())) {
+            Ok(()) => app.status_message = format!("Saved {}", display_name(&path)),
             Err(e) => app.status_message = format!("⚠ Save failed: {e}"),
         }
     }
@@ -506,7 +507,7 @@ pub fn sign_digitally(app: &mut GlyphbindApp, page: u32, rect: Option<[f64; 4]>)
         None => glyphbind_core::sign::sign_document(&session.document, &id, &opts, tsa.as_deref()),
     }
     .map_err(|e| e.to_string());
-    match signed.and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+    match signed.and_then(|bytes| glyphbind_core::write_file(&path, &bytes).map_err(|e| e.to_string())) {
         Ok(()) => {
             app.open_path(path.clone());
             app.status_message = format!("Signed and saved {} — further changes will invalidate the signature", display_name(&path));
@@ -526,7 +527,7 @@ pub fn add_validation_data(app: &mut GlyphbindApp, ctx: &egui::Context) {
             .map_err(|e| e.to_string())
             .and_then(|file| glyphbind_core::sign::add_validation_data(&file, &trusted).map_err(|e| e.to_string()))
             .and_then(|(bytes, report)| {
-                std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+                glyphbind_core::write_file(&dest, &bytes).map_err(|e| e.to_string())?;
                 Ok(report)
             });
         JobResult::Validation(result.map(|r| (dest, r)))
