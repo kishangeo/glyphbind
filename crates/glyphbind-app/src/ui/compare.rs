@@ -90,7 +90,7 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
                     let name = crate::actions::display_name(&r.path);
                     ui.add_sized([180.0, 0.0], egui::Label::new(RichText::new(name).small()).wrap()).on_hover_text(r.path.display().to_string());
                     if let Some(e) = &r.error {
-                        ui.label(RichText::new(format!("⚠ {e}")).small().color(crate::theme::DANGER));
+                        ui.label(RichText::new(format!("⚠ {e}")).small().color(crate::theme::danger(ui)));
                         for _ in 1..columns.len() {
                             ui.label("");
                         }

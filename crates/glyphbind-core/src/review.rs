@@ -50,7 +50,7 @@ fn nums(doc: &Document, o: Option<&Object>) -> Vec<f64> {
 /// The words under a highlight, underline or strike-out (its /QuadPoints).
 pub fn marked_text(glyphs: &[crate::text::Glyph], quads: &[f64]) -> String {
     quads
-        .chunks_exact(8)
+        .as_chunks::<8>().0.iter()
         .map(|q| {
             let xs = [q[0], q[2], q[4], q[6]];
             let ys = [q[1], q[3], q[5], q[7]];
@@ -80,7 +80,7 @@ pub fn comments(doc: &Document) -> Vec<Comment> {
             let quads = nums(doc, d.get(b"QuadPoints").ok());
             let marked_text = marked_text(&glyphs, &quads);
             let ink = match d.get(b"InkList").map(|o| deref(doc, o)) {
-                Ok(Object::Array(s)) => s.iter().map(|st| nums(doc, Some(st)).chunks_exact(2).map(|p| (p[0], p[1])).collect()).collect(),
+                Ok(Object::Array(s)) => s.iter().map(|st| nums(doc, Some(st)).as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect()).collect(),
                 _ => vec![],
             };
             let l = nums(doc, d.get(b"L").ok());
@@ -310,11 +310,7 @@ pub fn import_comments_xfdf(doc: &mut Document, xfdf: &str) -> Result<(usize, us
             skipped += 1;
             continue;
         }
-        let kind_pdf = match kind.as_str() {
-            "strikeout" => "strikeout",
-            "freetext" => "freetext",
-            k => k,
-        };
+        let kind_pdf = kind.as_str();
         if existing.iter().any(|(p, k, c)| *p == page && k == kind_pdf && *c == text) {
             continue;
         }
@@ -327,7 +323,7 @@ pub fn import_comments_xfdf(doc: &mut Document, xfdf: &str) -> Result<(usize, us
             "highlight" | "underline" | "strikeout" | "squiggly" => {
                 let q = list("coords");
                 let boxes: Vec<[f64; 4]> = if q.len() >= 8 {
-                    q.chunks_exact(8).map(|q| [q[0].min(q[4]).min(q[2]), q[1].min(q[5]).min(q[3]), q[2].max(q[0]).max(q[6]), q[1].max(q[3]).max(q[5])]).collect()
+                    q.as_chunks::<8>().0.iter().map(|q| [q[0].min(q[4]).min(q[2]), q[1].min(q[5]).min(q[3]), q[2].max(q[0]).max(q[6]), q[1].max(q[3]).max(q[5])]).collect()
                 } else if rect.len() == 4 {
                     vec![[rect[0], rect[1], rect[2], rect[3]]]
                 } else {

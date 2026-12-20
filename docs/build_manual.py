@@ -177,12 +177,13 @@ def build():
 
 
 def to_pdf():
+    # (Started by a script, Word stays hidden; one already in use is neither hidden nor closed.)
     ps = (
-        "$w = New-Object -ComObject Word.Application; $w.Visible = $false; "
+        "$w = New-Object -ComObject Word.Application; "
         f"$d = $w.Documents.Open('{DOCX}', $false, $true); "
         # 17 = wdExportFormatPDF; bookmarks from headings (1 = wdExportCreateHeadingBookmarks)
         f"$d.ExportAsFixedFormat('{PDF}', 17, $false, 0, 0, 0, 0, 0, $true, $true, 1, $true, $true, $false); "
-        "$d.Close($false); $w.Quit()"
+        "$d.Close($false); if ($w.Documents.Count -eq 0) { $w.Quit() }"
     )
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
     # File properties: author "kishan tiwari", title empty.

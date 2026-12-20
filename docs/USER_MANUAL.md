@@ -121,7 +121,9 @@ themselves when a page has a time set.
   selecting text. Continuous scrolling stays on while the hand is chosen. Or hold **Space**
   and drag, whatever tool is chosen: let go of Space and the tool is back (not while typing
   in a text box).
-- Pages: ← / → or Page Up / Page Down, Home / End, or type a number in the page box.
+- Pages: ← / →, Home / End, or type a number in the page box. Page Up / Page Down move by a
+  screen when scrolling (by a page in the single page view), and ↑ / ↓ by a little. A file
+  opened again, or a tab you come back to, is where you left it on the page.
 - **Night reading** (View menu or right-click on a page): light text on dark pages. Images are
   inverted too. Glyphbind remembers the choice.
 - **Light / dark theme**: the ☀ button at the top right, or View menu.
@@ -940,7 +942,9 @@ On Windows, `glyphbind.exe` is a small program that runs the command line inside
 | Ctrl+L | Full screen (Esc leaves) |
 | Ctrl++ / Ctrl+- / Ctrl+wheel | Zoom |
 | Ctrl+0 / Ctrl+1 | Fit page / Actual size |
-| ← → Page Up / Page Down | Previous / next page |
+| ← → | Previous / next page (pair of pages in the two-page view) |
+| Page Up / Page Down | Scroll by a screen; previous / next page in the single page view |
+| ↑ ↓ | Scroll a little |
 | Home / End | First / last page |
 | Ctrl+A, Delete (Organize) | Select all pages, delete selected pages |
 | Esc | Leave the current tool, clear the selection |

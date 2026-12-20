@@ -130,6 +130,9 @@ pub(crate) fn finish_polygon(app: &mut GlyphbindApp) {
         let m = crate::state::Measurement { page, points: pts, area: true, size_pt: ms::polygon_area(&user), perimeter_pt: ms::path_length(&user, true) };
         let (v, unit, _) = app.measured(&m);
         app.status_message = format!("Area #{}: {} {unit}", app.measurements.len() + 1, ms::fmt(v));
+        if app.calibrations.contains_key(&page) && app.scale_for(&m).is_none() {
+            app.status_message += " ⚠ Outside the picture the scale was read from: in millimetres of the page. Use this picture's own bar first.";
+        }
         app.measurements.push(m);
         return;
     }
@@ -150,12 +153,12 @@ pub fn signature_bar(ui: &mut Ui, app: &GlyphbindApp) {
     let all_ok = app.sig_status.iter().all(|s| s.ok());
     let (fill, text) = if all_ok {
         let trust = if app.sig_status.iter().all(|s| s.trusted) { " — signer trusted" } else { " (signer identity not verified: not in your trusted certificates)" };
-        (theme::OK, format!("✔ Signed by {} — the document has not been changed since it was signed{trust}", app.sig_status.iter().map(|s| s.signer.as_str()).collect::<Vec<_>>().join(", ")))
+        (Color32::from_rgb(21, 128, 61), format!("✔ Signed by {} — the document has not been changed since it was signed{trust}", app.sig_status.iter().map(|s| s.signer.as_str()).collect::<Vec<_>>().join(", ")))
     } else {
         let why = app.sig_status.iter().filter(|s| !s.ok()).filter_map(|s| s.problem.clone().or_else(|| Some("changes were made after signing".to_string()))).next().unwrap_or_default();
-        (theme::DANGER, format!("⚠ Signature problem: {why}"))
+        (Color32::from_rgb(185, 28, 28), format!("⚠ Signature problem: {why}"))
     };
-    egui::Frame::NONE.fill(fill.gamma_multiply(0.85)).inner_margin(egui::Margin::symmetric(12, 5)).show(ui, |ui| {
+    egui::Frame::NONE.fill(fill).inner_margin(egui::Margin::symmetric(12, 5)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(text).color(Color32::WHITE).strong());
     });
@@ -820,11 +823,12 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
     let mcol = Color32::from_rgb(234, 88, 12);
     // Scale bars found by "Find scale bar": outlined so the reading can be checked.
     if let Some(doc) = app.session.as_ref().map(|s| &s.document) {
-        for (_, b, text) in app.scale_bars.iter().filter(|(p, _, _)| *p == page) {
+        for (i, (_, b, text)) in app.scale_bars.iter().enumerate().filter(|(_, (p, _, _))| *p == page) {
             let to = |pt: (f64, f64)| glyphbind_core::stamp::page_user_to_frac(doc, page, pt.0, pt.1).ok().map(|f| screen(img, f));
             if let (Some(a), Some(e)) = (to(b.start), to(b.end)) {
-                let col = Color32::from_rgb(16, 185, 129);
-                painter.rect_stroke(Rect::from_two_pos(a, e).expand2(vec2(3.0, 6.0)), 2.0, Stroke::new(2.0_f32, col), egui::StrokeKind::Middle);
+                // The bar whose row in the panel the mouse is on stands out.
+                let (col, width) = if app.scale_bar_hover == Some(i) { (Color32::from_rgb(194, 65, 12), 4.0_f32) } else { (Color32::from_rgb(4, 120, 87), 2.0) };
+                painter.rect_stroke(Rect::from_two_pos(a, e).expand2(vec2(3.0, 6.0)), 2.0, Stroke::new(width, col), egui::StrokeKind::Middle);
                 let galley = painter.layout_no_wrap(text.clone(), FontId::proportional(12.0), Color32::WHITE);
                 let r = Rect::from_min_size(pos2(a.x.min(e.x), a.y.min(e.y) - 10.0 - galley.size().y), galley.size() + vec2(8.0, 4.0));
                 painter.rect_filled(r, 3.0, col);
@@ -1341,12 +1345,8 @@ fn cite_back_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             if ui.button(format!("↩ Back to page {back}")).on_hover_text("Return to where you clicked the citation").clicked() {
-                app.select_page(back);
-                // Continuous scrolling: back to the very spot, not the top of the page.
-                if app.view_mode == crate::state::ViewMode::Continuous {
-                    let by = app.cite_back_y - app.cont_offset;
-                    app.scroll_by = if by == 0.0 { 1e-3 } else { by };
-                }
+                // To the very spot, not the top of the page (the scrolling views).
+                app.select_spot(back, app.cite_back_spot);
                 app.cite_back = None;
             }
             if ui.small_button("×").on_hover_text("Hide").clicked() {
@@ -1365,6 +1365,9 @@ fn page_scroll_style() -> egui::style::ScrollStyle {
         dormant_background_opacity: 0.25,
         dormant_handle_opacity: 0.45,
         active_handle_opacity: 0.6,
+        // No springing back at the ends: after zooming in or jumping, egui took the old page
+        // size for the end, and the view slid away from the spot asked for.
+        kinetic: egui::style::KineticScrollStyle { rubber_band: false, ..Default::default() },
         ..egui::style::ScrollStyle::solid()
     }
 }
@@ -1375,7 +1378,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     if let Some(err) = &app.render_error {
         ui.vertical_centered(|ui| {
             ui.add_space(60.0);
-            ui.colored_label(theme::DANGER, format!("Cannot render this document: {err}"));
+            ui.colored_label(theme::danger(ui), format!("Cannot render this document: {err}"));
             ui.label("View → Show text layer still shows the extracted text.");
         });
         return;
@@ -1383,6 +1386,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     if app.page_count() == 0 {
         return;
     }
+    keep_spot(ui, app, 0);
     zoom_with_wheel(ui, app);
     let focus = zoom_focus(app);
     let page = app.selected_page;
@@ -1405,7 +1409,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
     if let Some((p, err)) = &app.page_view.error {
         if *p == page {
-            ui.colored_label(theme::DANGER, format!("Render failed: {err}"));
+            ui.colored_label(theme::danger(ui), format!("Render failed: {err}"));
             return;
         }
     }
@@ -1427,6 +1431,13 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
         let left = ((view.x - size.x) / 2.0).max(0.0);
         let at = vec2(left + f.x * size.x, 20.0 + f.y * size.y);
         app.pan_to = Some((at - (focus - origin)).max(egui::Vec2::ZERO));
+    }
+    // A page chosen: from its top (it opened as far down as the last one was scrolled), once its
+    // picture is there.
+    let mine = tex.page == page;
+    if let Some(spot) = app.go_to.take_if(|_| mine) {
+        app.scroll_by = 0.0;
+        app.pan_to = Some(vec2(app.view_scroll.0.x, if spot > 0.0 { spot * size.y + 4.0 } else { 0.0 }));
     }
     // Marquee zoom: scroll so the dragged box's corner is at the top-left.
     if let Some((p, (fx, fy))) = app.zoom_to.take() {
@@ -1480,6 +1491,9 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
         });
     });
     app.view_scroll = (out.state.clamped_offset(), out.inner_rect.size(), out.content_size);
+    if mine && app.go_to.is_none() {
+        app.page_spot = ((app.view_scroll.0.y - 4.0) / size.y.max(1.0)).max(0.0);
+    }
     if let Some((p, img)) = app.page_rect.filter(|r| r.0 == page) {
         ui.data_mut(|d| d.insert_temp(from_id, (laid_zoom, p, img, out.inner_rect.min)));
     }
@@ -1594,7 +1608,7 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
                 if shown.clicked() {
                     let target = shown_refs[0];
                     app.cite_back = Some(page);
-                    app.cite_back_y = app.cont_offset;
+                    app.cite_back_spot = app.page_spot;
                     app.cite_flash = Some((target.page, target.bbox, std::time::Instant::now()));
                     app.select_page(target.page);
                     // The reference itself into view, not the top of its page.
@@ -1749,6 +1763,16 @@ fn select_text(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
     app.text_selection = (!lines.is_empty()).then_some(TextSelection { page, lines });
 }
 
+/// Another page view was chosen (`cols` pages side by side, 0 = one page at a time): it opens
+/// at the spot being read, not wherever that view was last.
+fn keep_spot(ui: &Ui, app: &mut GlyphbindApp, cols: u32) {
+    let id = Id::unique("page_view_cols");
+    if ui.data(|d| d.get_temp::<u32>(id)).is_some_and(|c| c != cols) {
+        app.go_to.get_or_insert(app.page_spot);
+    }
+    ui.data_mut(|d| d.insert_temp(id, cols));
+}
+
 /// All pages stacked vertically; only those near the viewport are rendered.
 pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     let n = app.page_count();
@@ -1761,13 +1785,15 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     selection_bar(ui, app);
     zoom_with_wheel(ui, app);
     const GAP: f32 = 16.0;
+    // Fitted to the largest page, so the zoom does not change from page to page while scrolling.
     let max_w = (1..=n).map(|p| shown_size(app, p).0).fold(1.0, f32::max) * cols as f32 + GAP * (cols as f32 - 1.0);
-    let avail = ui.available_size() - vec2(48.0, 40.0);
+    let max_h = (1..=n).map(|p| shown_size(app, p).1).fold(1.0, f32::max);
+    app.view_size = ui.available_size();
+    let avail = app.view_size - vec2(48.0, 40.0);
     if app.fit_width {
         app.zoom = (avail.x / max_w).clamp(ZOOM_MIN, ZOOM_MAX);
     } else if app.fit_page {
-        let (w, h) = shown_size(app, app.selected_page);
-        app.zoom = (avail.x / w.max(1.0)).min(avail.y / h.max(1.0)).clamp(ZOOM_MIN, ZOOM_MAX);
+        app.zoom = (avail.x / max_w).min(avail.y / max_h).clamp(ZOOM_MIN, ZOOM_MAX);
     }
     let ppp = ui.ctx().pixels_per_point();
     let max_side = ui.ctx().input(|i| i.max_texture_side) as f32;
@@ -1807,9 +1833,15 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     let laid_zoom = app.zoom;
     let (tops, xs, widest, total) = layout(laid_zoom);
 
-    // Scroll to the page chosen elsewhere (toolbar, sidebar, keys).
-    let seen_id = Id::unique("continuous_page");
-    let seen = ui.data(|d| d.get_temp::<u32>(seen_id));
+    // A page chosen elsewhere (toolbar, sidebar, keys) stays the current one until the view is
+    // moved, also when the middle of the view shows another (short pages, the end of the document).
+    let held_id = Id::unique("continuous_held");
+    let mut held = ui.data(|d| d.get_temp::<bool>(held_id)).unwrap_or(false);
+    // One and two pages side by side are laid out differently: stay at the spot being read.
+    keep_spot(ui, app, cols);
+    let page_height = |p: u32| (sizes[p as usize - 1].1 * laid_zoom).max(1.0);
+    let go_to = app.go_to.take();
+    let jump_to = app.jump_to.take().filter(|j| j.0 >= 1 && j.0 <= n);
     // Last frame's zoom, document and view's top-left on screen.
     let anchor_id = Id::unique("continuous_zoom_anchor");
     let zoom_from = ui.data(|d| d.get_temp::<(f32, u64, Rect)>(anchor_id));
@@ -1824,18 +1856,22 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     // that the page is wider than the window.
     ui.spacing_mut().scroll = page_scroll_style();
     let mut area = ScrollArea::both().id_salt("continuous").auto_shrink(false);
-    if app.hand_pan != egui::Vec2::ZERO {
-        let pan = std::mem::take(&mut app.hand_pan);
-        area = area.scroll_offset(vec2((app.cont_offset_x - pan.x).max(0.0), (app.cont_offset - pan.y).max(0.0)));
-    } else if app.scroll_by != 0.0 {
-        // Vim j / k / Ctrl+D / Ctrl+U.
-        area = area.vertical_scroll_offset((app.cont_offset + app.scroll_by).max(0.0));
+    let dt = ui.input(|i| i.stable_dt).min(0.1);
+    if go_to.is_some() || jump_to.is_some() {
         app.scroll_by = 0.0;
-    } else if let Some(speed) = app.auto_scroll {
-        // Automatic scrolling: a steady glide; Esc or any page key stops it.
-        let dt = ui.input(|i| i.stable_dt).min(0.1);
-        area = area.vertical_scroll_offset(app.cont_offset + speed * app.zoom * dt);
-        ui.ctx().request_repaint();
+        app.hand_pan = egui::Vec2::ZERO;
+    }
+    if let Some((p, r)) = jump_to {
+        // A spot asked for (a comment picked in the list): its middle to the middle of the view.
+        let fy = app.session.as_ref().and_then(|s| page_user_to_frac(&s.document, p, r[0], (r[1] + r[3]) / 2.0).ok()).map_or(0.0, |f| f.1 as f32);
+        let y = tops[p as usize - 1] + fy * page_height(p) - ui.available_height() / 2.0;
+        area = area.vertical_scroll_offset(y.max(0.0));
+    } else if let Some(spot) = go_to {
+        let p = app.selected_page;
+        area = area.vertical_scroll_offset((tops[p as usize - 1] - GAP + spot * page_height(p)).max(0.0));
+    } else if app.hand_pan != egui::Vec2::ZERO {
+        let pan = std::mem::take(&mut app.hand_pan);
+        area = area.scroll_offset((vec2(app.cont_offset_x, app.cont_offset) - pan).max(egui::Vec2::ZERO));
     } else if let Some((old_zoom, _, inner)) = zoom_from.filter(|a| a.1 == app.doc_serial && (a.0 - laid_zoom).abs() > 1e-4) {
         // The zoom changed (preset, fit, Ctrl+wheel): keep the focus point (pointer, last click,
         // or the middle of the view) still, up and down and sideways.
@@ -1849,14 +1885,18 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         let old_w = inner.width().max(old_widest + 2.0 * GAP);
         let new_w = inner.width().max(widest + 2.0 * GAP);
         let x = new_w / 2.0 + (c.x - old_w / 2.0) * laid_zoom / old_zoom;
-        area = area.scroll_offset(vec2((x - rel.x).max(0.0), (y - rel.y).max(0.0)));
-    } else if let Some((p, r)) = app.jump_to.take().filter(|j| j.0 >= 1 && j.0 <= n) {
-        // A spot asked for (a comment picked in the list): its middle to the middle of the view.
-        let fy = app.session.as_ref().and_then(|s| page_user_to_frac(&s.document, p, r[0], (r[1] + r[3]) / 2.0).ok()).map_or(0.0, |f| f.1 as f32);
-        let y = tops[p as usize - 1] + fy * shown_size(app, p).1 * laid_zoom - ui.available_height() / 2.0;
-        area = area.vertical_scroll_offset(y.max(0.0));
-    } else if seen != Some(app.selected_page) {
-        area = area.vertical_scroll_offset(tops[app.selected_page as usize - 1] - GAP);
+        area = area.scroll_offset((vec2(x, y) - rel).max(egui::Vec2::ZERO));
+    } else if app.scroll_by != 0.0 {
+        // Keys: a short glide, so the eye can follow where the text went.
+        let step = app.scroll_by * (1.0 - (-25.0 * dt).exp());
+        let step = if app.scroll_by.abs() < 1.0 { app.scroll_by } else { step };
+        app.scroll_by -= step;
+        area = area.vertical_scroll_offset((app.cont_offset + step).max(0.0));
+        ui.ctx().request_repaint();
+    } else if let Some(speed) = app.auto_scroll {
+        // Automatic scrolling: a steady glide; Esc stops it.
+        area = area.vertical_scroll_offset(app.cont_offset + speed * app.zoom * dt);
+        ui.ctx().request_repaint();
     } else if let Some(dy) = zoom_from.map(|a| ui.cursor().top() - a.2.top()).filter(|d| d.abs() > 0.5 && banner_changed) {
         // A tool's banner came or went above the pages: they stay where they are on screen,
         // so the spot aimed at is still under the pointer.
@@ -1864,7 +1904,6 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     }
     let snapshot = app.render.clone();
     let mut visible_page = None;
-    // A jump made by a click on a page this frame (a citation, a link) must not be undone below.
     let asked = app.selected_page;
     let (mut clicked_at, mut drag_done) = (None, None);
     let out = area.show_viewport(ui, |ui, viewport| {
@@ -1873,6 +1912,10 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         // to. (Asked for first: the workers take the newest request, the pages in view.)
         if let Some(s) = snapshot.as_ref() {
             let ahead = viewport.height().max(400.0);
+            // Bitmaps are kept for the pages around the view, for turning back a little.
+            let near = |p: &u32| tops[*p as usize - 1] + page_height(*p) >= viewport.min.y - ahead && tops[*p as usize - 1] <= viewport.max.y + ahead;
+            let (first, last) = ((1..=n).find(near).unwrap_or(1), (1..=n).rev().find(near).unwrap_or(n));
+            app.strip.keep(first.saturating_sub(3).max(1), last + 3);
             for p in 1..=n {
                 let (y0, h) = (tops[p as usize - 1], sizes[p as usize - 1].1 * app.zoom);
                 let near = |m: f32| y0 + h >= viewport.min.y - m && y0 <= viewport.max.y + m;
@@ -1926,6 +1969,12 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     if app.scrolling {
         ui.ctx().request_repaint(); // one more frame once it rests, for what waited
     }
+    if go_to.is_some() || jump_to.is_some() {
+        held = true;
+    } else if app.scrolling {
+        held = false;
+    }
+    ui.data_mut(|d| d.insert_temp(held_id, held));
     app.cont_offset = out.state.clamped_offset().y;
     app.cont_offset_x = out.state.clamped_offset().x;
     ui.data_mut(|d| d.insert_temp(anchor_id, (laid_zoom, app.doc_serial, out.inner_rect)));
@@ -1946,12 +1995,14 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         crate::actions::loupe(app, ui.ctx(), r);
     }
     loupe_window(ui.ctx(), app);
-    let current = visible_page.unwrap_or(app.selected_page);
-    if current != app.selected_page && app.selected_page == asked {
-        app.select_page(current);
+    // A page asked for this frame (a citation or a tick clicked) is gone to in the next one.
+    if app.go_to.is_none() {
+        if let Some(p) = visible_page.filter(|p| !held && *p != app.selected_page) {
+            app.page_in_view(p);
+        }
+        let p = app.selected_page.clamp(1, n);
+        app.page_spot = (app.cont_offset - (tops[p as usize - 1] - GAP)) / page_height(p);
     }
-    // After a jump, the page last shown is still `asked`, so the next frame scrolls to the new one.
-    ui.data_mut(|d| d.insert_temp(seen_id, if app.selected_page == asked { app.selected_page } else { asked }));
 }
 
 /// Counts the grains in the dragged area and adds each as an area measurement (so the

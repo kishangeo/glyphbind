@@ -4,9 +4,30 @@ use egui::{Color32, FontFamily, FontId, CornerRadius, Stroke, TextStyle, Visuals
 
 pub const ACCENT: Color32 = Color32::from_rgb(79, 70, 229); // indigo-600
 pub const ACCENT_DARK: Color32 = Color32::from_rgb(129, 140, 248); // indigo-400
+/// Marks drawn over a page; for text use [`danger`].
 pub const DANGER: Color32 = Color32::from_rgb(220, 38, 38);
-pub const OK: Color32 = Color32::from_rgb(22, 163, 74);
-pub const WARN: Color32 = Color32::from_rgb(217, 119, 6);
+
+/// Text in the colours of an error, a success and a caution: light tones on the dark theme and
+/// dark tones on the light one, so each is readable on the panels (see the contrast test).
+pub fn danger(ui: &egui::Ui) -> Color32 {
+    status_colours(ui.visuals().dark_mode)[0]
+}
+
+pub fn ok(ui: &egui::Ui) -> Color32 {
+    status_colours(ui.visuals().dark_mode)[1]
+}
+
+pub fn warn(ui: &egui::Ui) -> Color32 {
+    status_colours(ui.visuals().dark_mode)[2]
+}
+
+fn status_colours(dark: bool) -> [Color32; 3] {
+    if dark {
+        [Color32::from_rgb(252, 129, 129), Color32::from_rgb(74, 222, 128), Color32::from_rgb(251, 191, 36)]
+    } else {
+        [Color32::from_rgb(185, 28, 28), Color32::from_rgb(22, 101, 52), Color32::from_rgb(146, 64, 14)]
+    }
+}
 
 pub fn accent(dark: bool) -> Color32 {
     if dark { ACCENT_DARK } else { ACCENT }
@@ -125,4 +146,32 @@ pub fn logo(ctx: &egui::Context) -> egui::TextureHandle {
 pub fn window_icon() -> egui::IconData {
     let img = image::load_from_memory(ICON_PNG).map(|i| i.to_rgba8()).unwrap_or_default();
     egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_text_is_readable_on_both_themes() {
+        let lum = |c: Color32| {
+            let f = |v: u8| {
+                let v = v as f64 / 255.0;
+                if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+        };
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            apply(&ctx, dark);
+            let v = ctx.global_style().visuals.clone();
+            for c in status_colours(dark).into_iter().chain([muted(dark)]) {
+                for back in [v.panel_fill, v.window_fill, v.faint_bg_color] {
+                    let (a, b) = (lum(c), lum(back));
+                    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                    assert!(ratio >= 4.5, "dark {dark}: {c:?} on {back:?} is only {ratio:.2}:1");
+                }
+            }
+        }
+    }
 }

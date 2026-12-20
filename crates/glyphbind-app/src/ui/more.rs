@@ -191,14 +191,17 @@ pub fn export(ui: &mut Ui, app: &mut GlyphbindApp) {
                 let Some(path) = crate::dialog::FileDialog::new().add_filter(ext, &[ext]).set_file_name(format!("{}.{ext}", crate::actions::stem(app))).save_file() else { return };
                 let pages: Vec<u32> = (1..=d.get_pages().len() as u32).collect();
                 let title = crate::actions::stem(app);
-                let bytes = match ext {
-                    "epub" => glyphbind_core::convertin::pdf_to_epub(&d, &title),
-                    _ => glyphbind_core::render::RenderSnapshot::from_document(&d).and_then(|s| if ext == "cbz" { glyphbind_core::convertin::pdf_to_cbz(&s, &pages, 150.0) } else { glyphbind_core::convertin::pdf_to_video(&s, &pages, 5, 1080) }),
-                };
-                app.status_message = match bytes.map_err(|e| e.to_string()).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
-                    Ok(()) => format!("Saved {}", path.display()),
-                    Err(e) => format!("⚠ {e}"),
-                };
+                let what = label.trim_end_matches('…');
+                app.spawn_job(ui.ctx(), &format!("Making the {what}"), move || {
+                    let bytes = match ext {
+                        "epub" => glyphbind_core::convertin::pdf_to_epub(&d, &title),
+                        _ => glyphbind_core::render::RenderSnapshot::from_document(&d).and_then(|s| if ext == "cbz" { glyphbind_core::convertin::pdf_to_cbz(&s, &pages, 150.0) } else { glyphbind_core::convertin::pdf_to_video(&s, &pages, 5, 1080) }),
+                    };
+                    crate::state::JobResult::Status(match bytes.map_err(|e| e.to_string()).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
+                        Ok(()) => format!("Saved {}", path.display()),
+                        Err(e) => format!("⚠ {e}"),
+                    })
+                });
             }
         }
     });
@@ -207,12 +210,10 @@ pub fn export(ui: &mut Ui, app: &mut GlyphbindApp) {
             let page = app.selected_page;
             app.status_message = match glyphbind_core::render::RenderSnapshot::from_document(&d).and_then(|s| glyphbind_core::edittools::extract_photos(&s, page, 300.0)) {
                 Ok(p) if p.is_empty() => "No separate photos found on this page".into(),
-                Ok(p) => {
-                    for (i, png) in p.iter().enumerate() {
-                        let _ = std::fs::write(dir.join(format!("photo{:02}.png", i + 1)), png);
-                    }
-                    format!("Saved {} photo(s) to {}", p.len(), dir.display())
-                }
+                Ok(p) => match p.iter().enumerate().try_for_each(|(i, png)| std::fs::write(dir.join(format!("photo{:02}.png", i + 1)), png)) {
+                    Ok(()) => format!("Saved {} photo(s) to {}", p.len(), dir.display()),
+                    Err(e) => format!("⚠ Could not save the photos: {e}"),
+                },
                 Err(e) => format!("⚠ {e}"),
             };
         }
@@ -229,7 +230,7 @@ pub fn certificates(ui: &mut Ui, app: &mut GlyphbindApp) {
         if ui.add_enabled(saved.is_some(), egui::Button::new("Timestamp…")).on_hover_text("Proves the file existed, unchanged, at this time (RFC 3161), without signing it").on_disabled_hover_text("Save the file first").clicked() {
             if let Some(src) = saved {
                 if let Some(out) = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{}_timestamped.pdf", crate::actions::stem(app))).save_file() {
-                    let r = std::fs::read(&src).map_err(|e| e.to_string()).and_then(|f| glyphbind_core::sign::timestamp_document(&f, &app.tsa_url).map_err(|e| e.to_string())).and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
+                    let r = std::fs::read(&src).map_err(|e| e.to_string()).and_then(|f| glyphbind_core::sign::timestamp_document(&f, &app.tsa_url).map_err(|e| e.to_string())).and_then(|b| glyphbind_core::write_file(&out, &b).map_err(|e| e.to_string()));
                     match r {
                         Ok(()) => app.open_path(out),
                         Err(e) => app.status_message = format!("⚠ {e}"),
@@ -253,7 +254,7 @@ pub fn certificates(ui: &mut Ui, app: &mut GlyphbindApp) {
                     let r = glyphbind_core::sign::DigitalId::from_windows_store(&id.der, false)
                         .and_then(|d| std::fs::read(&src).map_err(Into::into).and_then(|f| glyphbind_core::sign::sign_incremental(&f, &d, &opts, None)))
                         .map_err(|e| e.to_string())
-                        .and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string()));
+                        .and_then(|b| glyphbind_core::write_file(&out, &b).map_err(|e| e.to_string()));
                     match r {
                         Ok(()) => app.open_path(out),
                         Err(e) => app.status_message = format!("⚠ {e}"),
@@ -346,7 +347,8 @@ pub fn split_view(ctx: &egui::Context, root: &mut egui::Ui, app: &mut GlyphbindA
             let ppp = ctx.pixels_per_point();
             // Rendered at the panel's width (the renderer caches per page).
             let px = (w * ppp / 612.0).clamp(0.5, 4.0);
-            egui::ScrollArea::vertical().show(ui, |ui| match app.split_strip.get(&snap, page, px) {
+            // (Each page from its own top.)
+            egui::ScrollArea::vertical().id_salt(("split", page)).show(ui, |ui| match app.split_strip.get(&snap, page, px) {
                 Some(t) => {
                     let s = t.resolution_vec2();
                     ui.image((t.id(), egui::vec2(w, w * s.y / s.x.max(1.0))));
@@ -413,24 +415,9 @@ pub fn file_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
     let path = app.session.as_ref().and_then(|s| s.path.clone());
     if ui.add_enabled(path.is_some() && !app.is_dirty(), egui::Button::new("🏷  Rename the file from its title")).on_disabled_hover_text("Save the file first").clicked() {
         ui.close();
-        if let (Some(p), Some(s)) = (path, app.session.as_ref()) {
+        if let Some(s) = app.session.as_ref() {
             match glyphbind_core::edittools::suggested_name(&s.document) {
-                Some(n) => {
-                    let target = p.with_file_name(format!("{n}.pdf"));
-                    app.status_message = if target.exists() {
-                        format!("⚠ {} already exists", target.display())
-                    } else {
-                        match std::fs::rename(&p, &target) {
-                            Ok(()) => {
-                                if let Some(s) = app.session.as_mut() {
-                                    s.path = Some(target.clone());
-                                }
-                                format!("Renamed to {}", target.display())
-                            }
-                            Err(e) => format!("⚠ {e}"),
-                        }
-                    };
-                }
+                Some(n) => crate::actions::rename_current(app, &format!("{n}.pdf")),
                 None => app.status_message = "⚠ No title found on the first page".into(),
             }
         }

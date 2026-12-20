@@ -66,6 +66,9 @@ pub struct Recent {
     pub zoom: f32,
     pub fit_width: bool,
     pub fit_page: bool,
+    /// How far down the page the top of the view was (fraction of the page's height).
+    #[serde(default)]
+    pub spot: f32,
 }
 
 fn file() -> PathBuf {
@@ -137,7 +140,7 @@ mod tests {
     #[test]
     fn settings_round_trip_and_recent_order() {
         let path = std::env::temp_dir().join(format!("glyphbind-settings-{}.json", std::process::id()));
-        let r = |p: &str, page| Recent { path: PathBuf::from(p), page, zoom: 1.0, fit_width: true, fit_page: false };
+        let r = |p: &str, page| Recent { path: PathBuf::from(p), page, zoom: 1.0, fit_width: true, fit_page: false, spot: 0.0 };
         let mut s = Settings { dark: Some(true), author: Some("Kishan Tiwari".into()), ..Default::default() };
         for i in 0..MAX_RECENT + 3 {
             s.remember(r(&format!("C:\\papers\\p{i}.pdf"), 1));

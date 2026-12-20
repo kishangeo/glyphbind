@@ -49,6 +49,8 @@ impl Harness {
         let mut app = GlyphbindApp::with_context(&ctx, crate::settings::Settings::default());
         // The tests click on single pages (continuous scrolling, the default, has its own tests).
         app.view_mode = crate::state::ViewMode::Rendered;
+        // Copies that the recovery tests, running at the same time, have just written.
+        app.recovery_offer.clear();
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!("glyphbind-uitest-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
@@ -97,6 +99,38 @@ impl Harness {
         self.app.open_path(path.clone());
         self.settle();
         path
+    }
+
+    /// Blank pages of the given sizes, opened in continuous scrolling.
+    fn open_blank(&mut self, name: &str, sizes: &[(f64, f64)]) {
+        let mut doc = glyphbind_core::pages::blank_document(sizes[0].0, sizes[0].1);
+        for (i, s) in sizes.iter().enumerate().skip(1) {
+            glyphbind_core::pages::insert_blank_page(&mut doc, i as u32, s.0, s.1).unwrap();
+        }
+        let path = self.dir.join(name);
+        doc.save(&path).unwrap();
+        self.app.open_path(path);
+        self.app.view_mode = crate::state::ViewMode::Continuous;
+        for _ in 0..10 {
+            self.frame();
+        }
+    }
+
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.frame();
+        }
+    }
+
+    fn key(&mut self, key: egui::Key) {
+        let ev = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        self.frame_with(vec![ev(true)], Modifiers::NONE);
+        self.frame_with(vec![ev(false)], Modifiers::NONE);
+        self.frames(4);
+    }
+
+    fn wheel(&mut self, dy: f32) {
+        self.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::NONE }], Modifiers::NONE);
     }
 
     fn move_to(&mut self, p: Pos2) {
@@ -826,7 +860,7 @@ fn command_palette_finds_and_runs_commands() {
     assert_eq!(h.app.palette.as_ref().unwrap().1, 1);
     h.frame_with(key(egui::Key::Escape, Modifiers::NONE), Modifiers::NONE);
     assert!(h.app.palette.is_none());
-    assert_eq!(super::ui::commands::fuzzy_for_test("msr len", "Measure length").is_some(), true);
+    assert!(super::ui::commands::fuzzy_for_test("msr len", "Measure length").is_some());
     assert!(super::ui::commands::fuzzy_for_test("zzz", "Measure length").is_none());
 }
 
@@ -858,14 +892,37 @@ fn scale_bar_is_found_and_calibrates_the_page() {
     }
     assert_eq!(h.app.scale_bars.len(), 1, "{}", h.app.status_message);
     assert_eq!(h.app.scale_bars[0].2, "20 µm");
+    // Pointing at its row lights the bar up on the page.
+    h.frame();
+    let side = Rect::from_min_max(Pos2::new(SCREEN.x - 420.0, 0.0), Pos2::new(SCREEN.x, SCREEN.y - 40.0));
+    let row = h.find_text("pt bar", Some(side)).expect("the found bar is listed");
+    h.frame_with(vec![Event::PointerMoved(row.center())], Modifiers::NONE);
+    h.frame();
+    assert_eq!(h.app.scale_bar_hover, Some(0));
+    h.frame_with(vec![Event::PointerMoved(Pos2::new(5.0, 5.0))], Modifiers::NONE);
+    h.frame();
+    assert_eq!(h.app.scale_bar_hover, None);
     h.frame();
     // The button in the tool panel (the status bar also says "press Use").
     let panel = Rect::from_min_max(Pos2::new(SCREEN.x - 420.0, 0.0), Pos2::new(SCREEN.x, SCREEN.y - 40.0));
+    // A real click spans several frames: Use must not move once it is shown, or the press
+    // and the release land on different spots and the click is lost.
+    let first = h.find_text("Use", Some(panel)).expect("Use shown");
+    for _ in 0..6 {
+        h.frame();
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    assert_eq!(h.find_text("Use", Some(panel)), Some(first), "Use moved after it appeared");
     h.click_text("Use", Some(panel));
     let s = h.app.calibrations.get(&1).expect("page calibrated");
     assert_eq!(s.unit, "µm");
     assert!((s.units_per_pt - 20.0 / 60.0).abs() < 0.005, "{s:?}");
     assert_eq!(h.app.click_tool, ClickTool::Measure, "ready to measure");
+    // Remove scale: the status bar must not still say the page is calibrated.
+    h.frame();
+    h.click_text("Remove scale", Some(panel));
+    assert!(h.app.calibrations.get(&1).is_none());
+    assert!(!h.app.status_message.contains("calibrated"), "{}", h.app.status_message);
 }
 
 /// Choosing a tool that works on the page (sticky note, text box) puts a banner over the
@@ -960,6 +1017,12 @@ fn the_page_keeps_its_zoom_while_measuring() {
         h.frame();
     }
     assert_eq!(h.app.zoom, zoom, "the page was re-zoomed when the measurements were listed");
+    // Ending the tool (Esc) does not shrink the page either.
+    h.app.click_tool = ClickTool::None;
+    for _ in 0..6 {
+        h.frame();
+    }
+    assert_eq!(h.app.zoom, zoom, "the page was re-zoomed when the tool was put down");
 }
 
 /// A page can hold pictures at different magnifications: a scale read from one picture's
@@ -1562,7 +1625,7 @@ fn pointer_and_selection_stand_out_on_light_and_dark_pages() {
     let out = h.frame().clone();
     crate::render_worker::NIGHT.store(false, std::sync::atomic::Ordering::Relaxed);
     let cols = pointer_colours(&out, at);
-    assert!(cols.iter().any(|c| *c == egui::Color32::WHITE), "white pointer on dark paper: {cols:?}");
+    assert!(cols.contains(&egui::Color32::WHITE), "white pointer on dark paper: {cols:?}");
 }
 
 /// The welcome screen's sections share one centre line, a very long recent file name stays
@@ -1571,11 +1634,12 @@ fn pointer_and_selection_stand_out_on_light_and_dark_pages() {
 fn welcome_is_centred_and_the_rail_holds_its_labels() {
     let mut h = Harness::new();
     let long = "Acosta Maeda_2013_AM_The pressures and temperatures of meteorite impact_ Evidence from micro-Raman mapping of mineral phases in the strongly shocked Taiban ordinary chondrite.pdf";
-    h.app.settings.recent.push(crate::settings::Recent { path: h.dir.join(long), page: 1, zoom: 1.0, fit_width: false, fit_page: true });
+    h.app.settings.recent.push(crate::settings::Recent { path: h.dir.join(long), page: 1, zoom: 1.0, fit_width: false, fit_page: true, spot: 0.0 });
     for _ in 0..4 {
         h.frame();
     }
-    let title = h.find_text("Glyphbind PDF Studio", None).expect("welcome title");
+    // Below the menu and toolbar, which carry the name too.
+    let title = h.find_text("Glyphbind", Some(Rect::from_min_max(Pos2::new(100.0, 120.0), Pos2::new(SCREEN.x, SCREEN.y)))).expect("welcome title");
     let cards = h.find_text("Combine files", None).expect("cards");
     let recent = h.find_text("Recent files", None).expect("recent heading");
     let what = h.find_text("What you can do", None).expect("what you can do");
@@ -1766,7 +1830,7 @@ fn several_recent_files_open_together() {
     let mut h = Harness::new();
     let files: Vec<_> = (1..=4).map(|i| h.write_paper(&format!("recent-{i}.pdf"))).collect();
     for f in files.iter().rev() {
-        h.app.settings.remember(crate::settings::Recent { path: f.clone(), page: 1, zoom: 1.0, fit_width: true, fit_page: false });
+        h.app.settings.remember(crate::settings::Recent { path: f.clone(), page: 1, zoom: 1.0, fit_width: true, fit_page: false, spot: 0.0 });
     }
     h.frame();
     h.frame();
@@ -1875,8 +1939,8 @@ fn clicking_a_citation_goes_to_its_reference_in_every_view() {
         h.click(q);
         let fq = h.app.zoom_click.filter(|z| z.0 == 1).expect("second click missed page 1").1;
         let at = Pos2::new(
-            p.x + ((cite.0 - fp.0 as f64) * (q.x - p.x) as f64 / (fq.0 - fp.0) as f64) as f32,
-            p.y + ((cite.1 - fp.1 as f64) * (q.y - p.y) as f64 / (fq.1 - fp.1) as f64) as f32,
+            p.x + ((cite.0 - fp.0) * (q.x - p.x) as f64 / ((fq.0 - fp.0))) as f32,
+            p.y + ((cite.1 - fp.1) * (q.y - p.y) as f64 / ((fq.1 - fp.1))) as f32,
         );
         h.click(at);
         for _ in 0..6 {
@@ -2043,4 +2107,358 @@ fn highlight_with_a_note_opens_the_note_for_typing() {
     let a = &h.app.annotations[0];
     assert_eq!((a.subtype.as_str(), a.contents.as_str()), ("Highlight", ""));
     assert_eq!(h.app.edit_comment.as_ref().map(|e| (e.0, e.1)), Some((1, a.index)));
+}
+
+/// Every label in the tool rail fits at its full size (11.5 pt); a shrunk label is hard to read.
+#[test]
+fn rail_labels_fit_at_full_size() {
+    let mut h = Harness::new();
+    h.frame();
+    let font = egui::FontId::proportional(11.5);
+    let too_wide: Vec<(&str, f32)> = Tool::ALL
+        .iter()
+        .map(|t| (t.rail_label(), h.ctx.fonts_mut(|f| f.layout_no_wrap(t.rail_label().to_string(), font.clone(), egui::Color32::WHITE).size().x)))
+        .filter(|(_, w)| *w > 86.0 - 8.0 - 4.0)
+        .collect();
+    assert!(too_wide.is_empty(), "{too_wide:?}");
+}
+
+#[test]
+fn a_crashed_job_is_reported() {
+    let mut h = Harness::new();
+    h.open_paper("job.pdf", &["Text"]);
+    let ctx = h.ctx.clone();
+    h.app.spawn_job(&ctx, "Exporting images", || panic!("expected by the test"));
+    for _ in 0..200 {
+        h.frame();
+        if h.app.jobs.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(h.app.jobs.is_empty(), "the crashed job never ended");
+    assert!(h.app.status_message.contains("Exporting images: stopped by an error"), "{}", h.app.status_message);
+}
+
+#[test]
+fn a_copy_that_cannot_be_recovered_is_kept() {
+    let mut h = Harness::new();
+    let offer = |name: &str, bytes: &[u8]| {
+        let pdf = h.dir.join(name);
+        std::fs::write(&pdf, bytes).unwrap();
+        crate::recovery::Recovery { pdf, original: None, saved_at: 0, pid: 0, protected: true }
+    };
+    let bad = offer("bad.pdf", b"%PDF-1.7 cut short");
+    h.app.recovery_offer = vec![bad.clone()];
+    for _ in 0..3 {
+        h.frame();
+    }
+    let r = h.texts().into_iter().find(|(t, _)| t == "Recover").unwrap().1;
+    h.click(r.center());
+    for _ in 0..3 {
+        h.frame();
+    }
+    assert!(bad.pdf.is_file(), "the only copy was deleted");
+    assert_eq!(h.app.recovery_offer.len(), 1);
+    assert!(h.find_text("The copy of the new document is damaged", None).is_some(), "the reason is not shown");
+    let r = h.texts().into_iter().find(|(t, _)| t == "Discard").unwrap().1;
+    h.click(r.center());
+    for _ in 0..3 {
+        h.frame();
+    }
+    assert!(!bad.pdf.exists() && h.app.recovery_offer.is_empty());
+
+    // A good copy opens as unsaved changes, and stays on disk until they are saved.
+    let good = crate::recovery::Recovery { pdf: h.write_paper("good.pdf"), ..bad };
+    h.app.recovery_offer = vec![good];
+    for _ in 0..3 {
+        h.frame();
+    }
+    let r = h.texts().into_iter().find(|(t, _)| t == "Recover").unwrap().1;
+    h.click(r.center());
+    for _ in 0..3 {
+        h.frame();
+    }
+    assert!(h.app.is_dirty() && h.app.recovery_offer.is_empty());
+    assert!(h.app.status_message.contains("password was not kept"), "{}", h.app.status_message);
+    let id = h.app.session.as_ref().unwrap().id;
+    assert!(crate::recovery::slot(None, id).is_file(), "no copy while the changes are unsaved");
+    h.app.close_document();
+    assert!(!crate::recovery::slot(None, id).exists());
+}
+
+#[test]
+fn a_crash_keeps_the_recovery_copy() {
+    let copy = |crash: bool| {
+        let mut h = Harness::new();
+        h.open_paper("job.pdf", &["Text"]);
+        let s = h.app.session.as_ref().unwrap();
+        let pdf = crate::recovery::slot(s.path.as_deref(), s.id);
+        std::fs::create_dir_all(pdf.parent().unwrap()).unwrap();
+        std::fs::write(&pdf, b"changes").unwrap();
+        let h = std::panic::AssertUnwindSafe(h);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _h = h;
+            assert!(!crash, "expected by the test");
+        }));
+        let kept = pdf.exists();
+        std::fs::remove_file(&pdf).ok();
+        kept
+    };
+    assert!(copy(true), "a crash deleted the copy");
+    assert!(!copy(false), "a clean exit left the copy");
+}
+
+#[test]
+fn renaming_can_change_only_the_letter_case() {
+    let mut h = Harness::new();
+    let path = h.write_paper("paper one.pdf");
+    h.app.open_path(path);
+    crate::actions::rename_current(&mut h.app, "Paper One.pdf");
+    assert_eq!(h.app.status_message, "Renamed to Paper One.pdf");
+    h.write_paper("taken.pdf");
+    crate::actions::rename_current(&mut h.app, "taken.pdf");
+    assert!(h.app.status_message.contains("already exists"));
+}
+
+/// Reported: in continuous scrolling the view jumped whenever the next (or previous) page
+/// came into view. The wheel must move it steadily, down and up again.
+#[test]
+fn wheel_scrolling_glides_over_page_boundaries() {
+    let mut h = Harness::new();
+    h.open_blank("glide.pdf", &[(595.0, 842.0); 6]);
+    for dir in [-1.0_f32, 1.0] {
+        let mut pages = std::collections::BTreeSet::new();
+        h.move_to(Pos2::new(SCREEN.x / 2.0, SCREEN.y / 2.0));
+        for _ in 0..400 {
+            let before = h.app.cont_offset;
+            h.wheel(dir * 30.0);
+            let by = h.app.cont_offset - before;
+            assert!(by * dir <= 0.5 && by.abs() < 60.0, "jumped by {by} at offset {before}, page {}", h.app.selected_page);
+            pages.insert(h.app.selected_page);
+        }
+        assert_eq!(pages.len(), 6, "pages passed: {pages:?}");
+    }
+}
+
+/// A page chosen (box, keys, sidebar) is shown from its top and stays the current one, also
+/// when the pages are so small, or so near the end, that the middle of the view is another's.
+#[test]
+fn a_chosen_page_stays_chosen_and_pairs_turn_together() {
+    let mut h = Harness::new();
+    h.open_blank("small.pdf", &[(595.0, 842.0); 12]);
+    h.app.fit_width = false;
+    h.app.zoom = 0.2;
+    for _ in 0..4 {
+        h.frame();
+    }
+    for p in [3, 12, 7] {
+        h.app.select_page(p);
+        for _ in 0..8 {
+            h.frame();
+        }
+        assert_eq!(h.app.selected_page, p, "at 20 %");
+    }
+    // Two pages side by side: → goes to the next pair (it was stuck on the first one).
+    h.app.zoom = 0.8;
+    h.app.view_mode = crate::state::ViewMode::TwoPage;
+    h.app.select_page(1);
+    for want in [3, 5] {
+        h.key(egui::Key::ArrowRight);
+        assert_eq!(h.app.selected_page, want);
+    }
+    h.key(egui::Key::ArrowLeft);
+    assert_eq!(h.app.selected_page, 3);
+    // Changing the view stays at the spot being read.
+    h.app.scroll_by = 100.0;
+    h.frames(20);
+    let (page, spot) = (h.app.selected_page, h.app.page_spot);
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    h.frames(6);
+    assert!(h.app.selected_page == page && (h.app.page_spot - spot).abs() < 0.01, "was on {page} at {spot}, now {} at {}", h.app.selected_page, h.app.page_spot);
+}
+
+/// Pages of different sizes: the zoom must not change while scrolling from one to another.
+#[test]
+fn fit_page_keeps_one_zoom_while_scrolling() {
+    let mut h = Harness::new();
+    h.open_blank("mixed.pdf", &[(595.0, 842.0), (1190.0, 842.0), (595.0, 842.0), (420.0, 595.0)]);
+    h.app.fit_width = false;
+    h.app.fit_page = true;
+    h.frames(6);
+    let zoom = h.app.zoom;
+    h.move_to(Pos2::new(SCREEN.x / 2.0, SCREEN.y / 2.0));
+    for _ in 0..150 {
+        h.wheel(-30.0);
+        assert_eq!(h.app.zoom, zoom, "on page {}", h.app.selected_page);
+    }
+    assert!(h.app.selected_page >= 3);
+}
+
+/// Page Down reads on by a screen, the arrows by a little; Home works from partway down page 1.
+#[test]
+fn keys_scroll_the_text_without_skipping_any() {
+    let mut h = Harness::new();
+    h.open_blank("keys.pdf", &[(595.0, 842.0); 5]);
+    let mut was = h.app.cont_offset;
+    for k in 0..6 {
+        h.key(egui::Key::PageDown);
+        h.frames(25);
+        let by = h.app.cont_offset - was;
+        assert!(by > 100.0 && by < h.app.view_size.y, "Page Down {k} moved {by} of a {} view", h.app.view_size.y);
+        was = h.app.cont_offset;
+    }
+    h.key(egui::Key::ArrowUp);
+    h.frames(25);
+    assert!((was - h.app.cont_offset - 60.0).abs() < 1.0);
+    h.key(egui::Key::Home);
+    h.frames(4);
+    assert!(h.app.cont_offset < 1.0 && h.app.selected_page == 1);
+    h.key(egui::Key::ArrowDown);
+    h.frames(25);
+    h.key(egui::Key::Home);
+    h.frames(4);
+    assert!(h.app.cont_offset < 1.0, "Home from partway down page 1: {}", h.app.cont_offset);
+    h.key(egui::Key::End);
+    h.frames(6);
+    assert_eq!(h.app.selected_page, 5);
+}
+
+/// Another tab and back, or the file closed and opened again: at the same spot of the page.
+#[test]
+fn tabs_and_reopened_files_return_to_the_spot_read() {
+    let mut h = Harness::new();
+    h.open_blank("one.pdf", &[(595.0, 842.0); 5]);
+    h.app.select_page(3);
+    h.frames(4);
+    h.app.scroll_by = 200.0;
+    h.frames(25);
+    let (page, at) = (h.app.selected_page, h.app.cont_offset);
+    h.open_blank("two.pdf", &[(595.0, 842.0); 5]);
+    assert!(h.app.selected_page == 1 && h.app.cont_offset < 1.0, "a new file starts at its top, not at {}", h.app.cont_offset);
+    h.app.switch_tab(0);
+    h.frames(6);
+    assert!(h.app.selected_page == page && (h.app.cont_offset - at).abs() < 2.0, "tab: {} instead of {at}", h.app.cont_offset);
+    h.app.close_tab();
+    h.app.open_path(h.dir.join("one.pdf"));
+    h.frames(6);
+    assert!(h.app.selected_page == page && (h.app.cont_offset - at).abs() < 2.0, "reopened: {} instead of {at}", h.app.cont_offset);
+}
+
+/// Clicking into the page box and then on the page goes nowhere; Enter goes to the page's top.
+#[test]
+fn leaving_the_page_box_does_not_move_the_view() {
+    let mut h = Harness::new();
+    h.open_blank("box.pdf", &[(595.0, 842.0); 5]);
+    h.app.select_page(2);
+    h.frames(4);
+    h.app.scroll_by = 150.0;
+    h.frames(25);
+    let at = h.app.cont_offset;
+    let total = h.find_text("/ 5", None).expect("page count");
+    h.click(total.left_center() - Vec2::new(20.0, 0.0));
+    assert!(h.ctx.memory(|m| m.focused().is_some()), "the page box was not clicked");
+    h.click(Pos2::new(SCREEN.x / 2.0, SCREEN.y / 2.0));
+    h.frames(4);
+    assert!((h.app.cont_offset - at).abs() < 1.0, "moved from {at} to {}", h.app.cont_offset);
+}
+
+/// Reading a long document keeps bitmaps of the pages around the view only.
+#[test]
+fn scrolling_does_not_pile_up_page_bitmaps() {
+    let mut h = Harness::new();
+    h.open_blank("long.pdf", &[(595.0, 842.0); 40]);
+    for p in 1..=40 {
+        h.app.select_page(p);
+        h.frames(3);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let kept = h.app.strip.kept();
+    assert!((1..=12).contains(&kept), "{kept} pages kept");
+}
+
+/// Frame times while wheeling through a real paper, down and up (GLYPHBIND_SCROLL_PDF):
+/// cargo test --release -p glyphbind-app scroll_frame_times -- --ignored --nocapture
+#[test]
+#[ignore]
+fn scroll_frame_times() {
+    let Ok(path) = std::env::var("GLYPHBIND_SCROLL_PDF") else { return };
+    let mut h = Harness::new();
+    h.app.open_path(path.into());
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    h.ctx.set_pixels_per_point(1.5);
+    crate::render_worker::NIGHT.store(std::env::var("GLYPHBIND_NIGHT").is_ok(), std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..100 {
+        h.frame();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.move_to(Pos2::new(SCREEN.x / 3.0, SCREEN.y / 3.0));
+    for dir in [-1.0_f32, 1.0] {
+        let mut times = Vec::new();
+        for _ in 0..600 {
+            let page = h.app.selected_page;
+            let t = std::time::Instant::now();
+            h.wheel(dir * 40.0);
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            times.push((ms, page, h.app.selected_page));
+            std::thread::sleep(std::time::Duration::from_millis(16).saturating_sub(t.elapsed()));
+        }
+        times.sort_by(|a, b| b.0.total_cmp(&a.0));
+        println!("median {:.1} ms; slowest (ms, page before, after): {:.1?}", times[300].0, &times[..12]);
+    }
+}
+
+/// One page at a time: the next page is shown from its top, not as far down as the last one was.
+#[test]
+fn single_pages_turn_to_the_top_of_the_next() {
+    let mut h = Harness::new();
+    h.open_blank("turn.pdf", &[(595.0, 842.0); 4]);
+    h.app.view_mode = crate::state::ViewMode::Rendered;
+    h.app.fit_width = true;
+    h.settle();
+    h.app.scroll_by = 300.0;
+    h.frames(6);
+    assert!(h.app.view_scroll.0.y > 250.0, "scrolled to {}", h.app.view_scroll.0.y);
+    h.key(egui::Key::PageDown);
+    h.settle();
+    assert_eq!(h.app.selected_page, 2);
+    assert!(h.app.view_scroll.0.y < 1.0, "page 2 opened {} down", h.app.view_scroll.0.y);
+    // The spot read is kept on the way to the scrolling view.
+    h.app.scroll_by = 300.0;
+    h.frames(6);
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    h.frames(6);
+    assert!(h.app.selected_page == 2 && h.app.page_spot > 0.1, "page {} at {}", h.app.selected_page, h.app.page_spot);
+    let spot = h.app.page_spot;
+    h.app.view_mode = crate::state::ViewMode::Rendered;
+    h.settle();
+    let y = (h.app.view_scroll.0.y - 4.0) / (842.0 * h.app.zoom);
+    assert!(h.app.selected_page == 2 && (y - spot).abs() < 0.03, "back in single pages at {y} instead of {spot}");
+}
+
+/// Zooming in settles at once, on the spot zoomed at, and the last page does not bounce.
+#[test]
+fn the_view_rests_after_zooming_and_jumping() {
+    for mode in [crate::state::ViewMode::Continuous, crate::state::ViewMode::Rendered] {
+        let mut h = Harness::new();
+        h.open_blank("rest.pdf", &[(595.0, 842.0); 2]);
+        h.app.view_mode = mode;
+        if mode == crate::state::ViewMode::Rendered {
+            h.settle();
+        }
+        let offset = |h: &Harness| if mode == crate::state::ViewMode::Continuous { h.app.cont_offset } else { h.app.view_scroll.0.y };
+        h.app.scroll_by = 5000.0; // to the end
+        h.frames(30);
+        h.app.fit_width = false;
+        h.app.zoom = 4.0;
+        h.frame();
+        let at = offset(&h);
+        h.frames(10);
+        assert!((offset(&h) - at).abs() < 2.0, "{mode:?}: slid from {at} to {} after zooming in", offset(&h));
+        h.app.select_page(2);
+        h.frames(20);
+        let at = offset(&h);
+        h.frames(10);
+        assert!((offset(&h) - at).abs() < 0.5, "{mode:?}: the page drifted");
+    }
 }

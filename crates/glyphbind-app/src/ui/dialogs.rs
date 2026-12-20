@@ -44,40 +44,54 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
     if !app.recovery_offer.is_empty() && app.pending.is_none() {
         let mut act: Option<(usize, bool)> = None;
         dim(ctx);
-        modal("Recover unsaved changes?").show(ctx, |ui| {
+        modal("Recover unsaved changes?").fixed_size([460.0, 0.0]).show(ctx, |ui| {
             ui.label("Glyphbind did not close normally last time. These unsaved changes were kept:");
+            if let Some(e) = &app.recovery_error {
+                ui.colored_label(theme::danger(ui), e);
+            }
             ui.add_space(6.0);
             for (i, r) in app.recovery_offer.iter().enumerate() {
                 let name = r.original.as_deref().map(actions::display_name).unwrap_or_else(|| "New document (never saved)".into());
-                let name = if name.chars().count() > 60 { format!("{}…", name.chars().take(59).collect::<String>()) } else { name };
                 let mins = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()).saturating_sub(r.saved_at) / 60;
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(name).strong()).on_hover_text(r.original.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
-                    ui.label(RichText::new(if mins < 120 { format!("{mins} min ago") } else { format!("{} h ago", mins / 60) }).small().color(theme::muted(app.dark)));
-                    if ui.button("Recover").on_hover_text("Open it with the changes; nothing is overwritten until you save").clicked() {
-                        act = Some((i, true));
-                    }
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 27.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("Discard").on_hover_text("Delete the recovered copy").clicked() {
                         act = Some((i, false));
                     }
+                    if ui.button("Recover").on_hover_text("Open it with the changes; nothing is overwritten until you save").clicked() {
+                        act = Some((i, true));
+                    }
+                    ui.label(RichText::new(if mins < 120 { format!("{mins} min ago") } else { format!("{} h ago", mins / 60) }).small().color(theme::muted(app.dark)));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(name).strong()).truncate()).on_hover_text(r.original.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
+                    });
                 });
             }
         });
         if let Some((i, recover)) = act {
-            let r = app.recovery_offer.remove(i);
+            ctx.request_repaint(); // the list, or the reason, changes after it was drawn
+            app.recovery_error = None;
             if recover {
+                let r = app.recovery_offer[i].clone();
                 match glyphbind_core::DocumentSession::open(&r.pdf) {
                     Ok(mut s) => {
                         s.path = r.original.clone();
                         s.dirty = true;
+                        crate::recovery::adopt(&r, s.id);
                         app.open_session(s);
                         app.edits = 1; // so the next autosave refreshes the copy
-                        app.status_message = "Recovered the unsaved changes — save to keep them.".into();
+                        app.status_message = if r.protected {
+                            "Recovered the unsaved changes. ⚠ The password was not kept: set it again in Protect before you save.".into()
+                        } else {
+                            "Recovered the unsaved changes — save to keep them.".into()
+                        };
+                        app.recovery_offer.remove(i);
                     }
-                    Err(e) => app.status_message = format!("⚠ Could not recover: {e}"),
+                    // The copy is the only one there is: keep it until the user discards it.
+                    Err(_) => app.recovery_error = Some(format!("The copy of {} is damaged and cannot be opened. It is kept until you press Discard.", r.original.as_deref().map(actions::display_name).unwrap_or_else(|| "the new document".into()))),
                 }
+            } else {
+                crate::recovery::discard(&app.recovery_offer.remove(i));
             }
-            crate::recovery::discard(&r);
         }
         return;
     }
@@ -119,7 +133,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
             let resp = ui.add(egui::TextEdit::singleline(&mut prompt.password).password(true).desired_width(f32::INFINITY));
             resp.request_focus();
             if let Some(e) = &prompt.error {
-                ui.colored_label(theme::DANGER, e);
+                ui.colored_label(theme::danger(ui), e);
             }
             ui.horizontal(|ui| {
                 if ui.button("Open").on_hover_text("Open").clicked() || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
@@ -154,7 +168,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
         modal("Digital ID required").show(ctx, |ui| {
             ui.label(format!("{} is encrypted for specific people. Open it with the digital ID it was encrypted for.", path.file_name().unwrap_or_default().to_string_lossy()));
             if !app.cert_error.is_empty() {
-                ui.colored_label(theme::DANGER, &app.cert_error);
+                ui.colored_label(theme::danger(ui), &app.cert_error);
             }
             if let Some(id) = &app.digital_id {
                 ui.label(RichText::new(format!("Your loaded ID: {}", id.name())).small());
@@ -239,7 +253,9 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                     ("Ctrl++ / Ctrl+-", "Zoom in / out"),
                     ("Ctrl+wheel", "Zoom"),
                     ("Ctrl+0 / Ctrl+1", "Fit page / Actual size"),
-                    ("← → PgUp PgDn", "Previous / next page"),
+                    ("← →", "Previous / next page"),
+                    ("↑ ↓", "Scroll a little"),
+                    ("PgUp PgDn", "Scroll by a screen (single page view: previous / next page)"),
                     ("Home / End", "First / last page"),
                     ("Ctrl+A (Organize)", "Select all pages"),
                     ("Delete (Organize)", "Delete selected pages"),
@@ -286,7 +302,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
         Window::new("About Glyphbind").open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add(egui::Image::new(&theme::logo(ctx)).fit_to_exact_size(egui::vec2(64.0, 64.0)));
-                ui.label(RichText::new("Glyphbind PDF Studio").heading().strong());
+                ui.label(RichText::new("Glyphbind").heading().strong());
                 ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                 ui.hyperlink_to("Kishan Tiwari", "https://kishangeo.github.io/");
                 ui.label("kishantiwari@iitkgp.ac.in");

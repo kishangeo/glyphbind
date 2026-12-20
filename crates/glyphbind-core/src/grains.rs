@@ -132,7 +132,7 @@ fn decode(data: &[u8]) -> Result<Gray> {
         let gray = match ch {
             1 => px,
             3 | 4 => px.chunks_exact(ch).map(|p| (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) as u8).collect(),
-            2 => px.chunks_exact(2).map(|p| p[0]).collect(), // grey + alpha
+            2 => px.as_chunks::<2>().0.iter().map(|p| p[0]).collect(), // grey + alpha
             _ => return Err(bad("unsupported TIFF colour type".into())),
         };
         return Ok(Gray { px: gray, width: w as usize, height: h as usize });

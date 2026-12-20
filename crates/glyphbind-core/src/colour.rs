@@ -131,9 +131,9 @@ fn inline_image(img: &Stream, to: &To) -> Option<Stream> {
         }
         _ => return None,
     };
-    let px = (w * h) as usize;
+    let px = (w as usize).checked_mul(h as usize)?;
     let pixels: Vec<u8> = data
-        .get(..px * n)?
+        .get(..px.checked_mul(n)?)?
         .chunks(n)
         .flat_map(|p| (to.conv)(&p.iter().map(|v| *v as f64 / 255.0).collect::<Vec<_>>()).into_iter().map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))
         .collect();

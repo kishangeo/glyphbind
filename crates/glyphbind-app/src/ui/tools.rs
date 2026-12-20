@@ -104,9 +104,15 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
         });
         // The panel widens to fit its widest row, as far as its cap; past that the row scrolls.
         // Not while a tool is being used on the page: at Fit width a wider panel makes the page
-        // smaller, and the spot aimed at moved between two measurements. It widens once the
-        // tool is put down.
-        if click_tool == ClickTool::None {
+        // smaller, and the spot aimed at moved between two measurements.
+        // Nor after it is put down: the page would shrink as soon as Esc ends a measurement. Once a
+        // page tool has been used, the panel keeps its width until another tool is chosen.
+        let used_id = egui::Id::unique("tool_panel_page_tool_used");
+        let label = app.tool.label();
+        let used = ui.data(|d| d.get_temp::<(&'static str, bool)>(used_id)).filter(|(l, _)| *l == label).is_some_and(|(_, u)| u)
+            || click_tool != ClickTool::None;
+        ui.data_mut(|d| d.insert_temp(used_id, (label, used)));
+        if !used {
             ui.set_min_width((rows.content_size.x + 6.0).min(max_w - 20.0));
         }
     });
@@ -1584,7 +1590,7 @@ fn protect(ui: &mut Ui, app: &mut GlyphbindApp) {
         } else {
             "✔ Open password set — applied when you save".to_string()
         };
-        ui.colored_label(theme::OK, what);
+        ui.colored_label(theme::ok(ui), what);
         if wide(ui, "Remove protection").clicked() {
             if let Some(s) = &mut app.session {
                 s.protection = None;
@@ -1997,8 +2003,11 @@ fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {
         let mut files = Vec::new();
         for f in &figs {
             let name = format!("{} (p{}).png", f.label.replace(['.', ':', '/', '\\'], "").trim(), f.page);
-            let saved = render_figure(&doc, &snap, f, 200.0).ok().flatten().and_then(|img| img.to_png().ok()).and_then(|png| std::fs::write(dir.join(&name), png).ok().map(|_| name));
-            files.push(saved);
+            let png = render_figure(&doc, &snap, f, 200.0).ok().flatten().and_then(|img| img.to_png().ok());
+            if let Some(Err(e)) = png.as_ref().map(|png| std::fs::write(dir.join(&name), png)) {
+                return JobResult::Status(format!("⚠ Could not save {name}: {e}"));
+            }
+            files.push(png.map(|_| name));
         }
         let pictures = files.iter().flatten().count();
         let md = figures_markdown(&figs, &files, &title);
@@ -2251,7 +2260,7 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         for (i, (p, share, _)) in app.visual.iter().enumerate() {
             ui.horizontal(|ui| {
                 let txt = if *share == 0.0 { format!("Page {p}: identical") } else { format!("Page {p}: {:.2}% changed", share * 100.0) };
-                ui.colored_label(if *share == 0.0 { theme::OK } else { theme::WARN }, txt);
+                ui.colored_label(if *share == 0.0 { theme::ok(ui) } else { theme::warn(ui) }, txt);
                 if *share > 0.0 && ui.small_button("Show").on_hover_text("Show").clicked() {
                     show = Some(i);
                 }
@@ -2282,7 +2291,7 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         }
     }
     if result.is_empty() {
-        ui.colored_label(theme::OK, "✔ No text differences.");
+        ui.colored_label(theme::ok(ui), "✔ No text differences.");
         return;
     }
     let mut go = None;
@@ -2298,11 +2307,11 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 for c in &d.changes {
                     match c {
                         glyphbind_core::convert::Change::Removed(t) => {
-                            ui.colored_label(theme::DANGER, format!("− {t}")).on_hover_text("Only in the other file");
+                            ui.colored_label(theme::danger(ui), format!("− {t}")).on_hover_text("Only in the other file");
                         }
                         glyphbind_core::convert::Change::Added(t) => {
                             // Click: go to the line on this document's page, outlined.
-                            if ui.add(egui::Label::new(RichText::new(format!("+ {t}")).color(theme::OK)).sense(egui::Sense::click())).on_hover_text("Click to show it on the page").clicked() {
+                            if ui.add(egui::Label::new(RichText::new(format!("+ {t}")).color(theme::ok(ui))).sense(egui::Sense::click())).on_hover_text("Click to show it on the page").clicked() {
                                 find = Some((d.page, t.clone()));
                             }
                         }
@@ -2908,7 +2917,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     ui.horizontal(|ui| {
         ui.label("Scale bar");
         let ok = parse_length(&app.calib_text).is_some();
-        ui.add(egui::TextEdit::singleline(&mut app.calib_text).desired_width(80.0).text_color_opt((!ok).then_some(theme::DANGER))).on_hover_text("Length written on the scale bar, e.g. 50 µm, 0.5 mm, 200 nm");
+        ui.add(egui::TextEdit::singleline(&mut app.calib_text).desired_width(80.0).text_color_opt((!ok).then_some(theme::danger(ui)))).on_hover_text("Length written on the scale bar, e.g. 50 µm, 0.5 mm, 200 nm");
         let on = app.click_tool == ClickTool::Calibrate;
         if ui.add_enabled(ok, egui::Button::selectable(on, "📐 Calibrate")).on_hover_text("Then drag along the scale bar on the page").clicked() {
             app.click_tool = if on { ClickTool::None } else { ClickTool::Calibrate };
@@ -2957,15 +2966,18 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let mut use_bar = None;
     for (i, (p, b, text)) in app.scale_bars.iter_mut().enumerate().filter(|(_, (p, _, _))| *p == page) {
         let _ = p;
-        ui.horizontal(|ui| {
+        let row = ui.horizontal(|ui| {
             let ok = parse_length(text).is_some();
-            ui.add(egui::TextEdit::singleline(text).desired_width(70.0).text_color_opt((!ok).then_some(theme::DANGER)))
+            ui.add(egui::TextEdit::singleline(text).desired_width(70.0).text_color_opt((!ok).then_some(theme::danger(ui))))
                 .on_hover_text(if b.from_image { "Read from the image: check it against the figure" } else { "From the page's text" });
             ui.label(RichText::new(format!("{} pt bar{}", fmt(b.length_pt), if b.from_image { " · read from image" } else { "" })).small());
             if ui.add_enabled(ok, egui::Button::new("Use")).on_hover_text("Calibrate this page with this bar").clicked() {
                 use_bar = Some(i);
             }
         });
+        if row.response.contains_pointer() {
+            app.scale_bar_hover = Some(i);
+        }
     }
     if let Some(i) = use_bar {
         let (p, b, text) = app.scale_bars[i].clone();
@@ -2986,7 +2998,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     match app.calibrations.get(&page).cloned() {
         Some(s) => {
             let whose = if s.within.is_some() { " (the bar's picture only)" } else { "" };
-            ui.label(RichText::new(format!("Page {page}{whose}: 1 pt = {} {}", fmt(s.units_per_pt), s.unit)).color(theme::OK));
+            ui.label(RichText::new(format!("Page {page}{whose}: 1 pt = {} {}", fmt(s.units_per_pt), s.unit)).color(theme::ok(ui)));
             ui.horizontal(|ui| {
                 if ui.small_button("Use on all pages").on_hover_text("When every image has the same magnification").clicked() {
                     let s = glyphbind_core::measure::Scale { within: None, ..s.clone() };
@@ -2999,6 +3011,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 if ui.small_button("Remove scale").on_hover_text("Measure in millimetres of the page again").clicked() {
                     app.calibrations.remove(&page);
                     app.picture_scales.retain(|(p, _)| *p != page);
+                    app.status_message = format!("Scale removed from page {page}: values are millimetres on the page.");
                 }
             });
         }
@@ -3083,9 +3096,11 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         }
         if ui.button("Undo last").on_hover_text("Remove the last measurement").clicked() {
             app.measurements.pop();
+            app.status_message = format!("Measurement #{} removed.", app.measurements.len() + 1);
         }
         if ui.button("Clear").on_hover_text("Remove all measurements").clicked() {
             app.measurements.clear();
+            app.status_message = "Measurements cleared.".into();
         }
     });
     hint(ui, app, "Measurements are shown on the page; 📌 Save as comments puts them in the PDF, or copy them as CSV.");
@@ -3160,13 +3175,15 @@ fn export_all_images(app: &mut GlyphbindApp) {
             if !seen.insert(id) {
                 continue;
             }
-            let written = glyphbind_core::media::extract_image(&s.document, id)
-                .ok()
-                .and_then(|(bytes, ext)| std::fs::write(dir.join(format!("{}_p{p:03}_{}.{ext}", actions::stem(app), id.0)), bytes).ok());
-            match written {
-                Some(()) => saved += 1,
-                None => skipped += 1,
+            let Ok((bytes, ext)) = glyphbind_core::media::extract_image(&s.document, id) else {
+                skipped += 1;
+                continue;
+            };
+            if let Err(e) = std::fs::write(dir.join(format!("{}_p{p:03}_{}.{ext}", actions::stem(app), id.0)), bytes) {
+                app.status_message = format!("⚠ Stopped after {saved} image(s): {e}");
+                return;
             }
+            saved += 1;
         }
     }
     app.status_message = format!("Saved {saved} image(s) to {}{}", dir.display(), if skipped > 0 { format!(" ({skipped} in unsupported formats skipped)") } else { String::new() });
@@ -3183,7 +3200,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         egui::Frame::group(ui.style()).corner_radius(8.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let ok = s.ok();
-            ui.colored_label(if ok { theme::OK } else { theme::DANGER }, if ok { "✔ Valid signature" } else { "✖ Signature not valid" });
+            ui.colored_label(if ok { theme::ok(ui) } else { theme::danger(ui) }, if ok { "✔ Valid signature" } else { "✖ Signature not valid" });
             ui.label(RichText::new(&s.signer).strong());
             if let Some(p) = s.certification {
                 ui.label(RichText::new(format!("📜 Certified by the author — allows: {}", glyphbind_core::sign::certify_level_label(p).to_lowercase())).small());
@@ -3197,22 +3214,22 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             if let Some(t) = &s.timestamp {
                 ui.label(RichText::new(format!("🕑 Timestamped {t}")).small());
             }
-            ui.colored_label(if s.trusted { theme::OK } else { theme::WARN }, RichText::new(&s.trust_note).small());
+            ui.colored_label(if s.trusted { theme::ok(ui) } else { theme::warn(ui) }, RichText::new(&s.trust_note).small());
             if s.expired {
-                ui.colored_label(theme::DANGER, "The certificate was not valid when the document was signed");
+                ui.colored_label(theme::danger(ui), "The certificate was not valid when the document was signed");
             }
             for c in &s.changes_after {
-                ui.colored_label(theme::DANGER, RichText::new(format!("Changed after signing: {c}")).small());
+                ui.colored_label(theme::danger(ui), RichText::new(format!("Changed after signing: {c}")).small());
             }
             if !s.trusted && !s.certificate.is_empty() && ui.small_button("Trust this signer").on_hover_text("Only if you have confirmed the fingerprint with the signer").clicked() {
                 trust_now = Some(s.certificate.clone());
             }
             if let Some(p) = &s.problem {
-                ui.colored_label(theme::DANGER, p);
+                ui.colored_label(theme::danger(ui), p);
             } else if s.later_signed && !s.covers_whole_file {
                 ui.label(RichText::new("Later signatures were added after this one").small().color(theme::muted(app.dark)));
             } else if !s.covers_whole_file {
-                ui.colored_label(theme::WARN, "The file was changed after this signature");
+                ui.colored_label(theme::warn(ui), "The file was changed after this signature");
             }
             if s.self_signed {
                 hint(ui, app, "Self-signed: the certificate is not issued by a certificate authority, so confirm the signer's identity another way.");
@@ -3282,9 +3299,9 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             let who = app.sig_status.get(i).map(|s| s.signer.clone()).unwrap_or_default();
             let src = if *embedded { " (validation data in the file)" } else { " (checked online)" };
             match r {
-                glyphbind_core::sign::Revocation::Good => ui.colored_label(theme::OK, format!("✔ {who}: not revoked{src}")),
-                glyphbind_core::sign::Revocation::Revoked(d) => ui.colored_label(theme::DANGER, format!("✖ {who}: certificate revoked on {d}{src}")),
-                glyphbind_core::sign::Revocation::Unknown(why) => ui.colored_label(theme::WARN, format!("? {who}: {why}")),
+                glyphbind_core::sign::Revocation::Good => ui.colored_label(theme::ok(ui), format!("✔ {who}: not revoked{src}")),
+                glyphbind_core::sign::Revocation::Revoked(d) => ui.colored_label(theme::danger(ui), format!("✖ {who}: certificate revoked on {d}{src}")),
+                glyphbind_core::sign::Revocation::Unknown(why) => ui.colored_label(theme::warn(ui), format!("? {who}: {why}")),
             };
         }
         // The saved file (unchanged since opening) may carry validation data of its own.
@@ -3667,7 +3684,7 @@ fn production(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         ui.label(format!("{:.0} %", cov.max_total));
         ui.end_row();
         ui.label(format!("Above {:.0} %", app.ink_limit));
-        ui.colored_label(if cov.over_limit > 0.0 { theme::DANGER } else { theme::OK }, format!("{:.2} % of the page", cov.over_limit * 100.0));
+        ui.colored_label(if cov.over_limit > 0.0 { theme::danger(ui) } else { theme::ok(ui) }, format!("{:.2} % of the page", cov.over_limit * 100.0));
         ui.end_row();
     });
     let w = ui.available_width();
@@ -3791,8 +3808,8 @@ fn batch(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         for r in &app.batch_result {
             let name = r.input.file_name().unwrap_or_default().to_string_lossy().into_owned();
             match &r.error {
-                Some(e) => ui.colored_label(theme::DANGER, format!("✖ {name}: {e}")),
-                None => ui.colored_label(theme::OK, format!("✔ {name}")),
+                Some(e) => ui.colored_label(theme::danger(ui), format!("✖ {name}: {e}")),
+                None => ui.colored_label(theme::ok(ui), format!("✔ {name}")),
             };
         }
     }
@@ -3833,9 +3850,9 @@ fn export_png(ctx: &Context, app: &mut GlyphbindApp) {
 
 fn badge(ui: &mut Ui, sev: Severity) {
     let (text, color) = match sev {
-        Severity::Pass => ("PASS", theme::OK),
-        Severity::Warning => ("WARN", theme::WARN),
-        Severity::Error => ("FAIL", theme::DANGER),
+        Severity::Pass => ("PASS", theme::ok(ui)),
+        Severity::Warning => ("WARN", theme::warn(ui)),
+        Severity::Error => ("FAIL", theme::danger(ui)),
     };
     egui::Frame::NONE.fill(color.gamma_multiply(0.18)).corner_radius(4.0).inner_margin(egui::Margin::symmetric(5, 1)).show(ui, |ui| {
         ui.label(RichText::new(text).small().strong().color(color));
@@ -4058,10 +4075,10 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
         if let Some(r) = &app.pdfa_report {
             for f in &r.fixed {
-                ui.colored_label(theme::OK, format!("✔ {f}"));
+                ui.colored_label(theme::ok(ui), format!("✔ {f}"));
             }
             for p in &r.problems {
-                ui.colored_label(theme::DANGER, format!("✖ {p}"));
+                ui.colored_label(theme::danger(ui), format!("✖ {p}"));
             }
         }
     });
@@ -4163,7 +4180,7 @@ pub fn load_digital_id(app: &mut GlyphbindApp, then: impl FnOnce(&mut GlyphbindA
 
 fn read_digital_id(app: &mut GlyphbindApp, path: &std::path::Path) -> Result<(), String> {
     let is_pem = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pem"));
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let id = if is_pem {
         glyphbind_core::sign::DigitalId::from_pem(&String::from_utf8_lossy(&bytes), &app.id_password)
     } else {
@@ -4211,7 +4228,7 @@ fn spelling(ui: &mut Ui, app: &mut GlyphbindApp) {
                     Place::Field { name } => format!("field {name}"),
                     Place::Page { page } => format!("page {page}"),
                 };
-                if ui.link(RichText::new(&m.word).strong().color(theme::DANGER)).on_hover_text("Show it").clicked() {
+                if ui.link(RichText::new(&m.word).strong().color(theme::danger(ui))).on_hover_text("Show it").clicked() {
                     action = Some((i, 0, String::new()));
                 }
                 ui.label(RichText::new(place).small());
@@ -4586,9 +4603,9 @@ fn accessibility_full_check(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
             ui.horizontal(|ui| {
                 let (colour, mark) = match r.status {
-                    Status::Passed => (theme::OK, "✔"),
-                    Status::Failed => (theme::DANGER, "✖"),
-                    Status::NeedsManualCheck => (theme::WARN, "?"),
+                    Status::Passed => (theme::ok(ui), "✔"),
+                    Status::Failed => (theme::danger(ui), "✖"),
+                    Status::NeedsManualCheck => (theme::warn(ui), "?"),
                     Status::NotApplicable => (theme::muted(app.dark), "–"),
                 };
                 ui.colored_label(colour, mark).on_hover_text(r.status.label());
