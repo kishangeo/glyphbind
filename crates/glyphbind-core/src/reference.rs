@@ -209,7 +209,40 @@ pub fn guess_title(doc: &Document) -> Option<String> {
     let best = blocks.iter().find(|b| words(b) > 6).or(blocks.iter().find(|b| !banner(b))).or(blocks.first()).cloned().unwrap_or_default();
     let title: Vec<&str> = best.iter().map(|l| l.text.trim().trim_start_matches("RESEARCH LETTER").trim_start_matches("RESEARCH ARTICLE").trim_start_matches("OPEN ").trim()).collect();
     let t = title.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = without_authors(&t).to_string();
     (t.len() >= 10).then_some(t)
+}
+
+/// A conference abstract's title in capitals runs straight into its authors, "… PHASE
+/// TRANSITIONS G. S. Collins1, H. J. Melosh2": only the title.
+fn without_authors(t: &str) -> &str {
+    let initial = |w: &str| { let mut c = w.chars(); c.next().is_some_and(char::is_uppercase) && c.next() == Some('.') };
+    let surname = |w: &str| w.chars().next().is_some_and(char::is_uppercase) && w.chars().skip(1).take_while(|c| c.is_lowercase()).count() >= 1;
+    let (mut at, mut start) = (0, None);
+    for (i, w) in t.split(' ').enumerate() {
+        if initial(w) {
+            start = start.or(Some((i, at)));
+        } else if let (Some((words, cut)), true) = (start, surname(w)) {
+            return if words >= 4 { t[..cut].trim_end_matches([' ', '.', ':', ',']) } else { t };
+        } else {
+            start = None;
+            // Lower case before any author: not a title in capitals.
+            if w.chars().filter(|c| c.is_lowercase()).count() >= 3 {
+                return t;
+            }
+        }
+        at += w.len() + 1;
+    }
+    t
+}
+
+#[test]
+fn a_title_in_capitals_ends_before_its_authors() {
+    assert_eq!(without_authors("IMPROVEMENTS TO ANEOS FOR MULTIPLE PHASE TRANSITIONS G. S. Collins1, H. J. Melosh2 1Impacts"), "IMPROVEMENTS TO ANEOS FOR MULTIPLE PHASE TRANSITIONS");
+    assert_eq!(without_authors("SHOCK VEINS IN TENHAM. T. G. Sharp, Z. Xie"), "SHOCK VEINS IN TENHAM");
+    for whole in ["HIGH-PRESSURE (Mg,Fe)SiO3 IN SHOCKED CHONDRITES", "The structure of olivine after H. Strunz", "PHASES IN THE SYSTEM MgO-SiO2 AT 20 GPa"] {
+        assert_eq!(without_authors(whole), whole);
+    }
 }
 
 pub(crate) fn crossref_get(url: &str) -> Result<String> {

@@ -35,6 +35,15 @@ pub fn click_select(app: &mut GlyphbindApp, page: u32, mods: egui::Modifiers) {
     app.select_page(page);
 }
 
+/// Touch screens, in Organize: there is no Ctrl or Shift to hold, so each tap adds a page to the
+/// selection or takes it out.
+pub fn tap_select(app: &mut GlyphbindApp, page: u32) {
+    if !app.selection.remove(&page) {
+        app.selection.insert(page);
+    }
+    app.select_page(page);
+}
+
 /// One thumbnail cell: draws it, handles selection and drag-to-reorder.
 /// `vertical` says whether neighbours sit above/below (sidebar) or left/right (grid).
 pub fn thumb_cell(
@@ -46,7 +55,8 @@ pub fn thumb_cell(
 ) {
     let ppp = ui.ctx().pixels_per_point();
     let page = info.page_number;
-    let (cell, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    // A finger dragging over the pages scrolls them; with a mouse it moves the page.
+    let (cell, resp) = ui.allocate_exact_size(size, if super::touch() { Sense::click() } else { Sense::click_and_drag() });
     let resp = resp.on_hover_text(format!("Page {page} · {:.0} × {:.0} pt · {}°", info.width_pt, info.height_pt, info.rotation));
     let accent = theme::accent(app.dark);
 
@@ -82,8 +92,12 @@ pub fn thumb_cell(
         }
     }
     if resp.clicked() {
-        let mods = ui.input(|i| i.modifiers);
-        click_select(app, page, mods);
+        if super::touch() && !vertical {
+            tap_select(app, page);
+        } else {
+            let mods = ui.input(|i| i.modifiers);
+            click_select(app, page, mods);
+        }
     }
     if resp.double_clicked() {
         app.selection.clear();
@@ -148,8 +162,9 @@ pub fn thumb_cell(
         if selected { accent } else { ui.visuals().text_color() },
     );
     // Organize grid: rotate and delete buttons on the page under the pointer (acting on the
-    // whole selection when the page is part of it).
-    if !vertical && ui.rect_contains_pointer(cell) && ui.ctx().dragged_id().is_none() {
+    // whole selection when the page is part of it). Not under a finger, which would rotate or
+    // delete a page it meant to select; the panel has the same buttons.
+    if !vertical && !super::touch() && ui.rect_contains_pointer(cell) && ui.ctx().dragged_id().is_none() {
         let targets = if app.selection.contains(&page) { app.target_pages() } else { vec![page] };
         let n = targets.len();
         // In a child Ui: `ui.put` in the row's layout moved the row's cursor back, and the
@@ -213,7 +228,7 @@ fn destinations(ui: &mut Ui, app: &mut GlyphbindApp) {
         let (mut go, mut remove) = (None, None);
         for (name, page) in &list {
             ui.horizontal(|ui| {
-                if ui.small_button("🗑").on_hover_text("Delete (links to it stop working)").clicked() {
+                if crate::ui::small(ui, "🗑").on_hover_text("Delete (links to it stop working)").clicked() {
                     remove = Some(name.clone());
                 }
                 let label = match page {
@@ -241,14 +256,14 @@ fn articles(ui: &mut Ui, app: &mut GlyphbindApp) {
         let (mut go, mut remove) = (None, None);
         for (i, a) in list.iter().enumerate() {
             ui.horizontal(|ui| {
-                if ui.small_button("🗑").on_hover_text("Delete the article").clicked() {
+                if crate::ui::small(ui, "🗑").on_hover_text("Delete the article").clicked() {
                     remove = Some(i);
                 }
                 ui.label(RichText::new(&a.title).strong());
             });
             ui.horizontal_wrapped(|ui| {
                 for (n, (p, _)) in a.beads.iter().enumerate() {
-                    if ui.small_button(format!("{} · p.{p}", n + 1)).on_hover_text("Go to this part").clicked() {
+                    if crate::ui::small(ui, format!("{} · p.{p}", n + 1)).on_hover_text("Go to this part").clicked() {
                         go = Some(*p);
                     }
                 }
@@ -337,13 +352,13 @@ fn attachments_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
                 ui.label(RichText::new(format!("{}{place}", human_size(a.size))).small().color(theme::muted(app.dark)));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("🗑").on_hover_text("Remove").clicked() {
+                if crate::ui::small(ui, "🗑").on_hover_text("Remove").clicked() {
                     remove = Some(a.name.clone());
                 }
-                if ui.small_button("💾").on_hover_text("Save to disk").clicked() {
+                if crate::ui::small(ui, "💾").on_hover_text("Save to disk").clicked() {
                     save = Some(a.name.clone());
                 }
-                if a.name.to_ascii_lowercase().ends_with(".pdf") && ui.small_button("📂").on_hover_text("Open in a new tab").clicked() {
+                if a.name.to_ascii_lowercase().ends_with(".pdf") && crate::ui::small(ui, "📂").on_hover_text("Open in a new tab").clicked() {
                     open = Some(a.name.clone());
                 }
             });
@@ -419,7 +434,7 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
         });
         ui.checkbox(&mut f.3, "Unchecked only");
     });
-    if ui.small_button("📄 Summarize comments…").on_hover_text("A PDF listing every comment page by page, with author, date and status").clicked() {
+    if crate::ui::small(ui, "📄 Summarize comments…").on_hover_text("A PDF listing every comment page by page, with author, date and status").clicked() {
         if let (Some(s), Some(path)) = (&app.session, crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{} comments.pdf", crate::actions::stem(app))).save_file()) {
             let title = crate::actions::stem(app);
             app.status_message = match glyphbind_core::annotations::comment_summary(&s.document, &title).and_then(|mut d| glyphbind_core::save_bytes(&mut d, true)).map_err(|e| e.to_string()).and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
@@ -484,10 +499,10 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
                     e.3 = false;
                 }
                 ui.horizontal(|ui| {
-                    if ui.small_button("Save").on_hover_text("Keep this text").clicked() {
+                    if crate::ui::small(ui, "Save").on_hover_text("Keep this text").clicked() {
                         edit_done = Some(true);
                     }
-                    if ui.small_button("Cancel").on_hover_text("Leave the comment as it was").clicked() {
+                    if crate::ui::small(ui, "Cancel").on_hover_text("Leave the comment as it was").clicked() {
                         edit_done = Some(false);
                     }
                 });
@@ -497,10 +512,10 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
             // The card's buttons on one plain row (a right-aligned row nested in the title row
             // made the panel grow a little every frame).
             ui.horizontal_wrapped(|ui| {
-                if a.reply_to.is_none() && app.reply_to != Some((a.page, a.index)) && ui.small_button("Reply").on_hover_text("Reply").clicked() {
+                if a.reply_to.is_none() && app.reply_to != Some((a.page, a.index)) && crate::ui::small(ui, "Reply").on_hover_text("Reply").clicked() {
                     reply_open = Some((a.page, a.index));
                 }
-                if a.subtype != "FreeText" && ui.small_button("Edit").on_hover_text("Change this comment's text (or double-click it on the page)").clicked() {
+                if a.subtype != "FreeText" && crate::ui::small(ui, "Edit").on_hover_text("Change this comment's text (or double-click it on the page)").clicked() {
                     edit_open = Some((a.page, a.index));
                 }
                 ui.menu_button(RichText::new(a.status.clone().unwrap_or_else(|| "Status".into())).small(), |ui| {
@@ -511,10 +526,10 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
                         }
                     }
                 });
-                if ui.small_button(if a.checked { "☑" } else { "☐" }).on_hover_text("Mark with a check mark").clicked() {
+                if crate::ui::small(ui, if a.checked { "☑" } else { "☐" }).on_hover_text("Mark with a check mark").clicked() {
                     set_state = Some((a.page, a.index, String::new(), Some(!a.checked)));
                 }
-                if ui.small_button("🗑").on_hover_text("Delete").clicked() {
+                if crate::ui::small(ui, "🗑").on_hover_text("Delete").clicked() {
                     delete = Some((a.page, a.index));
                 }
             });
@@ -612,7 +627,7 @@ fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         ui.checkbox(&mut o.comments, "Comments");
         ui.checkbox(&mut o.attachments, "Attachments").on_hover_text("Also search attached PDFs and text files");
     });
-    if ui.small_button("📁 Search a folder of PDFs…").on_hover_text("Search a folder of PDFs").clicked() && !app.search_query.trim().is_empty() {
+    if crate::ui::small(ui, "📁 Search a folder of PDFs…").on_hover_text("Search a folder of PDFs").clicked() && !app.search_query.trim().is_empty() {
         if let Some(dir) = crate::dialog::FileDialog::new().set_title("Folder to search").pick_folder() {
             let q = app.search_query.clone();
             app.folder_hits.clear();

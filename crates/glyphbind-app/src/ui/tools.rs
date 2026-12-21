@@ -152,16 +152,16 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
     let what = if app.selection.is_empty() { format!("Page {}", app.selected_page) } else { format!("{} selected pages", targets.len()) };
     ui.label(RichText::new(what).strong());
     ui.horizontal(|ui| {
-        if ui.small_button("Select all").on_hover_text("Select all").clicked() {
+        if crate::ui::small(ui, "Select all").on_hover_text("Select all").clicked() {
             app.selection = (1..=n).collect();
         }
-        if ui.small_button("Odd").on_hover_text("Odd").clicked() {
+        if crate::ui::small(ui, "Odd").on_hover_text("Odd").clicked() {
             app.selection = (1..=n).step_by(2).collect();
         }
-        if ui.small_button("Even").on_hover_text("Even").clicked() {
+        if crate::ui::small(ui, "Even").on_hover_text("Even").clicked() {
             app.selection = (2..=n).step_by(2).collect();
         }
-        if ui.small_button("None").on_hover_text("None").clicked() {
+        if crate::ui::small(ui, "None").on_hover_text("None").clicked() {
             app.selection.clear();
         }
     });
@@ -269,7 +269,7 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
     for (i, r) in app.label_ranges.iter().enumerate() {
         ui.horizontal(|ui| {
             ui.label(format!("From page {}: {}{} (start {})", r.first_page, r.prefix, r.style.label(), r.start));
-            if ui.small_button("×").on_hover_text("Remove this page-label range").clicked() {
+            if crate::ui::small(ui, "×").on_hover_text("Remove this page-label range").clicked() {
                 remove = Some(i);
             }
         });
@@ -529,7 +529,7 @@ fn field_properties(ui: &mut Ui, app: &mut GlyphbindApp) {
                     Ok("Calculation order changed".into())
                 });
             }
-            if ui.small_button("Recalculate").clicked() {
+            if crate::ui::small(ui, "Recalculate").clicked() {
                 app.edit(|d| fc::recalculate(d).map(|n| format!("{n} calculated field(s) changed")));
             }
         }
@@ -547,10 +547,10 @@ fn javascript_section(ui: &mut Ui, app: &mut GlyphbindApp) {
         let mut remove = None;
         for (name, src) in &scripts {
             ui.horizontal(|ui| {
-                if ui.small_button("✏").on_hover_text("Edit").clicked() {
+                if crate::ui::small(ui, "✏").on_hover_text("Edit").clicked() {
                     edit = Some((name.clone(), src.clone()));
                 }
-                if ui.small_button("🗑").on_hover_text("Remove").clicked() {
+                if crate::ui::small(ui, "🗑").on_hover_text("Remove").clicked() {
                     remove = Some(name.clone());
                 }
                 ui.label(name);
@@ -789,7 +789,7 @@ fn split(app: &mut GlyphbindApp) {
 fn click_tool_button(ui: &mut Ui, app: &mut GlyphbindApp, tool: ClickTool, label: &str) {
     let on = app.click_tool == tool;
     // A framed button, lit while the tool is on (a plain label looked like text, not a button).
-    let resp = ui.add_sized([ui.available_width(), 30.0], egui::Button::new(label).selected(on)).on_hover_text(crate::ui::hover_name(label));
+    let resp = ui.add_sized([ui.available_width(), 30.0], egui::Button::new(super::instruction(label)).selected(on)).on_hover_text(crate::ui::hover_name(label));
     if super::commands::CLICK_TOOLS.iter().any(|(t, _, _)| *t == tool) {
         super::commands::pin_menu(&resp, &super::commands::click_tool_id(tool));
     }
@@ -969,10 +969,10 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
     });
     ui.horizontal(|ui| {
-        if ui.small_button("Page numbers").on_hover_text("Footer: Page 1 of N").clicked() {
+        if crate::ui::small(ui, "Page numbers").on_hover_text("Footer: Page 1 of N").clicked() {
             app.header_footer.slots[4] = "Page {page} of {total}".into();
         }
-        if ui.small_button("Clear").on_hover_text("Clear").clicked() {
+        if crate::ui::small(ui, "Clear").on_hover_text("Clear").clicked() {
             app.header_footer.slots = Default::default();
         }
     });
@@ -1325,7 +1325,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
 
 fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
     section(ui, "Sign");
-    hint(ui, app, "Draw your signature on the page with the mouse (a visual signature, not a certificate-based one).");
+    hint(ui, app, "Draw your signature on the page (a visual signature, not a certificate-based one).");
     click_tool_button(ui, app, ClickTool::Sign, "✒ Sign here");
     click_tool_button(ui, app, ClickTool::AddText, "T Add text (name, date…)");
     ui.horizontal(|ui| {
@@ -1388,7 +1388,7 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
     ui.horizontal(|ui| {
         ui.label("Tab order");
         for (code, name) in glyphbind_core::forms::TAB_ORDERS {
-            if ui.small_button(name).on_hover_text("The order Tab moves through the fields, on every page").clicked() {
+            if crate::ui::small(ui, name).on_hover_text("The order Tab moves through the fields, on every page").clicked() {
                 app.edit(|d| glyphbind_core::forms::set_tab_order(d, code).map(|n| format!("Tab order {} on {n} page(s)", name.to_lowercase())));
             }
         }
@@ -1531,12 +1531,12 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
                 let action = app.session.as_ref().and_then(|s| glyphbind_core::js::button_action(&s.document, f.id));
                 match action {
                     Some(js) if !js.contains("buttonImportIcon") => {
-                        if ui.small_button("▶ Click").on_hover_text(js).clicked() {
+                        if crate::ui::small(ui, "▶ Click").on_hover_text(js).clicked() {
                             click = Some(f.name.clone());
                         }
                     }
                     _ => {
-                        if ui.small_button("🖼 Choose image…").on_hover_text("Show a picture in this button (image field)").clicked() {
+                        if crate::ui::small(ui, "🖼 Choose image…").on_hover_text("Show a picture in this button (image field)").clicked() {
                             image_for = Some(f.name.clone());
                         }
                     }
@@ -1628,7 +1628,7 @@ fn protect(ui: &mut Ui, app: &mut GlyphbindApp) {
             s.protection = Some(p);
             s.dirty = true;
             app.confirm_password.clear();
-            app.status_message = "Protection set. Save (Ctrl+S) to write the encrypted file.".into();
+            app.status_message = "Protection set. Save to write the encrypted file.".into();
         }
     }
 
@@ -1638,7 +1638,7 @@ fn protect(ui: &mut Ui, app: &mut GlyphbindApp) {
     for (i, der) in app.cert_recipients.iter().enumerate() {
         ui.horizontal(|ui| {
             ui.label(RichText::new(glyphbind_core::certsec::certificate_name(der)).small());
-            if ui.small_button("×").on_hover_text("Remove this recipient").clicked() {
+            if crate::ui::small(ui, "×").on_hover_text("Remove this recipient").clicked() {
                 remove = Some(i);
             }
         });
@@ -1671,7 +1671,7 @@ fn protect(ui: &mut Ui, app: &mut GlyphbindApp) {
             if let Some(s) = &mut app.session {
                 s.protection = Some(p);
                 s.dirty = true;
-                app.status_message = "Certificate encryption set. Save (Ctrl+S) to write the encrypted file.".into();
+                app.status_message = "Certificate encryption set. Save to write the encrypted file.".into();
             }
         }
     });
@@ -2142,7 +2142,7 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
             if ui.link(format!("Area {} · page {p}", i + 1)).clicked() {
                 remove = Some((i, false));
             }
-            if ui.small_button("×").on_hover_text("Remove this redaction mark").clicked() {
+            if crate::ui::small(ui, "×").on_hover_text("Remove this redaction mark").clicked() {
                 remove = Some((i, true));
             }
         });
@@ -2259,7 +2259,7 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.horizontal(|ui| {
                 let txt = if *share == 0.0 { format!("Page {p}: identical") } else { format!("Page {p}: {:.2}% changed", share * 100.0) };
                 ui.colored_label(if *share == 0.0 { theme::ok(ui) } else { theme::warn(ui) }, txt);
-                if *share > 0.0 && ui.small_button("Show").on_hover_text("Show").clicked() {
+                if *share > 0.0 && crate::ui::small(ui, "Show").on_hover_text("Show").clicked() {
                     show = Some(i);
                 }
             });
@@ -2278,7 +2278,7 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     }
     let Some(result) = &app.compare_result else { return };
     section(ui, &format!("Changes vs {}", app.compare_with));
-    if ui.small_button("Save report…").on_hover_text("An HTML summary of every change").clicked() {
+    if crate::ui::small(ui, "Save report…").on_hover_text("An HTML summary of every change").clicked() {
         if let Some(path) = crate::dialog::FileDialog::new().add_filter("HTML", &["html"]).set_file_name("comparison.html").save_file() {
             let html = glyphbind_core::convert::compare_report_html(&app.compare_with, &app.file_name(), result);
             app.status_message = match std::fs::write(&path, html) {
@@ -2447,7 +2447,7 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 }
             }
             let downloaded = glyphbind_core::ocr::user_tessdata().join(format!("{l}.traineddata")).is_file();
-            if l != "eng" && downloaded && ui.small_button("×").on_hover_text(format!("Remove {}", language_name(l))).clicked() {
+            if l != "eng" && downloaded && crate::ui::small(ui, "×").on_hover_text(format!("Remove {}", language_name(l))).clicked() {
                 remove = Some(l.clone());
             }
         }
@@ -2534,7 +2534,7 @@ fn reference_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         let mut chosen = None;
         for (i, m) in app.ref_matches.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Use").on_hover_text("This is the paper").clicked() {
+                if crate::ui::small(ui, "Use").on_hover_text("This is the paper").clicked() {
                     chosen = Some(i);
                 }
                 ui.label(RichText::new(m.citation()).small());
@@ -2784,7 +2784,7 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             egui::CollapsingHeader::new(format!("{} — {}", g.reason, actions::display_name(&g.files[0]))).id_salt(("dup", gi)).show(ui, |ui| {
                 for f in &g.files {
                     ui.horizontal(|ui| {
-                        if ui.small_button("📂").on_hover_text("Show in folder").clicked() {
+                        if crate::ui::small(ui, "📂").on_hover_text("Show in folder").clicked() {
                             let _ = actions::show_in_folder(f);
                         }
                         if ui.link(actions::display_name(f)).on_hover_text(f.display().to_string()).clicked() {
@@ -3009,7 +3009,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             let whose = if s.within.is_some() { " (the bar's picture only)" } else { "" };
             ui.label(RichText::new(format!("Page {page}{whose}: 1 pt = {} {}", fmt(s.units_per_pt), s.unit)).color(theme::ok(ui)));
             ui.horizontal(|ui| {
-                if ui.small_button("Use on all pages").on_hover_text("When every image has the same magnification").clicked() {
+                if crate::ui::small(ui, "Use on all pages").on_hover_text("When every image has the same magnification").clicked() {
                     let s = glyphbind_core::measure::Scale { within: None, ..s.clone() };
                     app.picture_scales.clear();
                     for p in 1..=app.page_count() {
@@ -3017,7 +3017,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     }
                     app.status_message = format!("Scale applied to all {} pages.", app.page_count());
                 }
-                if ui.small_button("Remove scale").on_hover_text("Measure in millimetres of the page again").clicked() {
+                if crate::ui::small(ui, "Remove scale").on_hover_text("Measure in millimetres of the page again").clicked() {
                     app.calibrations.remove(&page);
                     app.picture_scales.retain(|(p, _)| *p != page);
                     app.status_message = format!("Scale removed from page {page}: values are millimetres on the page.");
@@ -3064,7 +3064,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.label(p.to_string());
             ui.label(format!("{} {unit}", fmt(*v)));
             ui.label(if *area { format!("{} {}", fmt(*d), unit.trim_end_matches('²')) } else { String::new() }).on_hover_text("Diameter of a circle with the same area");
-            if ui.small_button("✖").on_hover_text(format!("Remove measurement #{n}")).clicked() {
+            if crate::ui::small(ui, "✖").on_hover_text(format!("Remove measurement #{n}")).clicked() {
                 remove = Some(n - 1);
             }
             ui.end_row();
@@ -3248,7 +3248,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             for c in &s.changes_after {
                 ui.colored_label(theme::danger(ui), RichText::new(format!("Changed after signing: {c}")).small());
             }
-            if !s.trusted && !s.certificate.is_empty() && ui.small_button("Trust this signer").on_hover_text("Only if you have confirmed the fingerprint with the signer").clicked() {
+            if !s.trusted && !s.certificate.is_empty() && crate::ui::small(ui, "Trust this signer").on_hover_text("Only if you have confirmed the fingerprint with the signer").clicked() {
                 trust_now = Some(s.certificate.clone());
             }
             if let Some(p) = &s.problem {
@@ -3263,10 +3263,10 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             }
             if !s.covers_whole_file && s.signed_end > 0 {
                 ui.horizontal(|ui| {
-                    if ui.small_button("View signed version").on_hover_text("Opens the document exactly as it was signed, in a new tab").clicked() {
+                    if crate::ui::small(ui, "View signed version").on_hover_text("Opens the document exactly as it was signed, in a new tab").clicked() {
                         view = Some((si, false));
                     }
-                    if ui.small_button("Compare with current").on_hover_text("What changed in the text since this signature").clicked() {
+                    if crate::ui::small(ui, "Compare with current").on_hover_text("What changed in the text since this signature").clicked() {
                         view = Some((si, true));
                     }
                 });
@@ -3364,7 +3364,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if let Some(subject) = glyphbind_core::sign::certificate_subject(der) {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(subject).small());
-                if ui.small_button("×").on_hover_text("Remove from trusted certificates").clicked() {
+                if crate::ui::small(ui, "×").on_hover_text("Remove from trusted certificates").clicked() {
                     remove = Some(der.clone());
                 }
             });
@@ -3389,10 +3389,10 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.label(RichText::new(id.name()).strong());
             hint(ui, app, &format!("Fingerprint {}", id.fingerprint()));
             ui.horizontal(|ui| {
-                if ui.small_button("Use another ID").on_hover_text("Use another ID").clicked() {
+                if crate::ui::small(ui, "Use another ID").on_hover_text("Use another ID").clicked() {
                     app.digital_id = None;
                 }
-                if ui.small_button("Export as .pfx…").on_hover_text("For Acrobat, Windows or another computer; uses the password typed below").clicked() {
+                if crate::ui::small(ui, "Export as .pfx…").on_hover_text("For Acrobat, Windows or another computer; uses the password typed below").clicked() {
                     match id.to_pkcs12(&app.id_password) {
                         Ok(pfx) if app.id_password.len() >= 6 => {
                             if let Some(path) = crate::dialog::FileDialog::new().add_filter("PKCS#12", &["pfx", "p12"]).set_file_name("digital-id.pfx").save_file() {
@@ -3409,7 +3409,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             });
             ui.add(egui::TextEdit::singleline(&mut app.id_password).password(true).hint_text("Password for export"));
             ui.horizontal(|ui| {
-                if ui.small_button("Export certificate…").on_hover_text("Public certificate only, for others to add to their trusted list").clicked() {
+                if crate::ui::small(ui, "Export certificate…").on_hover_text("Public certificate only, for others to add to their trusted list").clicked() {
                     if let Some(path) = crate::dialog::FileDialog::new().add_filter("Certificate", &["cer"]).set_file_name("certificate.cer").save_file() {
                         let der = id.certificate_der();
                         app.status_message = match std::fs::write(&path, der) {
@@ -3418,13 +3418,13 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                         };
                     }
                 }
-                if ui.small_button("Trust my ID").on_hover_text("Trust my ID").clicked() {
+                if crate::ui::small(ui, "Trust my ID").on_hover_text("Trust my ID").clicked() {
                     actions::trust(app, id.certificate_der());
                 }
             });
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut app.issue_name).hint_text("Colleague's name").desired_width(130.0));
-                if ui.small_button("Issue an ID…").on_hover_text("Creates an ID certified by yours (saved as .pfx with the password above); people who trust your certificate will trust theirs").clicked() {
+                if crate::ui::small(ui, "Issue an ID…").on_hover_text("Creates an ID certified by yours (saved as .pfx with the password above); people who trust your certificate will trust theirs").clicked() {
                     let issued = id.issue(&app.issue_name, None).and_then(|child| child.to_pkcs12(&app.id_password).map(|p| (child, p)));
                     match issued {
                         Ok((child, pfx)) if app.id_password.len() >= 6 => {
@@ -3757,7 +3757,7 @@ fn batch(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     for (i, s) in app.batch_steps.iter().enumerate() {
         ui.horizontal(|ui| {
             ui.label(format!("{}. {}", i + 1, s.label()));
-            if ui.small_button("×").on_hover_text("Remove this step").clicked() {
+            if crate::ui::small(ui, "×").on_hover_text("Remove this step").clicked() {
                 remove = Some(i);
             }
         });
@@ -3942,7 +3942,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
                 ui.label(format!("{} · {} · {size}", item.kind, item.file_name())).on_hover_text(&item.mime);
                 if item.embedded() {
                     let data = || app.session.as_ref().map(|s| glyphbind_core::multimedia::media_data(&s.document, &item));
-                    if ui.small_button("▶").on_hover_text("Play / view with the program Windows uses for this file type").clicked() {
+                    if crate::ui::small(ui, "▶").on_hover_text("Play / view with the program Windows uses for this file type").clicked() {
                         match data() {
                             Some(Ok(bytes)) => {
                                 let dir = std::env::temp_dir().join("glyphbind-media");
@@ -3957,7 +3957,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
                             None => {}
                         }
                     }
-                    if ui.small_button("💾").on_hover_text("Save the file").clicked() {
+                    if crate::ui::small(ui, "💾").on_hover_text("Save the file").clicked() {
                         if let Some(path) = crate::dialog::FileDialog::new().set_file_name(item.file_name()).save_file() {
                             app.status_message = match data() {
                                 Some(Ok(bytes)) => match std::fs::write(&path, bytes) {
@@ -4034,17 +4034,17 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.label(RichText::new(name).strong());
             ui.add(egui::TextEdit::multiline(&mut app.script_edits[i]).code_editor().desired_rows(3).desired_width(f32::INFINITY));
             ui.horizontal(|ui| {
-                if app.script_edits[i] != *code && ui.small_button("Save").on_hover_text("Save").clicked() {
+                if app.script_edits[i] != *code && crate::ui::small(ui, "Save").on_hover_text("Save").clicked() {
                     change = Some((name.clone(), app.script_edits[i].clone()));
                 }
-                if ui.small_button("Delete").on_hover_text("Delete").clicked() {
+                if crate::ui::small(ui, "Delete").on_hover_text("Delete").clicked() {
                     change = Some((name.clone(), String::new()));
                 }
             });
         }
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut app.new_script).hint_text("New script name").desired_width(150.0));
-            if ui.small_button("➕ Add").on_hover_text("Add").clicked() && !app.new_script.trim().is_empty() {
+            if crate::ui::small(ui, "➕ Add").on_hover_text("Add").clicked() && !app.new_script.trim().is_empty() {
                 change = Some((app.new_script.trim().to_string(), "// script\n".to_string()));
                 app.new_script.clear();
             }
@@ -4264,17 +4264,17 @@ fn spelling(ui: &mut Ui, app: &mut GlyphbindApp) {
                 let fixable = !matches!(m.place, Place::Page { .. });
                 for s in &m.suggestions {
                     if fixable {
-                        if ui.small_button(s).on_hover_text("Replace with this").clicked() {
+                        if crate::ui::small(ui, s).on_hover_text("Replace with this").clicked() {
                             action = Some((i, 1, s.clone()));
                         }
                     } else {
                         ui.label(RichText::new(s).small());
                     }
                 }
-                if ui.small_button("Add").on_hover_text("Add to your Windows dictionary (also used by Word and Edge)").clicked() {
+                if crate::ui::small(ui, "Add").on_hover_text("Add to your Windows dictionary (also used by Word and Edge)").clicked() {
                     action = Some((i, 2, String::new()));
                 }
-                if ui.small_button("Ignore").on_hover_text("Ignore this word in this list").clicked() {
+                if crate::ui::small(ui, "Ignore").on_hover_text("Ignore this word in this list").clicked() {
                     action = Some((i, 3, String::new()));
                 }
             });
@@ -4385,7 +4385,7 @@ fn ocr_suspects_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     act = Some((i, false));
                 }
                 ui.add(egui::TextEdit::singleline(fix).desired_width(120.0));
-                if ui.small_button("✔").on_hover_text("Use this text").clicked() {
+                if crate::ui::small(ui, "✔").on_hover_text("Use this text").clicked() {
                     act = Some((i, true));
                 }
             });
@@ -4423,10 +4423,10 @@ fn policies_section(ui: &mut Ui, app: &mut GlyphbindApp) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&p.name).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("×").on_hover_text("Delete this policy").clicked() {
+                        if crate::ui::small(ui, "×").on_hover_text("Delete this policy").clicked() {
                             act = Some((p.clone(), false));
                         }
-                        if ui.small_button("Apply").on_hover_text(if p.asks_for_passwords() { "Uses the passwords typed below" } else { "Protect this document with it when you save" }).clicked() {
+                        if crate::ui::small(ui, "Apply").on_hover_text(if p.asks_for_passwords() { "Uses the passwords typed below" } else { "Protect this document with it when you save" }).clicked() {
                             act = Some((p.clone(), true));
                         }
                     });
@@ -4442,7 +4442,7 @@ fn policies_section(ui: &mut Ui, app: &mut GlyphbindApp) {
                         if let Some(s) = &mut app.session {
                             s.protection = Some(prot);
                             s.dirty = true;
-                            app.status_message = format!("Policy \"{}\" set. Save (Ctrl+S) to write the protected file.", p.name);
+                            app.status_message = format!("Policy \"{}\" set. Save to write the protected file.", p.name);
                         }
                     }
                     Err(e) => app.status_message = format!("⚠ {e}"),
@@ -4607,7 +4607,7 @@ fn accessibility_full_check(ui: &mut Ui, app: &mut GlyphbindApp) {
                 let mut go = None;
                 ui.horizontal_wrapped(|ui| {
                     for (i, (p, area)) in figs.iter().enumerate() {
-                        if ui.small_button(format!("{} · p. {p}", i + 1)).clicked() {
+                        if crate::ui::small(ui, format!("{} · p. {p}", i + 1)).clicked() {
                             go = Some((*p, *area));
                         }
                     }
@@ -4638,7 +4638,7 @@ fn accessibility_full_check(ui: &mut Ui, app: &mut GlyphbindApp) {
                 ui.colored_label(colour, mark).on_hover_text(r.status.label());
                 ui.label(r.rule).on_hover_text(&r.detail);
                 if let Some(f) = r.fix {
-                    if ui.small_button("Fix").on_hover_text(&r.detail).clicked() {
+                    if crate::ui::small(ui, "Fix").on_hover_text(&r.detail).clicked() {
                         apply = Some(f);
                     }
                 }

@@ -411,13 +411,13 @@ pub fn customize_window(ctx: &Context, app: &mut GlyphbindApp) {
                 for (i, id) in list.iter().enumerate() {
                     let Some(cmd) = by_id(id) else { continue };
                     ui.horizontal(|ui| {
-                        if ui.small_button("⏶").on_hover_text("Move left").clicked() && i > 0 {
+                        if crate::ui::small(ui, "⏶").on_hover_text("Move left").clicked() && i > 0 {
                             swap = Some((i, i - 1));
                         }
-                        if ui.small_button("⏷").on_hover_text("Move right").clicked() && i + 1 < list.len() {
+                        if crate::ui::small(ui, "⏷").on_hover_text("Move right").clicked() && i + 1 < list.len() {
                             swap = Some((i, i + 1));
                         }
-                        if ui.small_button("×").on_hover_text("Remove").clicked() {
+                        if crate::ui::small(ui, "×").on_hover_text("Remove").clicked() {
                             remove = Some(i);
                         }
                         ui.label(format!("{}  {}", cmd.icon, cmd.label));

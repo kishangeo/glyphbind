@@ -37,8 +37,52 @@ pub fn section(ui: &mut Ui, title: &str) {
     ui.add_space(2.0);
 }
 
+/// Phones and tablets: fingers, no mouse, and usually no keyboard.
+pub fn touch() -> bool {
+    #[cfg(test)]
+    if TOUCH_TEST.get() {
+        return true;
+    }
+    cfg!(target_os = "android")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Set by a test to run the app as on a touch screen.
+    pub static TOUCH_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A small button; on a touch screen as high as the others, so a finger can hit it.
+pub fn small(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let b = egui::Button::new(text.into());
+    ui.add(if touch() { b } else { b.small() })
+}
+
+/// An instruction in the words of a touch screen: "tap" for "click", and no keys to press.
+pub fn for_touch(text: &str) -> String {
+    let mut t = text.to_string();
+    for (from, to) in [
+        (" (hold Shift for a straight line)", ""),
+        (" (hold Shift to keep it straight)", ""),
+        ("; hold Shift for a straight line", ""),
+        (", double-click or press Enter", ""),
+        (" or press Enter", ""),
+        ("clickable", "a link"),
+        ("click", "tap"),
+        ("Click", "Tap"),
+    ] {
+        t = t.replace(from, to);
+    }
+    t
+}
+
+/// `text` as it is, or in a touch screen's words on one.
+pub fn instruction(text: &str) -> String {
+    if touch() { for_touch(text) } else { text.to_string() }
+}
+
 pub fn hint(ui: &mut Ui, app: &GlyphbindApp, text: &str) {
-    ui.label(RichText::new(text).small().color(theme::muted(app.dark)));
+    ui.label(RichText::new(instruction(text)).small().color(theme::muted(app.dark)));
 }
 
 /// A full-width primary (accent-filled) button.

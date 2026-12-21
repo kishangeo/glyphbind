@@ -1130,6 +1130,7 @@ fn redact_marks_every_email_and_fill_and_sign_places_a_check_mark() {
 
     h.app.tool = Tool::Forms;
     h.frame();
+    h.frame(); // the panel fits its width to this tool first
     h.click_text("Click to place the mark", None);
     assert_eq!(h.app.click_tool, ClickTool::Mark);
     let page = h.app.page_rect.expect("page on screen");
@@ -2545,4 +2546,71 @@ fn texts(s: &egui::Shape, f: &mut impl FnMut(&egui::epaint::TextShape)) {
         egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, f)),
         _ => {}
     }
+}
+
+/// Touch screens: no instruction asks for a key or a mouse, and taps pick several pages.
+#[test]
+fn touch_screens_need_no_keys() {
+    use crate::state::ClickTool::*;
+    for t in [AddText, Sign, Link, Measure, Calibrate, MeasureArea, Polygon, PolyLine, Cloud, Digitize, SelectImage] {
+        let words = crate::ui::for_touch(t.prompt());
+        for no in ["lick", "Shift", "Enter", "mouse"] {
+            assert!(!words.contains(no), "{t:?}: {words}");
+        }
+    }
+    assert_eq!(crate::ui::for_touch(MeasureArea.prompt()), "Tap around the outline; tap the first point to close it");
+    assert_eq!(crate::ui::for_touch(PolyLine.prompt()), "Tap the points; double-tap to finish");
+
+    let mut h = Harness::new();
+    let path = h.open_paper("tap.pdf", &["One"]);
+    let mut doc = lopdf::Document::load(&path).unwrap();
+    for i in 1..=3 {
+        glyphbind_core::pages::insert_blank_page(&mut doc, i, 595.0, 842.0).unwrap();
+    }
+    doc.save(&path).unwrap();
+    h.app.close_tab();
+    h.app.open_path(path);
+    h.settle();
+    for p in [2, 4, 3, 4] {
+        crate::ui::sidebar::tap_select(&mut h.app, p);
+    }
+    assert_eq!(h.app.selection.iter().copied().collect::<Vec<u32>>(), vec![2, 3]);
+}
+
+/// Touch screens: a finger drawn up the page scrolls it (the page took the drag for itself, and
+/// did nothing with it).
+#[test]
+fn a_finger_scrolls_the_page() {
+    crate::ui::TOUCH_TEST.set(true);
+    for mode in [crate::state::ViewMode::Continuous, crate::state::ViewMode::Rendered] {
+    let mut h = Harness::new();
+    h.open_paper("f.pdf", &["One"]);
+    h.app.view_mode = mode;
+    h.app.fit_width = true;
+    h.settle();
+    let top = |h: &Harness| h.app.page_rect.unwrap().1.top();
+    let before = top(&h);
+    let finger = |phase, y: f32| {
+        let pos = Pos2::new(600.0, y);
+        let touch = Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(0), phase, pos, force: None };
+        let button = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        match phase {
+            egui::TouchPhase::Start => vec![touch, Event::PointerMoved(pos), button(true)],
+            egui::TouchPhase::Move => vec![touch, Event::PointerMoved(pos)],
+            _ => vec![touch, button(false), Event::PointerGone],
+        }
+    };
+    // (A tap first: the app learns from it that there is a touch screen.)
+    h.frame_with(finger(egui::TouchPhase::Start, 600.0), Modifiers::NONE);
+    h.frame_with(finger(egui::TouchPhase::End, 600.0), Modifiers::NONE);
+    for _ in 0..8 { h.frame(); }
+    h.frame_with(finger(egui::TouchPhase::Start, 600.0), Modifiers::NONE);
+    for i in 1..=10 {
+        h.frame_with(finger(egui::TouchPhase::Move, 600.0 - 20.0 * i as f32), Modifiers::NONE);
+    }
+    h.frame_with(finger(egui::TouchPhase::End, 400.0), Modifiers::NONE);
+    h.frame();
+    assert!(top(&h) < before - 100.0, "{mode:?}: the page went from {before} to {}", top(&h));
+    }
+    crate::ui::TOUCH_TEST.set(false);
 }

@@ -108,7 +108,7 @@ fn banner(ui: &mut Ui, app: &mut GlyphbindApp) {
                     }
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    let prompt = format!("✚  {}", app.click_tool.prompt());
+                    let prompt = format!("✚  {}", super::instruction(app.click_tool.prompt()));
                     ui.add(egui::Label::new(RichText::new(prompt).color(Color32::WHITE).strong()).truncate());
                 });
             });
@@ -1349,7 +1349,7 @@ fn cite_back_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
                 app.select_spot(back, app.cite_back_spot);
                 app.cite_back = None;
             }
-            if ui.small_button("×").on_hover_text("Hide").clicked() {
+            if crate::ui::small(ui, "×").on_hover_text("Hide").clicked() {
                 app.cite_back = None;
             }
         });
@@ -1477,7 +1477,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
             egui::Frame::NONE
                 .shadow(egui::epaint::Shadow { offset: [0, 3], blur: 14, spread: 0, color: Color32::from_black_alpha(70) })
                 .show(ui, |ui| {
-                    let shown = ui.add(egui::Image::new((texture_id, size)).sense(Sense::click_and_drag()));
+                    let shown = ui.add(egui::Image::new((texture_id, size)).sense(page_sense(app)));
                     let img = shown.rect;
                     app.page_rect = Some((page, img));
                     overlays(ui, app, page, img);
@@ -1521,6 +1521,12 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
 
 /// Mouse input on one shown page. With no tool chosen, dragging selects text and a
 /// click clears the selection, as in other PDF readers.
+/// Touch screens: with no tool that draws or selects, a finger drawn over the page belongs to the
+/// scroll area under it, which moves the page (and lets it glide).
+fn page_sense(app: &GlyphbindApp) -> Sense {
+    if super::touch() && matches!(app.click_tool, ClickTool::None | ClickTool::Hand) { Sense::click() } else { Sense::click_and_drag() }
+}
+
 fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Response, img: Rect, clicked_at: &mut Option<(u32, Frac)>, drag_done: &mut Option<(u32, Frac, Frac)>) {
     let tool = if app.click_tool == ClickTool::None { ClickTool::SelectText } else { app.click_tool };
     if shown.secondary_clicked() {
@@ -1953,7 +1959,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
                 app.page_rect = Some((p, rect)); // where the current page is on screen, as in the single view
             }
             overlays(ui, app, p, rect);
-            let resp = ui.interact(rect, Id::unique(("page_input", p)), Sense::click_and_drag());
+            let resp = ui.interact(rect, Id::unique(("page_input", p)), page_sense(app));
             page_input(ui, app, p, &resp, rect, &mut clicked_at, &mut drag_done);
             let mid = viewport.center().y;
             if y0 <= mid && mid <= y0 + h + GAP && visible_page.is_none() {
