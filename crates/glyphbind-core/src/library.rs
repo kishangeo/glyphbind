@@ -56,6 +56,20 @@ fn normalise(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
+/// Lower case with every letter kept at its place (a letter whose small form has another length
+/// in bytes stays as it is), so positions found here are positions in the text itself.
+fn fold(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let mut low = c.to_lowercase();
+            match (low.next(), low.next()) {
+                (Some(l), None) if l.len_utf8() == c.len_utf8() => l,
+                _ => c,
+            }
+        })
+        .collect()
+}
+
 fn page_hash(text: &str) -> u64 {
     let n = normalise(text);
     if n.len() < 200 {
@@ -166,7 +180,7 @@ impl Library {
         flate2::read::DeflateDecoder::new(&raw[..]).read_to_end(&mut json).ok()?;
         let mut lib: Library = serde_json::from_slice(&json).ok()?;
         for e in &mut lib.entries {
-            e.lower = e.text.to_ascii_lowercase();
+            e.lower = fold(&e.text);
         }
         Some(lib)
     }
@@ -234,7 +248,7 @@ impl Library {
         entries.extend(fresh.into_inner().unwrap());
         entries.sort_by(|a, b| a.path.cmp(&b.path));
         for e in &mut entries {
-            e.lower = e.text.to_ascii_lowercase();
+            e.lower = fold(&e.text);
         }
         Library { root: root.to_path_buf(), entries }
     }
@@ -284,7 +298,7 @@ impl Library {
                 })
             })
             .filter_map(|e| {
-                let name = e.path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                let name = e.path.file_name().map(|n| fold(&n.to_string_lossy())).unwrap_or_default();
                 let mut count = 0;
                 let mut first = None;
                 let mut len = 0;
@@ -520,7 +534,7 @@ impl Library {
 }
 
 fn terms(query: &str) -> Vec<String> {
-    let q = query.to_ascii_lowercase();
+    let q = fold(query);
     let mut out = Vec::new();
     for (i, part) in q.split('"').enumerate() {
         if i % 2 == 1 {
@@ -628,6 +642,14 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accented_names_match_in_any_case() {
+        let t = "Åkermanite, ÉTUDE, İ and Ørsted";
+        assert_eq!(fold(t), "åkermanite, étude, İ and ørsted");
+        assert_eq!(fold(t).len(), t.len());
+        assert_eq!(terms("ÅKERMANITE \"Étude\""), vec!["åkermanite", "étude"]);
+    }
 
     #[test]
     fn query_words_drop_ranges_and_filters() {

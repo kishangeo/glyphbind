@@ -124,7 +124,7 @@ pub fn recolour(doc: &mut Document, fg: [f32; 3], bg: [f32; 3]) -> Result<usize>
         let ops = doc.get_page_content(pid);
         let mut content = format!("{} {} {} rg {} {} {} RG\n", fg[0], fg[1], fg[2], fg[0], fg[1], fg[2]).into_bytes();
         content.extend(ops);
-        let decoded = lopdf::content::Content::decode(&content).map_err(|e| bad(e.to_string()))?;
+        let decoded = crate::content::decode(&content).map_err(|e| bad(e.to_string()))?;
         crate::text::set_page_content(doc, pid, decoded.operations)?;
     }
     page_background(doc, bg)?;

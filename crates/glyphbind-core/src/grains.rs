@@ -324,7 +324,7 @@ pub fn grains_csv(results: &[ImageResult]) -> String {
 
 /// One line per image, then one for all images with the same unit (µm when any has a scale).
 pub fn summary_csv(results: &[ImageResult]) -> String {
-    let mut out = String::from("file,grains,mean_diameter,sd,median,d10,d90,min,max,unit,phase_percent,threshold,um_per_px,scale_source\n");
+    let mut out = String::from("file,grains,mean_diameter,sd,median,d10,d90,min,max,unit,phase_percent,threshold,um_per_px,scale_source,rows_measured\n");
     let line = |file: &str, d: &[f64], unit: &str, phase: String, thr: String, scale: String, src: &str, rows: String| {
         let s = summary(d);
         let st = s.stats;
@@ -419,6 +419,7 @@ mod tests {
         assert_eq!((unit, all.len()), ("µm", 6));
         let csv = summary_csv(&[rc, rb]);
         assert_eq!(csv.lines().count(), 4);
+        assert!(csv.lines().all(|l| l.matches(',').count() == 14), "every row has a value for every column: {csv}");
         assert!(csv.lines().last().unwrap().starts_with("All images,6,"));
         assert!(grains_csv(&[ra]).lines().nth(1).unwrap().starts_with("a.png,1,"));
         let (pw, ph, rgba, _) = preview(&a, &o).unwrap();

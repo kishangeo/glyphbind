@@ -308,6 +308,55 @@ fn digitizer_turns_clicks_into_values() {
 }
 
 #[test]
+fn plot_ticks_that_cannot_make_an_axis_say_why() {
+    let mut h = Harness::new();
+    h.open_paper("t.pdf", &["Plot"]);
+    h.app.digitize_pts = vec![(0.2, 0.8), (0.8, 0.8), (0.1, 0.8), (0.1, 0.2), (0.5, 0.5)];
+    let axes = |h: &mut Harness, v: [&str; 4], log| {
+        h.app.digitize_vals = v.map(String::from);
+        h.app.digitize_log = [false, log];
+        crate::ui::tools::clicked_axes(&h.app)
+    };
+    let (x, y) = axes(&mut h, ["0", "1,000", "0,5", "5"], false).unwrap();
+    assert_eq!((x.text(0.5), y.text(0.8)), ("500".into(), "0.5".into()));
+    assert_eq!(axes(&mut h, ["0", "", "0", "5"], false).unwrap_err(), "Type the value of tick x2");
+    assert!(axes(&mut h, ["0", "1", "0", "5"], true).unwrap_err().starts_with("y axis: a log axis"));
+    assert!(axes(&mut h, ["3", "3", "0", "5"], false).unwrap_err().starts_with("x axis"));
+}
+
+#[test]
+fn one_measurement_can_be_removed_and_a_cleared_list_brought_back() {
+    let mut h = Harness::new();
+    h.open_paper("m.pdf", &["Text"]);
+    h.app.tool = Tool::Measure;
+    for _ in 0..3 {
+        h.frame();
+    }
+    assert!(h.find_text("Geospatial", None).is_some(), "the map tools need no measurement first");
+    for i in 1..=3 {
+        h.app.measurements.push(crate::state::Measurement { page: 1, points: vec![(0.2, 0.2), (0.6, 0.2)], area: false, size_pt: i as f64, perimeter_pt: 0.0 });
+    }
+    h.frame();
+    let row = h.find_text("2", h.find_text("Eq. diameter", None).map(|r| Rect::from_min_max(Pos2::new(0.0, r.bottom()), Pos2::new(SCREEN.x, r.bottom() + 60.0)))).expect("row 2");
+    h.click_text("✖", Some(Rect::from_min_max(Pos2::new(0.0, row.top() - 2.0), Pos2::new(SCREEN.x, row.bottom() + 2.0))));
+    h.frame();
+    assert_eq!(h.app.measurements.iter().map(|m| m.size_pt).collect::<Vec<_>>(), vec![1.0, 3.0], "{}", h.app.status_message);
+    for b in ["Undo last", "Clear"] {
+        assert!(h.find_text(b, None).is_some_and(|r| r.right() < SCREEN.x), "{b} is cut off at the window's edge");
+    }
+    h.click_text("Clear", None);
+    h.frame();
+    assert!(h.app.measurements.is_empty(), "{}", h.app.status_message);
+    h.click_text("Bring back 2", None);
+    h.frame();
+    assert_eq!(h.app.measurements.len(), 2);
+    // Saved as comments: they leave the list only once they are in the PDF.
+    h.click_text("Save as comments", None);
+    h.frame();
+    assert!(h.app.measurements.is_empty() && h.app.is_dirty(), "{}", h.app.status_message);
+}
+
+#[test]
 fn grains_are_counted_in_a_dragged_area() {
     let mut h = Harness::new();
     h.open_paper("g.pdf", &["oooo oooo oooo"]);
@@ -2460,5 +2509,40 @@ fn the_view_rests_after_zooming_and_jumping() {
         let at = offset(&h);
         h.frames(10);
         assert!((offset(&h) - at).abs() < 0.5, "{mode:?}: the page drifted");
+    }
+}
+
+/// Every tool's panel fits its width: no button or text runs past the window's right edge,
+/// where it would be cut off and could not be pressed. Checked while a page tool is in use, when
+/// the panel keeps its width (otherwise it widens to its widest row).
+#[test]
+fn no_panel_is_cut_off_at_the_right_edge() {
+    let mut h = Harness::new();
+    h.open_paper("w.pdf", &["Olivine and ringwoodite"]);
+    h.app.measurements.push(crate::state::Measurement { page: 1, points: vec![(0.2, 0.2), (0.6, 0.2)], area: true, size_pt: 123456.789, perimeter_pt: 98.0 });
+    let mut cut = Vec::new();
+    for tool in Tool::ALL {
+        h.app.tool = tool;
+        h.app.click_tool = ClickTool::Measure;
+        for _ in 0..4 {
+            h.frame();
+        }
+        for s in &h.last.as_ref().unwrap().shapes {
+            texts(&s.shape, &mut |t| {
+                let r = t.visual_bounding_rect();
+                if r.left() > SCREEN.x * 0.5 && r.right() > SCREEN.x + 1.0 && !t.galley.text().trim().is_empty() {
+                    cut.push(format!("{}: {:?} to {:.0}", tool.label(), t.galley.text(), r.right()));
+                }
+            });
+        }
+    }
+    assert!(cut.is_empty(), "{cut:#?}");
+}
+
+fn texts(s: &egui::Shape, f: &mut impl FnMut(&egui::epaint::TextShape)) {
+    match s {
+        egui::Shape::Text(t) => f(t),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, f)),
+        _ => {}
     }
 }

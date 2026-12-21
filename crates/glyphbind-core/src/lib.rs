@@ -1,6 +1,8 @@
 pub mod acccheck;
 pub mod accessibility;
+pub(crate) mod afm;
 pub mod ai;
+pub(crate) mod content;
 pub mod convert;
 pub mod convertin;
 pub mod create;

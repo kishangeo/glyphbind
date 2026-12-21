@@ -68,7 +68,7 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
         });
         ui.horizontal(|ui| {
             if ui.button("💾 Save CSV…").clicked() {
-                save(app, "comparison.csv", "CSV", "csv", compare::table_csv(&rows, &columns));
+                crate::actions::save_csv(app, "comparison.csv", &compare::table_csv(&rows, &columns));
             }
             if ui.button("💾 Save Markdown…").on_hover_text("Links open each PDF at the page (e.g. from Obsidian)").clicked() {
                 save(app, "comparison.md", "Markdown", "md", compare::table_markdown(&rows, &columns));

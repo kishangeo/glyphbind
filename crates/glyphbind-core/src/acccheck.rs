@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-use lopdf::content::Content;
 use lopdf::{Document, Object, ObjectId};
 use serde::Serialize;
 
@@ -165,7 +164,7 @@ fn has_ancestor(elems: &[Elem], i: usize, f: impl Fn(&Elem) -> bool) -> bool {
 fn untagged_text(doc: &Document) -> Vec<u32> {
     let mut pages = Vec::new();
     for (page, id) in doc.get_pages() {
-        let Ok(c) = Content::decode(&doc.get_page_content(id)) else { continue };
+        let Ok(c) = crate::content::decode(&doc.get_page_content(id)) else { continue };
         let mut depth = 0usize;
         let bad = c.operations.iter().any(|op| match op.operator.as_str() {
             "BDC" | "BMC" => {
@@ -542,7 +541,7 @@ pub fn remove_tag(doc: &mut Document, id: ObjectId) -> Result<()> {
 /// Re-marks content: `/P <</MCID 3>> BDC` → `/Artifact BMC` for the given MCIDs of a page.
 fn remark_artifact(doc: &mut Document, page: ObjectId, set: &std::collections::HashSet<i64>) -> Result<usize> {
     let bytes = doc.get_page_content(page);
-    let Ok(mut c) = Content::decode(&bytes) else { return Ok(0) };
+    let Ok(mut c) = crate::content::decode(&bytes) else { return Ok(0) };
     let mut changed = 0;
     for op in c.operations.iter_mut() {
         if op.operator == "BDC" && op_mcid(op).is_some_and(|m| set.contains(&m)) {
@@ -627,7 +626,7 @@ pub fn retag_region(doc: &mut Document, page: u32, rect: [f64; 4], typ: &str) ->
         x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]
     };
     // Which marked-content sequence each page operator is in.
-    let ops = Content::decode(&doc.get_page_content(page_id)).map(|c| c.operations).unwrap_or_default();
+    let ops = crate::content::decode(&doc.get_page_content(page_id)).map(|c| c.operations).unwrap_or_default();
     let op_mc = op_mcids(&ops);
     let mut set: HashSet<i64> = HashSet::new();
     for g in crate::text::page_glyphs(doc, page).unwrap_or_default() {

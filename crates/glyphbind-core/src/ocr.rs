@@ -291,7 +291,7 @@ pub fn apply_ocr_layer(doc: &mut Document, page: u32, ocr_pdf: &[u8]) -> Result<
             .collect(),
         _ => vec![],
     };
-    let ops: Vec<_> = Content::decode(&ocr.get_page_content(ocr_page))?
+    let ops: Vec<_> = crate::content::decode(&ocr.get_page_content(ocr_page))?
         .operations
         .into_iter()
         .filter(|op| !(op.operator == "Do" && op.operands.first().and_then(|n| n.as_name().ok()).is_some_and(|n| images.iter().any(|i| i == n))))

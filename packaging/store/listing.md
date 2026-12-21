@@ -72,6 +72,11 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.13:
+- Redacting or replacing a word on a scanned page removes only that word.
+- Reference lists, paper titles and DOIs are found in many more papers.
+- Scale bars are paired with the right label, and frames are no longer taken for bars.
+
 Version 0.3.12:
 - Continuous scrolling moves steadily from one page to the next, and the view stays put after zooming in.
 - Page Up and Page Down scroll by a screen; tabs and reopened files return to the spot you were reading.

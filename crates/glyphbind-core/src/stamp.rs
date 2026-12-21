@@ -124,6 +124,19 @@ pub fn page_user_to_frac(doc: &Document, page: u32, x: f64, y: f64) -> Result<(f
     Ok((u / w, 1.0 - v / h))
 }
 
+/// User-space boxes as the reader sees them, on a page that may be turned: in points from the
+/// displayed page's bottom-left. Also the displayed width and height.
+pub(crate) fn shown_boxes(doc: &Document, page: u32, boxes: impl IntoIterator<Item = [f64; 4]>) -> Result<(Vec<[f64; 4]>, f64, f64)> {
+    let (_, m, w, h) = page_frame(doc, page_object(doc, page)?);
+    let m = crate::text::invert(&m).ok_or_else(|| GlyphbindError::InvalidArgument("The page has no area".into()))?;
+    let at = |x: f64, y: f64| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+    let turn = |b: [f64; 4]| {
+        let (p, q) = (at(b[0], b[1]), at(b[2], b[3]));
+        [p.0.min(q.0), p.1.min(q.1), p.0.max(q.0), p.1.max(q.1)]
+    };
+    Ok((boxes.into_iter().map(turn).collect(), w, h))
+}
+
 /// A user-space rectangle from two corner points given as page fractions.
 pub fn page_frac_rect(doc: &Document, page: u32, a: (f64, f64), b: (f64, f64)) -> Result<[f64; 4]> {
     let (ax, ay) = page_frac_to_user(doc, page, a.0, a.1)?;

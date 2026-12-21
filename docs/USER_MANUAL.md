@@ -216,6 +216,7 @@ applies one scale everywhere. Without a scale, values are millimetres on the pag
 
 The panel lists all measurements and a summary such as
 "Lengths (µm): n = 24, mean 3.2 ± 0.8 (1σ), median 3.1, range 1.9–5.0".
+**✖** beside a measurement removes it; a cleared list can be brought back.
 **📋 Copy as CSV** gives a table for Excel or Origin. **📌 Save as comments** puts the
 measurements in the PDF as measurement comments: dimension lines and outlined areas with their
 value and scale, which Acrobat lists with its own measuring tools.
@@ -268,7 +269,9 @@ joined, move the threshold. The same is available from the command line:
 Type the values of two ticks on the x axis and two on the y axis (tick *log* for a logarithmic
 axis), press **📈 Click ticks and points**, click those four ticks on the plot in the order x1,
 x2, y1, y2, then click the data points. **📋 Copy CSV** gives x,y for every point; **↶ Undo
-point** and **Clear** correct mistakes. Zoom in first for accuracy.
+point** and **Clear** correct mistakes. Zoom in first for accuracy. If the ticks cannot make an
+axis (the same value twice, or 0 on a log axis), the panel says which one to correct.
+Numbers can be typed as 0.5, 0,5 or 1,000.
 
 ### 4.3 Read all curves (vector plots)
 
@@ -375,6 +378,9 @@ page number instead.
 author–year citations broken across lines. **🌐 …and DOIs online** also looks up each DOI in
 the list on Crossref: DOIs Crossref does not know, and papers that were retracted, withdrawn
 or carry an expression of concern. Only the DOIs are sent. Click a finding to go to it.
+The list is found under a heading such as "References" or "Literature cited", run into the
+text ("References: [1] …", as in abstracts) or, as in Nature, PNAS and Science, as a numbered
+list without a heading.
 **📝 Check the manuscript** reads the text (no internet) and lists, each with its page:
 figures and tables mentioned but without a caption, captioned but never mentioned, or first
 mentioned out of order (Figure 3 before Figure 2); abbreviations used more than once but
@@ -635,7 +641,9 @@ Windows, which asks for the card's PIN itself. On the command line: `glyphbind s
   them. Add your own ID, or you cannot open the saved file yourself. When you open such a file,
   a *Digital ID required* window asks for your .pfx and its password.
 - **Redact**: mark text (select it → Mark for redaction) or areas, then **Apply**. The text
-  and images under the marks are removed from the file, not just covered.
+  and images under the marks are removed from the file, not just covered. On a scanned page
+  only the marked part of the page picture is blanked; the rest of the scan stays. Text that
+  lies on top of other text is removed with it, so check the result before sharing it.
 - **Text on boxes**: print a code on every redacted area, e.g. a U.S. FOIA exemption
   ((b)(6)) or Privacy Act code from the **Codes** list, or any text you type. It is sized to
   fit each box.

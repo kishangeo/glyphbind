@@ -27,6 +27,8 @@ pub struct References {
     pub numbered: bool,
     /// Page and top of the "References" heading: citations are not looked for below it.
     pub start: Option<(u32, f64)>,
+    /// Left edge of that heading when it stands in the right column: the left column goes on below.
+    pub column: Option<f64>,
 }
 
 /// A citation in the text and the references it points to (indices into `entries`).
@@ -36,9 +38,12 @@ pub struct Spot {
     pub refs: Vec<usize>,
 }
 
-fn is_heading(text: &str) -> bool {
-    let t: String = text.trim().trim_end_matches([':', '.']).to_lowercase();
-    matches!(t.as_str(), "references" | "references and notes" | "bibliography" | "literature cited" | "references cited" | "cited literature" | "reference list" | "references and notes:")
+pub(crate) fn is_heading(text: &str) -> bool {
+    // Also with a section number before it ("7. References") or the gaps small capitals leave
+    // ("R eferences").
+    let t = text.trim().trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ').trim_end_matches([':', '.']);
+    let t: String = t.to_lowercase().split_whitespace().collect();
+    matches!(t.as_str(), "references" | "referencesandnotes" | "bibliography" | "literaturecited" | "referencescited" | "citedliterature" | "referencelist" | "supplementaryreferences" | "supplementalreferences")
 }
 
 /// "12. Text", "[12] Text", "12 Text" → (12, rest)
@@ -61,7 +66,7 @@ fn year_in(text: &str) -> String {
     for i in 0..b.len().saturating_sub(3) {
         let four = &b[i..i + 4];
         // Bytes only: years are ASCII, and slicing a str mid-character would panic.
-        if (four.starts_with(b"19") || four.starts_with(b"20")) && four.iter().all(u8::is_ascii_digit) && (i == 0 || !b[i - 1].is_ascii_digit()) && b.get(i + 4).is_none_or(|c| !c.is_ascii_digit()) {
+        if (four.starts_with(b"19") || four.starts_with(b"20")) && four.iter().all(u8::is_ascii_digit) && four <= b"2040".as_slice() && (i == 0 || !b[i - 1].is_ascii_digit()) && b.get(i + 4).is_none_or(|c| !c.is_ascii_digit()) {
             let mut y: String = four.iter().map(|c| *c as char).collect();
             if let Some(c) = b.get(i + 4).filter(|c| c.is_ascii_lowercase() && b.get(i + 5).is_none_or(|d| !d.is_ascii_alphabetic())) {
                 y.push(*c as char);
@@ -77,6 +82,29 @@ fn first_surname(text: &str) -> String {
     let word: String = t.chars().take_while(|c| c.is_alphabetic() || *c == '-' || *c == '\'').collect();
     // "El Goresy A." / "van der Berg": take the word before the initials as well when short.
     word.to_lowercase()
+}
+
+/// Where columns start, from the left edges of a page's lines: edges at which at least three
+/// lines start, grouped while less than 40 pt apart (a hanging indent stays in its column). A
+/// stray word (in a figure, a margin mark) neither starts a column nor joins two.
+fn column_starts(mut xs: Vec<f64>) -> Vec<f64> {
+    xs.sort_by(f64::total_cmp);
+    let near = |x: f64| xs.iter().filter(|y| (*y - x).abs() <= 2.0).count();
+    let common: Vec<f64> = xs.iter().copied().filter(|x| near(*x) >= 3).collect();
+    // Groups of common edges less than 40 pt apart; each starts at its first edge that carries
+    // a tenth of the group's lines (three stray marks in a figure do not).
+    let mut starts: Vec<f64> = Vec::new();
+    for group in common.chunk_by(|a, b| b - a <= 40.0) {
+        let lines = xs.iter().filter(|x| **x >= group[0] - 2.0 && **x <= group[group.len() - 1] + 2.0).count();
+        starts.extend(group.iter().find(|x| near(**x) * 10 >= lines).or(group.first()));
+    }
+    // Lines well left of every common edge: a column of their own (a few lines are still one).
+    match (starts.first().copied(), xs.first().copied()) {
+        (Some(first), Some(min)) if min < first - 40.0 => starts.insert(0, min),
+        (None, Some(min)) => starts.push(min),
+        _ => {}
+    }
+    starts
 }
 
 /// A page's text read column by column: every printed line is cut at wide gaps, the
@@ -96,7 +124,11 @@ fn column_lines(doc: &Document, page: u32) -> Vec<TextLine> {
             // otherwise joins the left column's line).
             let cut = i == line.len() || {
                 let gap = line[i].bbox[0] - line[i - 1].bbox[2];
-                gap > (line[i].size * 1.5).max(6.0) || (gap > line[i].size.min(line[i - 1].size).max(4.0) && middle(line[i].bbox[0] - gap / 2.0))
+                // A list number set apart from its entry ("1.   Smyth, J. R."), as Nature does.
+                let label = line[start..i].iter().map(|g| g.text.as_str()).collect::<String>();
+                let label = label.trim_end_matches(['.', ']', ')']).trim_start_matches('[');
+                let number = !label.is_empty() && label.len() <= 3 && label.chars().all(|c| c.is_ascii_digit()) && gap < line[i].size * 3.0;
+                !number && (gap > (line[i].size * 1.5).max(6.0) || (gap > line[i].size.min(line[i - 1].size).max(4.0) && middle(line[i].bbox[0] - gap / 2.0)))
             };
             if cut {
                 let seg = &line[start..i];
@@ -114,52 +146,159 @@ fn column_lines(doc: &Document, page: u32) -> Vec<TextLine> {
     sizes.sort_by(f64::total_cmp);
     let median = sizes.get(sizes.len() / 2).copied().unwrap_or(10.0);
     segs.retain(|s| s.text.chars().filter(|c| c.is_alphanumeric()).count() >= 3 || s.size >= median * 0.85);
-    // Column starts: left edges more than 40 pt apart (a hanging indent stays in its column).
-    let mut xs: Vec<f64> = segs.iter().map(|s| s.bbox[0]).collect();
-    xs.sort_by(f64::total_cmp);
-    let mut starts: Vec<f64> = Vec::new();
-    for x in xs {
-        if starts.last().is_none_or(|s| x - s > 40.0) {
-            starts.push(x);
-        }
-    }
+    let starts = column_starts(segs.iter().map(|s| s.bbox[0]).collect());
     let col = |x: f64| starts.iter().rposition(|s| *s <= x + 0.5).unwrap_or(0);
     segs.sort_by(|a, b| col(a.bbox[0]).cmp(&col(b.bbox[0])).then(b.bbox[3].total_cmp(&a.bbox[3])));
     segs.retain(|s| !s.text.is_empty());
     segs
 }
 
-/// Finds the reference list (the last "References" heading and what follows it).
+/// "References: [1] Ma C. (2018) ..." as abstracts print it: what follows the heading on its line.
+pub(crate) fn run_in_heading(text: &str) -> Option<&str> {
+    let t = text.trim_start();
+    let rest = t.get(..10).filter(|h| h.eq_ignore_ascii_case("references")).map(|_| t[10..].trim_start_matches([':', '.', ' ']))?;
+    // ("References: 1. Jarosewich (1990); 2. ..." under a table is a footnote, not the list.)
+    rest.starts_with("[1]").then_some(rest)
+}
+
+/// Entries that follow each other within a line ("... 240-256. [4] Ma C. et al."), cut apart.
+fn cut_at_numbers(body: Vec<(u32, TextLine)>) -> Vec<(u32, TextLine)> {
+    let (mut out, mut next) = (Vec::new(), 1);
+    for (p, l) in body {
+        let mut rest = l.text.as_str();
+        while !rest.is_empty() {
+            // The next number, or one shortly after it when one could not be read.
+            let cut = (next..next + 3).filter_map(|k| rest.find(&format!("[{k}]")).map(|i| (i, k))).min();
+            let (before, after) = match cut {
+                Some((0, k)) => {
+                    next = k + 1;
+                    let mark = format!("[{k}]").len();
+                    let end = (next..next + 3).filter_map(|k| rest[mark..].find(&format!("[{k}]"))).min().map_or(rest.len(), |e| e + mark);
+                    (rest[..end].replacen(']', "] ", 1), &rest[end..])
+                }
+                Some((i, _)) => (rest[..i].to_string(), &rest[i..]),
+                None => (rest.to_string(), ""),
+            };
+            // ponytail: the place within the line goes by the share of its letters.
+            let at = 1.0 - rest.len() as f64 / l.text.len() as f64;
+            let bbox = [l.bbox[0] + at * (l.bbox[2] - l.bbox[0]), l.bbox[1], l.bbox[2], l.bbox[3]];
+            out.push((p, TextLine { text: before.trim().to_string(), bbox, size: l.size }));
+            rest = after;
+        }
+    }
+    out
+}
+
+/// A numbered list without a heading (PNAS, Nature, Science): where its lines begin in `pages`.
+/// The lines must count 1, 2, 3... and most must carry a year.
+fn unheaded_list(pages: &[(u32, Vec<TextLine>)]) -> Option<(u32, usize)> {
+    let lines: Vec<(u32, usize, u32, bool)> = pages
+        .iter()
+        .flat_map(|(p, ls)| {
+            ls.iter().enumerate().filter_map(|(i, l)| {
+                let (n, rest) = numbered_prefix(&l.text)?;
+                let near: String = ls[i..ls.len().min(i + 4)].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
+                rest.chars().next().is_some_and(|c| c.is_alphabetic()).then(|| (*p, i, n, !year_in(&near).is_empty()))
+            })
+        })
+        .collect();
+    let mut best = (0, None);
+    for (s, l) in lines.iter().enumerate().filter(|(_, l)| l.2 == 1) {
+        let (mut next, mut count, mut years) = (1, 0, 0);
+        for m in &lines[s..] {
+            if m.2 >= next && m.2 <= next + 2 {
+                next = m.2 + 1;
+                count += 1;
+                years += m.3 as usize;
+            }
+        }
+        // The last proper list (an article may begin on the page where another ends), else the longest.
+        if count >= 5 && years * 10 >= count * 7 && count.min(8) >= best.0 {
+            best = (count.min(8), Some((l.0, l.1)));
+        }
+    }
+    best.1
+}
+
+/// "Surname, A." / "Le Bas, M.J." / "SMITH J.": how an entry of an author-year list starts.
+fn author_start() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"^[A-Z][\p{L}'’-]+(?:\s+[\p{L}'’-]+){0,2},?\s+(?:[A-Z]\.|[A-Z][a-z]?\.?-?[A-Z]?\.)").unwrap())
+}
+
+/// An author-year list whose heading cannot be read (small capitals in old scans): the last
+/// place where at least ten entries with a year follow each other.
+fn unheaded_authors(pages: &[(u32, Vec<TextLine>)]) -> Option<(u32, usize)> {
+    let lines: Vec<(u32, usize, &TextLine)> = pages.iter().flat_map(|(p, ls)| ls.iter().enumerate().map(|(i, l)| (*p, i, l))).collect();
+    let starts: Vec<usize> = (0..lines.len())
+        .filter(|&i| author_start().is_match(&lines[i].2.text) && lines[i..lines.len().min(i + 3)].iter().any(|l| !year_in(&l.2.text).is_empty()))
+        .collect();
+    let runs = starts.chunk_by(|a, b| b - a <= 10);
+    runs.filter(|r| r.len() >= 10).last().map(|r| (lines[r[0]].0, lines[r[0]].1))
+}
+
+/// Finds the reference list (the last "References" heading and what follows it, or a numbered
+/// list at the end without a heading).
 pub fn reference_list(doc: &Document) -> References {
-    let n = doc.get_pages().len() as u32;
+    let ids = doc.get_pages();
+    let n = ids.len() as u32;
     let pages: Vec<(u32, Vec<TextLine>)> = (1..=n).map(|p| (p, column_lines(doc, p))).collect();
     // The last heading in the document.
-    let Some((hp, hi)) = pages.iter().rev().find_map(|(p, lines)| lines.iter().rposition(|l| is_heading(&l.text)).map(|i| (*p, i))) else {
+    let last = |is: &dyn Fn(&str) -> bool| pages.iter().rev().find_map(|(p, lines)| lines.iter().rposition(|l| is(&l.text)).map(|i| (*p, i)));
+    let headed = last(&is_heading);
+    let run_in = last(&|t| run_in_heading(t).is_some()).filter(|r| headed.is_none_or(|h| *r > h));
+    let unheaded = if headed.is_none() && run_in.is_none() { unheaded_list(&pages).or_else(|| unheaded_authors(&pages)) } else { None };
+    let Some((hp, hi)) = run_in.or(headed).or(unheaded) else {
         return References::default();
     };
-    let start_top = pages[(hp - 1) as usize].1[hi].bbox[3];
+    let heading = &pages[(hp - 1) as usize].1[hi];
+    let start_top = heading.bbox[3];
+    let middle = crate::inspect::page_box(doc, ids[&hp], b"MediaBox").map_or(300.0, |b| (b[0] + b[2]) / 2.0);
+    let column = Some(heading.bbox[0]).filter(|x| *x > middle - 10.0);
     // Lines after the heading, without running headers and footers (top / bottom 6 % of a page).
-    let band = |p: u32| crate::inspect::page_box(doc, doc.get_pages()[&p], b"MediaBox").map_or((0.0, 792.0), |b| (b[1] + (b[3] - b[1]) * 0.06, b[3] - (b[3] - b[1]) * 0.06));
+    let band = |p: u32| crate::inspect::page_box(doc, ids[&p], b"MediaBox").map_or((0.0, 792.0), |b| (b[1] + (b[3] - b[1]) * 0.06, b[3] - (b[3] - b[1]) * 0.06));
     // A manuscript's margin line numbers are not reference numbers.
     let margin: std::collections::HashMap<u32, Vec<f64>> =
         pages.iter().filter(|(p, _)| *p >= hp).map(|(p, _)| (*p, crate::peerreview::line_numbers(doc, *p).into_iter().map(|n| n.1).collect())).collect();
     let is_line_number = |p: u32, l: &TextLine| {
         l.text.chars().all(|c| c.is_ascii_digit()) && margin.get(&p).is_some_and(|ys| ys.iter().any(|y| (y - (l.bbox[1] + l.bbox[3]) / 2.0).abs() < 1.0))
     };
-    let body: Vec<(u32, &TextLine)> = pages
+    let centred = headed == Some((hp, hi));
+    let mut first = if run_in.is_some() || unheaded.is_some() { hi } else { hi + 1 };
+    // A heading centred over its list starts further right, so it was read after it.
+    if headed == Some((hp, hi)) {
+        let lines = &pages[(hp - 1) as usize].1;
+        let below = |l: &TextLine| l.bbox[3] < heading.bbox[1] + 3.0 && l.bbox[0] < heading.bbox[2] && l.bbox[2] > heading.bbox[0];
+        // Under a heading across two columns, the first line of the left one.
+        let top = lines.iter().filter(|l| below(l)).map(|l| l.bbox[3]).fold(f64::MIN, f64::max);
+        if let Some(i) = lines.iter().position(|l| below(l) && l.bbox[3] > top - 1.5 * l.size) {
+            first = first.min(i);
+        }
+    }
+    let mut body: Vec<(u32, TextLine)> = pages
         .iter()
         .filter(|(p, _)| *p >= hp)
-        .flat_map(|(p, lines)| lines.iter().enumerate().filter(move |(i, _)| *p > hp || *i > hi).map(move |(_, l)| (*p, l)))
+        .flat_map(|(p, lines)| lines.iter().enumerate().filter(move |(i, _)| *p > hp || *i >= first).map(move |(_, l)| (*p, l)))
         .filter(|(p, l)| {
             let (lo, hi) = band(*p);
-            l.bbox[1] > lo && l.bbox[3] < hi && !is_line_number(*p, l)
+            // Text above a heading centred in its column, which was read after it, is not the list.
+            let above = *p == hp && l.bbox[1] > start_top && l.bbox[0] < heading.bbox[2] + 20.0 && l.bbox[2] > heading.bbox[0] - 20.0;
+            l.bbox[1] > lo && l.bbox[3] < hi && !is_line_number(*p, l) && !is_heading(&l.text) && !(above && centred)
         })
+        .map(|(p, l)| (p, l.clone()))
         .collect();
+    if let Some(rest) = body.first().and_then(|(_, l)| run_in_heading(&l.text)).map(str::to_string) {
+        body[0].1.text = rest;
+    }
+    let bracketed = body.first().is_some_and(|(_, l)| l.text.starts_with("[1]"));
+    if bracketed {
+        body = cut_at_numbers(body);
+    }
     if body.is_empty() {
         return References::default();
     }
     // Numbered when the first lines count 1, 2, 3…
-    let firsts: Vec<u32> = body.iter().take(40).filter_map(|(_, l)| numbered_prefix(&l.text).map(|(n, _)| n)).collect();
+    let firsts: Vec<u32> = body.iter().filter(|(_, l)| !bracketed || l.text.starts_with('[')).take(40).filter_map(|(_, l)| numbered_prefix(&l.text).map(|(n, _)| n)).collect();
     let numbered = firsts.len() >= 3 && firsts.windows(2).filter(|w| w[1] == w[0] + 1).count() >= 2;
 
     let mut entries: Vec<Reference> = Vec::new();
@@ -175,23 +314,37 @@ pub fn reference_list(doc: &Document) -> References {
     };
     if numbered {
         let mut next = firsts[0];
+        let mut lines = 0;
         for (p, l) in &body {
             match numbered_prefix(&l.text) {
                 // Tolerate a few numbers that could not be read.
                 Some((k, rest)) if k >= next && k <= next + 3 => {
                     entries.push(Reference { number: Some(k), author: first_surname(rest), year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
                     next = k + 1;
+                    lines = 0;
                 }
-                _ => push_line(&mut entries, l),
+                // Without a heading the list shares its pages with the text, which is not part of it.
+                _ if unheaded.is_some() && lines > 8 => {}
+                _ => {
+                    lines += 1;
+                    push_line(&mut entries, l);
+                }
             }
         }
     } else {
         // Author–year: entries start at the column's left edge, continuation lines are indented.
-        let mid = |p: u32| crate::inspect::page_box(doc, doc.get_pages()[&p], b"MediaBox").map_or(300.0, |b| (b[0] + b[2]) / 2.0);
-        let col_left = |p: u32, x: f64| body.iter().filter(|(q, l)| *q == p && (l.bbox[0] < mid(p)) == (x < mid(p))).map(|(_, l)| l.bbox[0]).fold(f64::MAX, f64::min);
-        // An entry starts "Surname, A." / "Le Bas, M.J." / "SMITH J."; lists without hanging
-        // indents (manuscripts) are told apart by that alone.
-        let author_start = regex::Regex::new(r"^[A-Z][\p{L}'’-]+(?:\s+[\p{L}'’-]+){0,2},?\s+(?:[A-Z]\.|[A-Z][a-z]?\.?-?[A-Z]?\.)").unwrap();
+        // Each column's left edge: where the left edges of a page, in order, leave a gap of more
+        // than 40 pt (the middle of the page is no guide: a right column may start before it).
+        let mut edges: std::collections::HashMap<u32, Vec<f64>> = std::collections::HashMap::new();
+        for (p, l) in &body {
+            edges.entry(*p).or_default().push(l.bbox[0]);
+        }
+        for xs in edges.values_mut() {
+            *xs = column_starts(std::mem::take(xs));
+        }
+        let left_of = |p: u32, x: f64| edges[&p].iter().rev().find(|s| **s <= x + 0.5).copied().unwrap_or(x);
+        // Lists without hanging indents (manuscripts) are told apart by the authors alone.
+        let author_start = author_start();
         let strict = body.iter().filter(|(_, l)| author_start.is_match(l.text.trim())).count() >= 3;
         for (p, l) in &body {
             // The list ends at the figure captions or an appendix that may follow it.
@@ -199,7 +352,7 @@ pub fn reference_list(doc: &Document) -> References {
             if ["figure captions", "list of figures", "list of tables", "table captions", "appendix", "supplementary"].iter().any(|h| t.starts_with(h)) {
                 break;
             }
-            let left = col_left(*p, l.bbox[0]);
+            let left = left_of(*p, l.bbox[0]);
             let at_left = (l.bbox[0] - left).abs() < 2.5 && l.text.chars().next().is_some_and(|c| c.is_uppercase());
             let starts = at_left && (!strict || author_start.is_match(l.text.trim()));
             if starts || entries.is_empty() {
@@ -216,15 +369,20 @@ pub fn reference_list(doc: &Document) -> References {
     for e in &mut entries {
         e.year = year_in(&e.text);
     }
-    References { entries, numbered, start: Some((hp, start_top)) }
+    // Without a heading, only a list whose entries mostly carry a year (not a figure's labels).
+    if unheaded.is_some() && entries.iter().filter(|e| !e.year.is_empty()).count() * 10 < entries.len() * 7 {
+        return References::default();
+    }
+    References { entries, numbered, start: Some((hp, start_top)), column }
 }
 
 /// One line as a string, with the glyph behind every character.
 fn line_string<'a>(line: &[&'a Glyph]) -> (String, Vec<&'a Glyph>) {
     let mut s = String::new();
     let mut map = Vec::new();
+    let visible = crate::text::word_gap(line);
     for (i, g) in line.iter().enumerate() {
-        if i > 0 && g.starts_word(g.bbox[0] - line[i - 1].bbox[2]) {
+        if i > 0 && g.starts_word(line[i - 1], g.bbox[0] - line[i - 1].bbox[2], visible) {
             s.push(' ');
             map.push(line[i - 1]);
         }
@@ -459,12 +617,10 @@ pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot>
             }
         }
     }
+    let before = out.len();
     for line in crate::text::glyph_lines(&glyphs) {
-        // Not inside the reference list itself.
-        if let Some((hp, top)) = refs.start {
-            if page > hp || page == hp && line[0].bbox[3] < top {
-                continue;
-            }
+        if refs.start.is_some_and(|(hp, _)| page > hp) {
+            break;
         }
         let (s, map) = line_string(&line);
         let chars: Vec<(usize, char)> = s.char_indices().collect();
@@ -531,6 +687,14 @@ pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot>
             }
         }
     }
+    // Not inside the reference list itself.
+    if let Some((_, top)) = refs.start.filter(|(hp, _)| *hp == page) {
+        let mut i = 0;
+        out.retain(|s| {
+            i += 1;
+            i <= before || s.bbox[3] > top + 1.0 || refs.column.is_some_and(|x| s.bbox[2] < x)
+        });
+    }
     out
 }
 
@@ -551,6 +715,7 @@ mod tests {
         assert_eq!(year_in("pressure of 12000 bar"), "");
         assert_eq!(year_in("Chao – Fahey ‐ 1961 ‐"), "1961");
         assert!(is_heading("References") && is_heading("REFERENCES AND NOTES") && !is_heading("References were checked"));
+        assert!(is_heading("7. References") && !is_heading("References (31-35)") && is_heading("R EFERENCES CITED"));
     }
 
     fn doc_with(lines_p1: &[(&str, f64, f64)], lines_p2: &[(&str, f64, f64)]) -> Document {
@@ -580,6 +745,61 @@ mod tests {
         // "(9-12)" and "(27, 28)" point at entries that are not in this short list; "(2004)" is a year; "[3]" is a citation.
         assert_eq!(spots.len(), 1, "{spots:?}");
         assert_eq!(spots[0].refs, vec![2]);
+    }
+
+    #[test]
+    fn lists_run_into_the_text_or_without_a_heading() {
+        // An abstract: entries follow each other within a line, in the right column.
+        let doc = doc_with(
+            &[],
+            &[("Ringwoodite [2] occurs in veins.", 0.1, 0.6), ("References: [1] Ma C. (2018) Am. Mineral., 103.", 0.52, 0.5), ("[2] Sharp T. (2015) EPSL, 422. [3] Chen", 0.52, 0.52), ("M. (1996) Science, 271.", 0.52, 0.54)],
+        );
+        let refs = reference_list(&doc);
+        assert_eq!(refs.entries.iter().map(|e| (e.number.unwrap(), e.year.as_str())).collect::<Vec<_>>(), [(1, "2018"), (2, "2015"), (3, "1996")], "{refs:?}");
+        assert_eq!(page_citations(&doc, 2, &refs).iter().map(|s| s.refs.clone()).collect::<Vec<_>>(), [vec![1]]);
+        // PNAS and Nature: no heading.
+        let list: Vec<(String, f64)> = (1..=6).map(|k| (format!("{k}. Author{k} A, Other B (200{k}) A title. Nature 4{k}:1."), 0.4 + 0.02 * k as f64)).collect();
+        let mut p2: Vec<(&str, f64, f64)> = list.iter().map(|(t, y)| (t.as_str(), 0.1, *y)).collect();
+        p2.push(("1. Introduction to the methods", 0.1, 0.1));
+        let refs = reference_list(&doc_with(&[], &p2));
+        assert_eq!((refs.entries.len(), refs.numbered, refs.entries[5].year.as_str()), (6, true, "2006"), "{refs:?}");
+        // Nature sets the numbers apart from their entries, here in the right column.
+        let nums: Vec<String> = (1..=6).map(|k| format!("{k}.")).collect();
+        let mut p2: Vec<(&str, f64, f64)> = Vec::new();
+        for (k, (t, y)) in list.iter().enumerate() {
+            p2.extend([(nums[k].as_str(), 0.5, *y), (&t[3..], 0.555, *y)]);
+        }
+        let refs = reference_list(&doc_with(&[], &p2));
+        assert_eq!((refs.entries.len(), refs.numbered), (6, true), "{refs:?}");
+        // A heading centred over the list, and a list whose heading is lost.
+        let names = ["Akaogi", "Binns", "Chen", "Dann", "Ito", "Liu", "Madon", "Ohtani", "Price", "Sharp"];
+        let list: Vec<(String, f64)> = names.iter().enumerate().map(|(i, n)| (format!("{n}, M., 19{}. A title that is long enough to be a line.", 80 + i), 0.2 + 0.05 * i as f64)).collect();
+        for heading in ["REFERENCES", "RrrnnnNcns"] {
+            let mut p2 = vec![(heading, 0.4, 0.15)];
+            for (t, y) in &list {
+                p2.extend([(t.as_str(), 0.1, *y), ("Journal of Geophysics, 12, 1-10.", 0.13, y + 0.02)]);
+            }
+            let d = doc_with(&[], &p2);
+            let refs = reference_list(&d);
+            assert_eq!((refs.entries.len(), refs.numbered), (10, false), "{refs:?} {:?}", column_lines(&d, 2).iter().map(|l| (l.text.clone(), l.bbox[0] as i32, l.bbox[3] as i32)).collect::<Vec<_>>());
+        }
+        // Numbered sections are not a list.
+        let sections = ["1. Introduction", "2. Methods", "3. Results", "4. Discussion", "5. Summary", "6. Outlook"];
+        let p2: Vec<(&str, f64, f64)> = sections.iter().enumerate().map(|(i, t)| (*t, 0.1, 0.1 + 0.1 * i as f64)).collect();
+        assert!(reference_list(&doc_with(&[], &p2)).entries.is_empty());
+    }
+
+    #[test]
+    fn columns_start_where_many_lines_start() {
+        let mut xs = vec![49.0, 63.0, 49.0, 63.0, 49.0, 221.0, 239.0, 272.0, 276.0, 303.0, 317.0, 303.0, 317.0, 303.0, 317.0];
+        xs.push(20.0);
+        assert_eq!(column_starts(xs), [49.0, 303.0]);
+        // A column of only two lines left of the list.
+        assert_eq!(column_starts(vec![43.0, 54.0, 311.0, 311.0, 311.0, 322.0, 322.0, 322.0]), [43.0, 311.0]);
+        // Three stray marks just left of a column of forty lines.
+        let mut xs = vec![306.0, 306.5, 307.0];
+        xs.extend([326.0; 14].iter().chain(&[334.0; 26]));
+        assert_eq!(column_starts(xs), [326.0]);
     }
 
     #[test]

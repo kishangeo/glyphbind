@@ -94,7 +94,15 @@ impl Settings {
     }
 
     fn load_from(path: &Path) -> Self {
-        let s: Settings = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let s: Settings = match std::fs::read(path).map(|b| serde_json::from_slice(&b)) {
+            Ok(Ok(s)) => s,
+            Ok(Err(_)) => {
+                // Damaged: start with the defaults, but keep the file (the next save replaces it).
+                let _ = std::fs::copy(path, path.with_extension("json.damaged"));
+                Settings::default()
+            }
+            Err(_) => Settings::default(),
+        };
         set_last_dir(s.last_dir.as_deref());
         s
     }
@@ -158,6 +166,10 @@ mod tests {
         assert!(Settings::load_from(&path).recent.is_empty());
         std::fs::write(&path, b"not json").unwrap();
         assert!(Settings::load_from(&path).dark.is_none());
+        // ... and a damaged one is kept beside the new one.
+        let kept = path.with_extension("json.damaged");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"not json");
+        std::fs::remove_file(&kept).ok();
         std::fs::remove_file(&path).ok();
     }
 }

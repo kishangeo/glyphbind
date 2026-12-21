@@ -46,7 +46,13 @@ pub fn find_doi(text: &str) -> Option<String> {
             continue; // part of a longer number
         }
         let end = text[start..].find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>' | '{' | '}' | '|' | '\\' | '^' | '`')).map_or(text.len(), |e| start + e);
-        let doi = text[start..end].trim_end_matches(['.', ',', ';', ':', ')', ']', '\'']);
+        let mut doi = text[start..end].trim_end_matches(['.', ',', ';', ':', ']', '\'']);
+        // ")" ends a DOI only when it opened in it: "10.1130/2007.2421(05)" keeps its own.
+        while doi.ends_with(')') && doi.matches(')').count() > doi.matches('(').count() {
+            doi = doi[..doi.len() - 1].trim_end_matches(['.', ',', ';', ':']);
+        }
+        // A link to a paper's supplement: "10.1073/pnas.2108736118/-/DCSupplemental".
+        let doi = doi.split("/-/").next().unwrap_or(doi);
         if doi.len() > 8 + digits {
             return Some(doi.to_string());
         }
@@ -58,7 +64,19 @@ pub fn find_doi(text: &str) -> Option<String> {
 pub fn document_doi(doc: &Document) -> Option<String> {
     let m = crate::inspect::extract_metadata(doc);
     let meta = format!("{} {} {}", m.title, m.subject, m.keywords);
-    find_doi(&meta).or_else(|| (1..=doc.get_pages().len().min(3) as u32).find_map(|p| find_doi(&crate::text::page_text(doc, p))))
+    // The first pages up to a reference list: a short paper's list holds the DOIs of others.
+    let mut text = String::new();
+    for p in 1..=doc.get_pages().len().min(3) as u32 {
+        let page = crate::text::page_text(doc, p);
+        match page.lines().position(|l| crate::citations::is_heading(l) || l.trim_start().to_lowercase().starts_with("references:")) {
+            Some(i) => {
+                text.extend(page.lines().take(i).map(|l| format!("{l}\n")));
+                break;
+            }
+            None => text.push_str(&page),
+        }
+    }
+    find_doi(&meta).or_else(|| find_doi(&text))
 }
 
 fn text_of(v: &Value) -> String {
@@ -159,7 +177,37 @@ pub fn guess_title(doc: &Document) -> Option<String> {
     if max <= 0.0 {
         return None;
     }
-    let title: Vec<&str> = lines.iter().filter(|l| l.size >= max * 0.9 && l.text.chars().filter(|c| c.is_alphabetic()).count() >= 3).map(|l| l.text.as_str()).collect();
+    // Not an article type, a DOI or a date line set as large.
+    let label = |t: &str| {
+        let low = t.trim().to_lowercase();
+        matches!(low.as_str(), "research letter" | "research article" | "article" | "letter" | "letters" | "open" | "sciencedirect" | "advance publication article" | "accepted article" | "review" | "original paper")
+            || find_doi(t).is_some()
+            || low.starts_with("received")
+            || low.contains("publishing group")
+            // A conference abstract's running head: "45th Lunar and Planetary Science Conference (2014)".
+            || low.contains("lunar and planetary science")
+            || low.contains("lpi contrib")
+    };
+    let big: Vec<&crate::text::TextLine> = lines.iter().filter(|l| l.size >= max * 0.9 && l.text.chars().filter(|c| c.is_alphabetic()).count() >= 3).collect();
+    // A journal's banner set as large ("Lithos", "Earth and Planetary Science Letters") stands
+    // apart from the title: the first block of more than six words.
+    let mut blocks: Vec<Vec<&crate::text::TextLine>> = Vec::new();
+    for l in big {
+        match blocks.last_mut() {
+            Some(b) if (b[b.len() - 1].bbox[1] - l.bbox[3]).abs() < 1.8 * max => b.push(l),
+            _ => blocks.push(vec![l]),
+        }
+    }
+    for b in &mut blocks {
+        b.retain(|l| !label(&l.text));
+    }
+    blocks.retain(|b| !b.is_empty());
+    let words = |b: &Vec<&crate::text::TextLine>| b.iter().map(|l| l.text.split_whitespace().count()).sum::<usize>();
+    // A short block repeated in the running heads of the next pages is the journal's name.
+    let later: String = (2..=doc.get_pages().len().min(3) as u32).map(|p| crate::text::page_text(doc, p).to_lowercase()).collect();
+    let banner = |b: &Vec<&crate::text::TextLine>| words(b) <= 6 && later.contains(&b.iter().map(|l| l.text.trim().to_lowercase()).collect::<Vec<_>>().join(" "));
+    let best = blocks.iter().find(|b| words(b) > 6).or(blocks.iter().find(|b| !banner(b))).or(blocks.first()).cloned().unwrap_or_default();
+    let title: Vec<&str> = best.iter().map(|l| l.text.trim().trim_start_matches("RESEARCH LETTER").trim_start_matches("RESEARCH ARTICLE").trim_start_matches("OPEN ").trim()).collect();
     let t = title.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
     (t.len() >= 10).then_some(t)
 }
@@ -431,6 +479,8 @@ mod tests {
         assert_eq!(find_doi("see https://doi.org/10.1126/science.288.5472.1632).").as_deref(), Some("10.1126/science.288.5472.1632"));
         assert_eq!(find_doi("doi:10.1016/j.epsl.2012.03.029, accepted").as_deref(), Some("10.1016/j.epsl.2012.03.029"));
         assert_eq!(find_doi("pressure of 10.5 GPa and 210.1/2"), None);
+        assert_eq!(find_doi("(doi:10.1130/2007.2421(05)).").as_deref(), Some("10.1130/2007.2421(05)"));
+        assert_eq!(find_doi("www.pnas.org/lookup/suppl/doi:10.1073/pnas.2108736118/-/DCSupplemental").as_deref(), Some("10.1073/pnas.2108736118"));
         assert_eq!(find_doi("no identifier here"), None);
     }
 

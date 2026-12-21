@@ -59,19 +59,55 @@ pub struct Glyph {
     pub width: f64,
     /// A space character comes right before this glyph in the file.
     pub space_before: bool,
+    /// … or right after it.
+    pub space_after: bool,
+    /// Drawn in no colour (text mode 3): the hidden text layer over a scan.
+    pub invisible: bool,
 }
 
 impl Glyph {
-    /// A word starts at this glyph, `gap` after the previous glyph on its line: a visible gap,
-    /// or any gap at all where the file itself has a space (justified lines set tight have
-    /// word gaps under 0.2 em).
-    pub fn starts_word(&self, gap: f64) -> bool {
-        gap > self.size * 0.2 || (self.space_before && gap > self.size * 0.05)
+    /// A word starts at this glyph, `gap` after `prev`, the glyph before it on its line: a
+    /// visible gap (more than `visible` em, from [`word_gap`]), any gap at all where the file itself has a space (justified lines set tight
+    /// have word gaps under 0.2 em), or no gap when the file has a space between just these two
+    /// (the hidden text of a scan, whose letters are wider than the printed ones).
+    pub fn starts_word(&self, prev: &Glyph, gap: f64, visible: f64) -> bool {
+        gap > self.size * visible || (self.space_before && (gap > self.size * 0.05 || (prev.space_after)))
     }
 
     fn center(&self) -> (f64, f64) {
         ((self.bbox[0] + self.bbox[2]) / 2.0, (self.bbox[1] + self.bbox[3]) / 2.0)
     }
+}
+
+/// The smallest gap, in em, that parts two words on this line: 0.2, or less where the letters
+/// stand close, since a justified line may be set with word gaps of 0.15 em and no spaces.
+pub fn word_gap(line: &[&Glyph]) -> f64 {
+    let f = Frame::of(line);
+    let mut gaps: Vec<f64> = line.windows(2).map(|w| (f.span(w[1]).0 - f.span(w[0]).1) / w[1].size.max(0.01)).collect();
+    if gaps.len() < 8 {
+        return 0.2;
+    }
+    gaps.sort_by(f64::total_cmp);
+    (gaps[gaps.len() / 2].max(0.0) + 0.12).min(0.2)
+}
+
+fn spread_ligatures(s: String) -> String {
+    if !s.contains(|c| ('\u{fb00}'..='\u{fb06}').contains(&c)) {
+        return s;
+    }
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '\u{fb00}' => out.push_str("ff"),
+            '\u{fb01}' => out.push_str("fi"),
+            '\u{fb02}' => out.push_str("fl"),
+            '\u{fb03}' => out.push_str("ffi"),
+            '\u{fb04}' => out.push_str("ffl"),
+            '\u{fb05}' | '\u{fb06}' => out.push_str("st"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// The character of a WinAnsi code (None for control codes and unused slots).
@@ -131,20 +167,39 @@ pub(crate) fn glyph_name_to_text(name: &[u8]) -> Option<String> {
     Some(s.to_string())
 }
 
+#[derive(Default)]
+struct ToUnicode {
+    chars: HashMap<u32, String>,
+    /// First code, last code and the text of the first. Kept as ranges: scans often map all
+    /// 65,536 codes in one, and every page reads the map anew.
+    ranges: Vec<(u32, u32, Vec<u8>)>,
+}
+
+impl ToUnicode {
+    fn get(&self, code: u32) -> Option<String> {
+        self.chars.get(&code).cloned().or_else(|| self.ranges.iter().rev().find(|(a, b, _)| (*a..=*b).contains(&code)).map(|(a, _, t)| utf16(t, code - a)))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.chars.is_empty() && self.ranges.is_empty()
+    }
+}
+
+fn utf16(b: &[u8], add: u32) -> String {
+    let mut u: Vec<u16> = b.chunks(2).map(|c| c.iter().fold(0u16, |v, x| (v << 8) | *x as u16)).collect();
+    if let Some(last) = u.last_mut() {
+        *last = last.wrapping_add(add as u16);
+    }
+    String::from_utf16_lossy(&u)
+}
+
 /// A font's /ToUnicode map, read leniently: every bfchar and bfrange entry in the stream,
 /// whatever surrounds them. lopdf parses these maps strictly, rejects many that real files
 /// carry (printer drivers, old distillers) and then answers with StandardEncoding.
 // ponytail: keyed by code value alone; key by (length, value) if a file mixes 1- and 2-byte codes.
-fn to_unicode_map(data: &[u8]) -> HashMap<u32, String> {
-    fn utf16(b: &[u8], add: u32) -> String {
-        let mut u: Vec<u16> = b.chunks(2).map(|c| c.iter().fold(0u16, |v, x| (v << 8) | *x as u16)).collect();
-        if let Some(last) = u.last_mut() {
-            *last = last.wrapping_add(add as u16);
-        }
-        String::from_utf16_lossy(&u)
-    }
+fn to_unicode_map(data: &[u8]) -> ToUnicode {
     let code = |b: &[u8]| b.iter().fold(0u32, |v, x| (v << 8) | *x as u32);
-    let mut map = HashMap::new();
+    let mut map = ToUnicode::default();
     // mode: 0 outside, 1 in a bfchar section, 2 in a bfrange section.
     let (mut mode, mut hexes, mut in_array) = (0u8, Vec::<Vec<u8>>::new(), false);
     let mut i = 0;
@@ -156,13 +211,10 @@ fn to_unicode_map(data: &[u8]) -> HashMap<u32, String> {
                 hexes.push(digits.chunks(2).map(|p| (p[0] << 4) | p.get(1).copied().unwrap_or(0)).collect());
                 i = end + 1;
                 if mode == 1 && hexes.len() == 2 {
-                    map.insert(code(&hexes[0]), utf16(&hexes[1], 0));
+                    map.chars.insert(code(&hexes[0]), utf16(&hexes[1], 0));
                     hexes.clear();
                 } else if mode == 2 && !in_array && hexes.len() == 3 {
-                    let lo = code(&hexes[0]);
-                    for c in lo..=code(&hexes[1]).min(lo.saturating_add(65_535)) {
-                        map.insert(c, utf16(&hexes[2], c - lo));
-                    }
+                    map.ranges.push((code(&hexes[0]), code(&hexes[1]), hexes[2].clone()));
                     hexes.clear();
                 }
             }
@@ -173,7 +225,7 @@ fn to_unicode_map(data: &[u8]) -> HashMap<u32, String> {
             b']' if in_array => {
                 let lo = code(&hexes[0]);
                 for (k, dst) in hexes[2..].iter().enumerate() {
-                    map.insert(lo + k as u32, utf16(dst, 0));
+                    map.chars.insert(lo + k as u32, utf16(dst, 0));
                 }
                 hexes.clear();
                 in_array = false;
@@ -220,7 +272,7 @@ struct Font<'a> {
     /// leaves empty (publishers' fonts often do this for ligatures such as "fi").
     names: HashMap<u8, Vec<u8>>,
     /// The font's /ToUnicode map, by code.
-    unicode: HashMap<u32, String>,
+    unicode: ToUnicode,
     /// lopdf gave up on the /Differences (one glyph name it does not know is enough) and
     /// answered with StandardEncoding: the names are read here instead.
     differences_lost: bool,
@@ -231,11 +283,17 @@ impl Font<'_> {
         self.widths.get(&code).copied().unwrap_or(self.default_width) * self.scale
     }
 
+    /// The text of a character code, with joined letters taken apart ("ﬁ" is read as "fi"), so
+    /// that searching, copying and redacting "significant" works however the paper was set.
     fn decode(&self, bytes: &[u8]) -> String {
+        spread_ligatures(self.decode_as_written(bytes))
+    }
+
+    fn decode_as_written(&self, bytes: &[u8]) -> String {
         let blank = |s: &str| s.is_empty() || s.chars().all(|c| c.is_control() || c == '\u{fffd}');
         // The font's own ToUnicode map comes first (ISO 32000-2, 9.10.2).
-        if let Some(s) = self.unicode.get(&bytes.iter().fold(0u32, |c, b| (c << 8) | *b as u32)).filter(|s| !blank(s)) {
-            return s.clone();
+        if let Some(s) = self.unicode.get(bytes.iter().fold(0u32, |c, b| (c << 8) | *b as u32)).filter(|s| !blank(s)) {
+            return s;
         }
         if self.differences_lost {
             if let Some(s) = bytes.first().and_then(|b| self.names.get(b)).and_then(|n| glyph_name_to_text(n)) {
@@ -244,6 +302,7 @@ impl Font<'_> {
         }
         let s = match &self.encoding {
             Some(e) => e.bytes_to_string(bytes).unwrap_or_default(),
+            None if self.two_byte => String::new(),
             None => bytes.iter().map(|b| *b as char).collect(),
         };
         if !blank(&s) || self.two_byte {
@@ -314,17 +373,6 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
                 default_width = num(deref(doc, mw));
             }
         }
-        if widths.is_empty() {
-            // Standard 14 fonts carry no /Widths.
-            let base = dict.get(b"BaseFont").and_then(Object::as_name).unwrap_or(b"");
-            if base.starts_with(b"Courier") {
-                default_width = 600.0;
-            } else {
-                for c in (32u32..=126).chain(128..=255) {
-                    widths.insert(c, crate::stamp::helvetica_width(&[c as u8], 1000.0));
-                }
-            }
-        }
         if subtype == b"Type3" {
             if let Ok(Object::Array(m)) = dict.get(b"FontMatrix").map(|o| deref(doc, o)) {
                 scale = m.first().map(|v| num(deref(doc, v)) * 1000.0).unwrap_or(1.0);
@@ -340,7 +388,10 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
                     match deref(doc, item) {
                         Object::Integer(c) => code = *c,
                         Object::Name(n) => {
-                            if (0..256).contains(&code) {
+                            // Matplotlib names its glyphs by number ("uni00000013"), which is no
+                            // character; their codes are the characters.
+                            let numbered = glyph_name_to_text(n).is_some_and(|t| t.chars().any(char::is_control));
+                            if (0..256).contains(&code) && !numbered {
                                 names.insert(code as u8, n.clone());
                             }
                             code += 1;
@@ -358,9 +409,45 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
         .and_then(|s| s.get_plain_content_with_limit(16 << 20).ok())
         .map(|d| to_unicode_map(&d))
         .unwrap_or_default();
-    let encoding = dict.get_font_encoding(doc).ok();
+    // (lopdf would read the same ToUnicode map again, slowly.)
+    let encoding = if two_byte && !unicode.is_empty() { None } else { dict.get_font_encoding(doc).ok() };
+    if !two_byte && subtype != b"Type3" {
+        for (code, name) in built_in_names(doc, dict) {
+            names.entry(code).or_insert(name);
+        }
+    }
     let differences_lost = !names.is_empty() && matches!(encoding, Some(Encoding::OneByteEncoding(_)));
-    Font { two_byte, widths, default_width, scale, encoding, id: None, names, unicode, differences_lost }
+    let mut font = Font { two_byte, widths, default_width, scale, encoding, id: None, names, unicode, differences_lost };
+    if !two_byte && font.widths.is_empty() {
+        // The standard fonts may come without /Widths.
+        let base = dict.get(b"BaseFont").and_then(Object::as_name).unwrap_or(b"");
+        for c in 32..=255u8 {
+            font.widths.insert(c as u32, crate::afm::standard_width(base, c, &font.decode(&[c])));
+        }
+    }
+    font
+}
+
+/// The glyph names an embedded Type 1 or CFF font gives its codes itself, when the PDF names no
+/// base encoding. LaTeX fonts are like this: their "ff", "fi" and "ffi" are codes 11 to 15.
+fn built_in_names(doc: &Document, dict: &Dictionary) -> Vec<(u8, Vec<u8>)> {
+    let named = match dict.get(b"Encoding").map(|o| deref(doc, o)) {
+        Ok(Object::Name(_)) => true,
+        Ok(Object::Dictionary(d)) => d.has(b"BaseEncoding"),
+        _ => false,
+    };
+    let Some(desc) = dict.get(b"FontDescriptor").ok().and_then(|o| deref(doc, o).as_dict().ok()).filter(|_| !named) else { return vec![] };
+    let file = |k: &[u8]| desc.get(k).ok().and_then(|o| deref(doc, o).as_stream().ok()).and_then(|s| s.get_plain_content_with_limit(16 << 20).ok());
+    if let Some(cff) = file(b"FontFile3") {
+        let Some(t) = ttf_parser::cff::Table::parse(&cff) else { return vec![] };
+        return (0..=255u8).filter_map(|c| Some((c, t.glyph_name(t.glyph_index(c).filter(|g| g.0 != 0)?)?.as_bytes().to_vec()))).collect();
+    }
+    let Some(font) = file(b"FontFile") else { return vec![] };
+    // "dup 11 /ff put", in the part of the program that is plain text.
+    let plain = &font[..font.windows(5).position(|w| w == b"eexec").unwrap_or(font.len())];
+    let text = String::from_utf8_lossy(plain).replace('/', " /");
+    let words: Vec<&str> = text.split_ascii_whitespace().collect();
+    words.windows(4).filter(|w| w[0] == "dup" && w[3] == "put").filter_map(|w| Some((w[1].parse().ok()?, w[2].strip_prefix('/')?.as_bytes().to_vec()))).collect()
 }
 
 #[derive(Clone)]
@@ -373,6 +460,8 @@ struct TextState {
     rise: f64,
     size: f64,
     font: Vec<u8>,
+    /// Text rendering mode.
+    mode: i64,
 }
 
 /// What to remove while walking: glyphs and images touching any of these rects.
@@ -380,6 +469,7 @@ struct Redact<'r> {
     rects: &'r [[f64; 4]],
     glyphs: usize,
     images: usize,
+    images_removed: usize,
     /// Remove text only (images stay), e.g. to correct an OCR text layer over a scan.
     text_only: bool,
 }
@@ -388,13 +478,75 @@ fn intersects(a: &[f64; 4], b: &[f64; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
 }
 
+/// Whether a mark takes out a glyph drawn with matrix `m`: it touches it, and not only by the
+/// edge of the line above or below. (Letters have room above and below them; in tight lines it
+/// reaches into the next line, whose text must stay.)
+fn covers(mark: &[f64; 4], glyph: &[f64; 4], m: &Mat) -> bool {
+    let share = |i: usize| (mark[i + 2].min(glyph[i + 2]) - mark[i].max(glyph[i])) / (glyph[i + 2] - glyph[i]).min(mark[i + 2] - mark[i]).max(1e-6);
+    let across = if m[1].abs() < 0.1 * m[0].abs() { 1 } else if m[0].abs() < 0.1 * m[1].abs() { 0 } else { return intersects(mark, glyph) };
+    intersects(mark, glyph) && share(across) > 0.25
+}
+
+/// A redacted copy of a form or image. It gets its own name in the resources it is drawn
+/// from, so the same drawing elsewhere (on this page or another) is left alone.
+struct Changed {
+    name: String,
+    copy: Copy,
+}
+
+enum Copy {
+    /// Dictionary, new content, the resources it uses and what changed inside it.
+    Form(Dictionary, Vec<u8>, Dictionary, Vec<Changed>),
+    Image(crate::media::Blanked),
+}
+
+/// Adds the redacted copies to `resources`, inner ones first.
+fn add_changed(doc: &mut Document, resources: &mut Dictionary, changed: Vec<Changed>) {
+    if changed.is_empty() {
+        return;
+    }
+    let mut xobjects = match resources.get(b"XObject").map(|o| deref(doc, o)) {
+        Ok(Object::Dictionary(d)) => d.clone(),
+        _ => Dictionary::new(),
+    };
+    for Changed { name, copy } in changed {
+        let stream = match copy {
+            Copy::Form(mut dict, content, mut inner, changed) => {
+                add_changed(doc, &mut inner, changed);
+                // PieceInfo holds an editor's private copy of the drawing.
+                for k in [b"Filter".as_slice(), b"DecodeParms", b"PieceInfo", b"Metadata"] {
+                    dict.remove(k);
+                }
+                dict.set("Resources", Object::Dictionary(inner));
+                let mut s = Stream::new(dict, content);
+                let _ = s.compress();
+                s
+            }
+            Copy::Image(b) => {
+                let mut s = b.image;
+                for (key, mask) in b.masks {
+                    let id = doc.add_object(mask);
+                    s.dict.set(key, Object::Reference(id));
+                }
+                s
+            }
+        };
+        let id = doc.add_object(stream);
+        xobjects.set(name, Object::Reference(id));
+    }
+    resources.set("XObject", Object::Dictionary(xobjects));
+}
+
 struct Walker<'a, 'r> {
     doc: &'a Document,
     glyphs: Vec<Glyph>,
     redact: Option<Redact<'r>>,
-    /// Page-level form XObjects rewritten by redaction: resource name -> new content.
-    forms: Vec<(Vec<u8>, Vec<u8>)>,
+    /// XObjects redaction rewrote in the content being walked.
+    changed: Vec<Changed>,
     images: Vec<PlacedImage>,
+    copies: usize,
+    /// The forms and images those copies replace.
+    originals: Vec<ObjectId>,
     /// Current page-level operator index.
     top: usize,
 }
@@ -421,14 +573,38 @@ fn resolve_dict<'a>(doc: &'a Document, res: &'a Dictionary, key: &[u8], name: &[
     sub.get(name).ok().map(|o| deref(doc, o))
 }
 
+fn xobject_id(doc: &Document, res: &Dictionary, name: &[u8]) -> Option<ObjectId> {
+    deref(doc, res.get(b"XObject").ok()?).as_dict().ok()?.get(name).ok()?.as_reference().ok()
+}
+
+/// Whether content `data`, with resources `res`, draws the form or image `target`.
+fn draws(doc: &Document, res: &Dictionary, data: &dyn Fn() -> Vec<u8>, target: ObjectId, depth: usize) -> bool {
+    let Some(x) = res.get(b"XObject").ok().and_then(|o| deref(doc, o).as_dict().ok()) else { return false };
+    let form = |o: &Object| deref(doc, o).as_stream().ok().filter(|s| s.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|n| n == b"Form")).cloned();
+    if depth > 8 || !x.iter().any(|(_, o)| o.as_reference().is_ok_and(|id| id == target) || form(o).is_some()) {
+        return false;
+    }
+    let ops = crate::content::decode(&data()).map(|c| c.operations).unwrap_or_default();
+    let names: std::collections::HashSet<&[u8]> = ops.iter().filter(|op| op.operator == "Do").filter_map(|op| op.operands.first()?.as_name().ok()).collect();
+    x.iter().filter(|(n, _)| names.contains(n.as_slice())).any(|(_, o)| {
+        o.as_reference().is_ok_and(|id| id == target)
+            || form(o).is_some_and(|f| {
+                let inner = f.dict.get(b"Resources").ok().and_then(|r| deref(doc, r).as_dict().ok()).unwrap_or(res);
+                draws(doc, inner, &|| f.decompressed_content().unwrap_or_else(|_| f.content.clone()), target, depth + 1)
+            })
+    })
+}
+
 impl<'a> Walker<'a, '_> {
     /// Walks `ops`, collecting glyphs; returns the ops with redacted glyphs/images removed.
     fn run(&mut self, ops: Vec<Operation>, res: &'a Dictionary, ctm: Mat, depth: usize) -> Vec<Operation> {
         let mut fonts: HashMap<Vec<u8>, Font<'a>> = HashMap::new();
-        let mut st = TextState { ctm, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, size: 0.0, font: vec![] };
+        let mut st = TextState { ctm, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, size: 0.0, font: vec![], mode: 0 };
         let mut stack: Vec<TextState> = Vec::new();
         let (mut tm, mut tlm) = (IDENTITY, IDENTITY);
         let mut out = Vec::with_capacity(ops.len());
+        // Open marked content: its "actual text" and where its glyphs start.
+        let mut marked: Vec<(Option<String>, usize)> = Vec::new();
 
         for (idx, op) in ops.into_iter().enumerate() {
             if depth == 0 {
@@ -436,6 +612,13 @@ impl<'a> Walker<'a, '_> {
             }
             let a = &op.operands;
             match op.operator.as_str() {
+                "BMC" => marked.push((None, 0)),
+                "BDC" => marked.push((a.get(1).and_then(|o| actual_text(self.doc, res, o)), self.glyphs.len())),
+                "EMC" => {
+                    if let Some((Some(text), from)) = marked.pop() {
+                        spell_out(&mut self.glyphs[from..], &text);
+                    }
+                }
                 "q" => stack.push(st.clone()),
                 "Q" => {
                     if let Some(s) = stack.pop() {
@@ -456,6 +639,7 @@ impl<'a> Walker<'a, '_> {
                 "Tz" if !a.is_empty() => st.th = num(&a[0]) / 100.0,
                 "TL" if !a.is_empty() => st.tl = num(&a[0]),
                 "Ts" if !a.is_empty() => st.rise = num(&a[0]),
+                "Tr" if !a.is_empty() => st.mode = num(&a[0]) as i64,
                 "Tf" if a.len() == 2 => {
                     st.font = a[0].as_name().map(<[u8]>::to_vec).unwrap_or_default();
                     st.size = num(&a[1]);
@@ -519,24 +703,25 @@ impl<'a> Walker<'a, '_> {
                                 let m = xs.dict.get(b"Matrix").ok().and_then(|o| o.as_array().ok()).and_then(|v| mat(v)).unwrap_or(IDENTITY);
                                 let inner_res = xs.dict.get(b"Resources").ok().and_then(|o| deref(self.doc, o).as_dict().ok()).unwrap_or(res);
                                 let data = xs.decompressed_content().unwrap_or_else(|_| xs.content.clone());
-                                if let Ok(c) = Content::decode(&data) {
+                                if let Ok(c) = crate::content::decode(&data) {
                                     let before = self.removed();
+                                    let outer = std::mem::take(&mut self.changed);
                                     let new_ops = self.run(c.operations, inner_res, mul(&m, &st.ctm), depth + 1);
-                                    if depth == 0 && self.removed() != before {
+                                    let inner = std::mem::replace(&mut self.changed, outer);
+                                    if self.removed() != before {
+                                        self.originals.extend(xobject_id(self.doc, res, &name));
                                         if let Ok(bytes) = (Content { operations: new_ops }).encode() {
-                                            self.forms.push((name, bytes));
+                                            let copy = Copy::Form(xs.dict.clone(), bytes, inner_res.clone(), inner);
+                                            out.push(self.draw_copy(copy, res));
                                         }
+                                        continue; // unencodable: left out rather than kept unredacted
                                     }
                                 }
                             }
                             Ok(b"Image") => {
                                 let pts = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| apply(&st.ctm, x, y));
                                 let bb = bbox_of(&pts);
-                                let id = deref(self.doc, res.get(b"XObject").unwrap_or(&Object::Null))
-                                    .as_dict()
-                                    .ok()
-                                    .and_then(|x| x.get(&name).ok())
-                                    .and_then(|o| o.as_reference().ok());
+                                let id = xobject_id(self.doc, res, &name);
                                 let dim = |k: &[u8]| xs.dict.get(k).ok().map(|o| num(deref(self.doc, o)) as u32).unwrap_or(0);
                                 self.images.push(PlacedImage {
                                     name: name.clone(),
@@ -547,14 +732,22 @@ impl<'a> Walker<'a, '_> {
                                     width: dim(b"Width"),
                                     height: dim(b"Height"),
                                 });
-                                if let Some(r) = &mut self.redact {
-                                    if !r.text_only && r.rects.iter().any(|rr| intersects(rr, &bb)) {
-                                        r.images += 1;
-                                        continue; // drop the whole image draw
-                                    }
+                                if let Some(copy) = self.redact_image(xs, &st.ctm, &bb) {
+                                    self.originals.extend(id);
+                                    out.extend(copy.map(|b| self.draw_copy(Copy::Image(b), res)));
+                                    continue;
                                 }
                             }
                             _ => {}
+                        }
+                    }
+                }
+                "BI" => {
+                    if let Some(Object::Stream(img)) = a.first() {
+                        let bb = bbox_of(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| apply(&st.ctm, x, y)));
+                        if let Some(copy) = self.redact_image(&crate::media::inline_to_xobject(self.doc, img, res), &st.ctm, &bb) {
+                            out.extend(copy.map(|b| self.draw_copy(Copy::Image(b), res)));
+                            continue;
                         }
                     }
                 }
@@ -563,6 +756,35 @@ impl<'a> Walker<'a, '_> {
             out.push(op);
         }
         out
+    }
+
+    /// Some when the image lies under a redaction: its copy with those pixels blanked, or
+    /// Some(None) when nothing of it is left or it cannot be read (it is then taken out whole,
+    /// so nothing under a mark ever stays).
+    fn redact_image(&mut self, image: &Stream, ctm: &Mat, bb: &[f64; 4]) -> Option<Option<crate::media::Blanked>> {
+        let r = self.redact.as_mut()?;
+        if r.text_only || !r.rects.iter().any(|rr| intersects(rr, bb)) {
+            return None;
+        }
+        r.images += 1;
+        let whole = r.rects.iter().any(|rr| rr[0] <= bb[0] && rr[1] <= bb[1] && rr[2] >= bb[2] && rr[3] >= bb[3]);
+        let copy = if whole { None } else { crate::media::blank_areas(self.doc, image, ctm, r.rects) };
+        r.images_removed += copy.is_none() as usize;
+        Some(copy)
+    }
+
+    /// The operation that draws a redacted copy, under a name `res` does not use yet (an
+    /// earlier redaction of the page left its own).
+    fn draw_copy(&mut self, copy: Copy, res: &Dictionary) -> Operation {
+        let name = loop {
+            self.copies += 1;
+            let name = format!("GbRedacted{}", self.copies);
+            if resolve_dict(self.doc, res, b"XObject", name.as_bytes()).is_none() {
+                break name;
+            }
+        };
+        self.changed.push(Changed { name: name.clone(), copy });
+        Operation::new("Do", vec![Object::Name(name.into_bytes())])
     }
 
     fn removed(&self) -> usize {
@@ -592,7 +814,7 @@ impl<'a> Walker<'a, '_> {
                         let tx = (w0 / 1000.0 * fs + st.tc + word_space) * st.th;
                         let mut removed = false;
                         if let Some(r) = &mut self.redact {
-                            if r.rects.iter().any(|rr| intersects(rr, &bb)) && !text.trim().is_empty() {
+                            if r.rects.iter().any(|rr| covers(rr, &bb, &trm)) && !text.trim().is_empty() {
                                 removed = true;
                                 r.glyphs += 1;
                             }
@@ -610,7 +832,7 @@ impl<'a> Walker<'a, '_> {
                             kept.extend_from_slice(code_bytes);
                             let len = (trm[0] * trm[0] + trm[1] * trm[1]).sqrt().max(1e-9);
                             let dir = if fs * st.th < 0.0 { (-trm[0] / len, -trm[1] / len) } else { (trm[0] / len, trm[1] / len) };
-                            self.glyphs.push(Glyph { text, bbox: bb, size: scale, dir, op: self.top, font: font.and_then(|f| f.id), code: code_bytes.to_vec(), width: w0, space_before: false });
+                            self.glyphs.push(Glyph { text, bbox: bb, size: scale, dir, op: self.top, font: font.and_then(|f| f.id), code: code_bytes.to_vec(), width: w0, space_before: false, space_after: false, invisible: st.mode == 3 });
                         }
                         *tm = mul(&[1.0, 0.0, 0.0, 1.0, tx, 0.0], tm);
                     }
@@ -645,7 +867,7 @@ fn page_id(doc: &Document, page: u32) -> Result<ObjectId> {
 
 fn page_ops(doc: &Document, id: ObjectId) -> Result<(Vec<Operation>, Dictionary)> {
     let content = doc.get_page_content(id);
-    let ops = Content::decode(&content).map(|c| c.operations).unwrap_or_default();
+    let ops = crate::content::decode(&content).map(|c| c.operations).unwrap_or_default();
     let res = match inherited_attr(doc, id, b"Resources") {
         Some(Object::Dictionary(d)) => d.clone(),
         Some(Object::Reference(r)) => doc.get_dictionary(*r).cloned().unwrap_or_default(),
@@ -658,7 +880,7 @@ fn page_ops(doc: &Document, id: ObjectId) -> Result<(Vec<Operation>, Dictionary)
 pub fn page_images(doc: &Document, page: u32) -> Result<Vec<PlacedImage>> {
     let id = page_id(doc, page)?;
     let (ops, res) = page_ops(doc, id)?;
-    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, forms: Vec::new(), images: Vec::new(), top: 0 };
+    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0 };
     w.run(ops, &res, IDENTITY, 0);
     Ok(w.images)
 }
@@ -696,14 +918,50 @@ pub(crate) fn mat_mul(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
 pub fn page_glyphs(doc: &Document, page: u32) -> Result<Vec<Glyph>> {
     let id = page_id(doc, page)?;
     let (ops, res) = page_ops(doc, id)?;
-    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, forms: Vec::new(), images: Vec::new(), top: 0 };
+    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0 };
     w.run(ops, &res, IDENTITY, 0);
-    let mut space = false;
-    for g in &mut w.glyphs {
-        g.space_before = space;
-        space = g.text.trim().is_empty();
+    let blank: Vec<bool> = w.glyphs.iter().map(|g| g.text.trim().is_empty()).collect();
+    let strings = blank.iter().filter(|b| **b).count() * 50 < blank.len() && a_string_a_word(&w.glyphs);
+    // A space, or the end of a string that is a word, between a glyph and the next.
+    let parted: Vec<bool> = (1..blank.len()).map(|i| blank[i - 1] || blank[i] || (strings && w.glyphs[i].op != w.glyphs[i - 1].op)).collect();
+    for (i, g) in w.glyphs.iter_mut().enumerate() {
+        g.space_before = i > 0 && parted[i - 1];
+        g.space_after = parted.get(i).copied().unwrap_or(false);
     }
     Ok(w.glyphs)
+}
+
+/// Some text layers of scans have no spaces: they place every word as a string of its own. Then
+/// strings are short and most of those that follow on a line stand apart from the one before,
+/// but some overlap it, because the hidden font is wider than the printed one. (In a digital
+/// paper without spaces, the parts of a word meet and nothing overlaps.)
+fn a_string_a_word(glyphs: &[Glyph]) -> bool {
+    let ends: Vec<&[Glyph]> = glyphs.windows(2).filter(|w| w[0].op != w[1].op).collect();
+    let beside = ends.iter().filter(|w| (w[0].center().1 - w[1].center().1).abs() < w[0].size * 0.3 && w[1].bbox[0] > w[0].bbox[0]);
+    let gaps: Vec<f64> = beside.map(|w| (w[1].bbox[0] - w[0].bbox[2]) / w[0].size.max(0.01)).collect();
+    let letters = glyphs.len() as f64 / (ends.len() + 1) as f64;
+    let count = |of: fn(f64) -> bool| gaps.iter().filter(|g| of(**g)).count();
+    gaps.len() >= 20 && (2.5..9.0).contains(&letters) && count(|g| g > 0.1) * 2 > gaps.len() && count(|g| g < -0.1) * 40 > gaps.len()
+}
+
+/// The text that a marked span of content stands for, if the file gives it.
+fn actual_text(doc: &Document, res: &Dictionary, props: &Object) -> Option<String> {
+    let props = match props {
+        Object::Name(n) => deref(doc, deref(doc, res.get(b"Properties").ok()?).as_dict().ok()?.get(n).ok()?),
+        o => o,
+    };
+    deref(doc, props.as_dict().ok()?.get(b"ActualText").ok()?).as_str().ok().map(crate::inspect::decode_text_string)
+}
+
+/// Gives the one glyph of a marked span that has no character of its own (a joined "fi" in PDFs
+/// from Google Docs) what is left of the span's text.
+fn spell_out(glyphs: &mut [Glyph], text: &str) {
+    let unread = |g: &Glyph| g.text.chars().all(|c| c == '\0' || c == '\u{fffd}');
+    let Some(i) = glyphs.iter().position(unread).filter(|i| !glyphs[i + 1..].iter().any(unread)) else { return };
+    let join = |gs: &[Glyph]| gs.iter().map(|g| g.text.as_str()).collect::<String>();
+    if let Some(t) = text.strip_prefix(&join(&glyphs[..i])).and_then(|t| t.strip_suffix(&join(&glyphs[i + 1..]))) {
+        glyphs[i].text = spread_ligatures(t.to_string());
+    }
 }
 
 /// A page's text in reading order (columns detected), with a blank line between
@@ -777,19 +1035,63 @@ fn bucket_lines<'g>(glyphs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
             _ => lines.push((vec![g], c)),
         }
     }
-    for (l, _) in &mut lines {
-        l.sort_by(|a, b| f.key(a).0.total_cmp(&f.key(b).0));
+    lines.into_iter().map(|(l, _)| in_order(l, f)).collect()
+}
+
+fn drawn_again(a: &Glyph, b: &Glyph, f: &Frame) -> bool {
+    let near = (a.size * 0.15).min((f.span(a).1 - f.span(a).0) * 0.5);
+    a.text == b.text && (f.span(a).0 - f.span(b).0).abs() < near && (f.key(a).1 - f.key(b).1).abs() < near
+}
+
+/// A line's glyphs left to right. Words of a scan's hidden text often overlap a little, because
+/// its font is wider than the printed one: such words stay whole, one after the other, instead
+/// of having their letters shuffled together.
+fn in_order<'g>(mut line: Vec<&'g Glyph>, f: &Frame) -> Vec<&'g Glyph> {
+    // Words as the file has them: it draws a word's letters one after the other and puts a space
+    // behind it. The glyphs are borrowed from one list, so their addresses give its order.
+    line.sort_by_key(|g| std::ptr::from_ref(*g));
+    let mut words: Vec<(Vec<&Glyph>, f64, f64)> = Vec::new();
+    for g in line {
+        let (a, b) = f.span(g);
+        match words.last_mut() {
+            // A jump (back to add an accent or index, or on to another word) also ends a word.
+            Some((w, s, e)) if !g.space_before && (a - *e).abs() < g.size * 0.3 => {
+                w.push(g);
+                (*s, *e) = (s.min(a), e.max(b));
+            }
+            _ => words.push((vec![g], a, b)),
+        }
     }
-    lines.into_iter().map(|(l, _)| l).collect()
+    words.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut out: Vec<(Vec<&Glyph>, f64)> = Vec::new();
+    for (w, a, b) in words {
+        match out.last_mut() {
+            // Bold made by drawing a word two or three times, a hair apart, is read once.
+            Some((p, _)) if w.iter().all(|g| p.iter().any(|q| drawn_again(g, q, f))) => {}
+            // Inside the word before (an index or accent drawn later), or overlapping it with no
+            // space between: by position.
+            Some((p, e)) if a < *e && !(w[0].space_before && p[p.len() - 1].space_after) => {
+                p.extend(w);
+                p.sort_by(|a, b| f.key(a).0.total_cmp(&f.key(b).0));
+                *e = e.max(b);
+            }
+            last => {
+                let e = last.map_or(b, |l| l.1.max(b));
+                out.push((w, e));
+            }
+        }
+    }
+    out.into_iter().flat_map(|(w, _)| w).collect()
 }
 
 fn make_line(gs: &[&Glyph], f: &Frame) -> TextLine {
     let mut text = String::new();
     let mut bbox = gs[0].bbox;
     let mut prev: Option<&Glyph> = None;
+    let visible = word_gap(gs);
     for g in gs {
         if let Some(p) = prev {
-            if g.starts_word(f.span(g).0 - f.span(p).1) && !text.ends_with(' ') && !g.text.starts_with(' ') {
+            if g.starts_word(p, f.span(g).0 - f.span(p).1, visible) && !text.ends_with(' ') && !g.text.starts_with(' ') {
                 text.push(' ');
             }
         }
@@ -923,7 +1225,7 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
         s.0 < x && x < s.1
     }) || l.windows(2).any(|w| {
         let (a, b) = (f.span(w[0]), f.span(w[1]));
-        a.1 < x && x < b.0 && b.0 - a.1 < w[1].size * 0.8 // a normal word gap still joins the line
+        a.1 <= x && x <= b.0 && b.0 - a.1 < w[1].size * 0.8 // a normal word gap still joins the line
     });
     // Lines split at x into two halves of column-width text (not table cells, not a narrow
     // sidebar beside an abstract).
@@ -1122,31 +1424,44 @@ pub fn find_on_page(glyphs: &[Glyph], query: &str) -> Vec<[f64; 4]> {
 #[derive(Debug, Clone, Default)]
 pub struct RedactReport {
     pub glyphs: usize,
+    /// Images with something under a mark: those pixels are blanked.
     pub images: usize,
+    /// Of these, the ones taken out whole (fully covered, or in a format that cannot be edited).
+    pub images_removed: usize,
     pub annotations: usize,
 }
 
 /// Permanently removes text and images under `rects` (user space) from a page —
-/// the content itself, not just a cover — removes annotations there, and paints
+/// the content itself, not just a cover (in a picture, such as a scanned page, the pixels
+/// there) — removes annotations there, and paints
 /// the areas with `fill` (None = leave them blank).
 pub fn redact(doc: &mut Document, page: u32, rects: &[[f64; 4]], fill: Option<[f32; 3]>) -> Result<RedactReport> {
-    redact_with(doc, page, rects, fill, false)
+    redact_with(doc, page, rects, fill, Extent::Everything)
 }
 
 /// Removes only the text under `rects` (images and comments stay). Returns the
 /// characters removed.
 pub fn remove_text(doc: &mut Document, page: u32, rects: &[[f64; 4]]) -> Result<usize> {
-    Ok(redact_with(doc, page, rects, None, true)?.glyphs)
+    Ok(redact_with(doc, page, rects, None, Extent::Text)?.glyphs)
 }
 
-fn redact_with(doc: &mut Document, page: u32, rects: &[[f64; 4]], fill: Option<[f32; 3]>, text_only: bool) -> Result<RedactReport> {
+#[derive(Clone, Copy, PartialEq)]
+enum Extent {
+    Text,
+    /// Text and picture: the words of a scan are in both. Highlights and notes stay.
+    Words,
+    Everything,
+}
+
+fn redact_with(doc: &mut Document, page: u32, rects: &[[f64; 4]], fill: Option<[f32; 3]>, extent: Extent) -> Result<RedactReport> {
+    let text_only = extent == Extent::Text;
     let id = page_id(doc, page)?;
     let (ops, res) = page_ops(doc, id)?;
-    let (new_ops, forms, glyphs, images) = {
-        let mut w = Walker { doc, glyphs: Vec::new(), redact: Some(Redact { rects, glyphs: 0, images: 0, text_only }), forms: Vec::new(), images: Vec::new(), top: 0 };
+    let (new_ops, changed, glyphs, images, images_removed, originals) = {
+        let mut w = Walker { doc, glyphs: Vec::new(), redact: Some(Redact { rects, glyphs: 0, images: 0, images_removed: 0, text_only }), changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0 };
         let new_ops = w.run(ops, &res, IDENTITY, 0);
         let r = w.redact.take().unwrap();
-        (new_ops, w.forms, r.glyphs, r.images)
+        (new_ops, w.changed, r.glyphs, r.images, r.images_removed, w.originals)
     };
 
     let mut operations = vec![Operation::new("q", vec![])];
@@ -1166,26 +1481,8 @@ fn redact_with(doc: &mut Document, page: u32, rects: &[[f64; 4]], fill: Option<[
     let _ = stream.compress();
     let content_id = doc.add_object(stream);
 
-    // Forms that held redacted content get a private copy for this page.
     let mut resources = res.clone();
-    if !forms.is_empty() {
-        let mut xobjects = match resources.get(b"XObject").map(|o| deref(doc, o)) {
-            Ok(Object::Dictionary(d)) => d.clone(),
-            _ => Dictionary::new(),
-        };
-        for (name, bytes) in forms {
-            if let Some(Object::Stream(orig)) = xobjects.get(&name).ok().map(|o| deref(doc, o)).cloned() {
-                let mut dict = orig.dict.clone();
-                dict.remove(b"Filter");
-                dict.remove(b"DecodeParms");
-                let mut s = Stream::new(dict, bytes);
-                let _ = s.compress();
-                let new_id = doc.add_object(s);
-                xobjects.set(name, Object::Reference(new_id));
-            }
-        }
-        resources.set("XObject", Object::Dictionary(xobjects));
-    }
+    add_changed(doc, &mut resources, changed);
 
     // Annotations over the area go too (their text would survive otherwise).
     let mut annotations = 0;
@@ -1196,8 +1493,18 @@ fn redact_with(doc: &mut Document, page: u32, rects: &[[f64; 4]], fill: Option<[
     let kept: Vec<Object> = annots
         .into_iter()
         .filter(|a| {
-            let rect = deref(doc, a).as_dict().ok().and_then(|d| d.get(b"Rect").ok()).and_then(|r| deref(doc, r).as_array().ok()).map(|r| r.iter().map(num).collect::<Vec<_>>());
-            let hit = !text_only && rect.is_some_and(|r| r.len() == 4 && rects.iter().any(|rr| intersects(rr, &[r[0].min(r[2]), r[1].min(r[3]), r[0].max(r[2]), r[1].max(r[3])])));
+            let nums = |key: &[u8]| deref(doc, a).as_dict().ok().and_then(|d| d.get(key).ok()).and_then(|r| deref(doc, r).as_array().ok()).map(|r| r.iter().map(num).collect::<Vec<_>>());
+            // `trim`: neighbouring lines' marks overlap a little.
+            let touched = |xy: &[f64], trim: f64| {
+                let ends = |k: usize| xy.iter().skip(k).step_by(2).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
+                let ((x0, x1), (y0, y1)) = (ends(0), ends(1));
+                rects.iter().any(|r| intersects(r, &[x0, y0 + trim * (y1 - y0), x1, y1 - trim * (y1 - y0)]))
+            };
+            // A highlight of several lines goes when one of its lines is touched, not for a word
+            // that its box reaches over but that is not highlighted.
+            let hit = extent == Extent::Everything
+                && nums(b"Rect").is_some_and(|r| r.len() == 4 && touched(&r, 0.0))
+                && nums(b"QuadPoints").filter(|q| q.len() >= 8).is_none_or(|q| q.chunks(8).any(|q| touched(q, 0.2)));
             if hit {
                 annotations += 1;
             }
@@ -1209,8 +1516,24 @@ fn redact_with(doc: &mut Document, page: u32, rects: &[[f64; 4]], fill: Option<[
     page.set("Contents", Object::Reference(content_id));
     page.set("Resources", Object::Dictionary(resources));
     page.set("Annots", Object::Array(kept));
+    if !text_only {
+        // The page's thumbnail and an editor's private copy of it would still show the content.
+        page.remove(b"Thumb");
+        page.remove(b"PieceInfo");
+    }
+    // The unredacted original must not stay in the file just because some page's resources still
+    // list it (often one list serves the whole document): it goes unless a page really draws it.
+    for original in originals {
+        let used = doc.get_pages().into_values().any(|p| {
+            let res = inherited_attr(doc, p, b"Resources").and_then(|r| deref(doc, r).as_dict().ok());
+            res.is_some_and(|r| draws(doc, r, &|| doc.get_page_content(p), original, 0))
+        });
+        if !used {
+            doc.objects.remove(&original);
+        }
+    }
     doc.prune_objects();
-    Ok(RedactReport { glyphs, images, annotations })
+    Ok(RedactReport { glyphs, images, images_removed, annotations })
 }
 
 /// The document's own font for a replacement: the font most used in the selection,
@@ -1228,6 +1551,10 @@ impl OriginalFont {
             if let Some(f) = g.font {
                 *counts.entry(f).or_default() += 1;
             }
+        }
+        // A scan's hidden text layer uses a font without shapes: new text set in it would not show.
+        if inside.iter().any(|g| g.invisible) {
+            return None;
         }
         let id = counts.into_iter().max_by_key(|(_, n)| *n)?.0;
         let mut font = OriginalFont { id, map: HashMap::new() };
@@ -1298,17 +1625,26 @@ pub fn replace_text(doc: &mut Document, page: u32, rect: [f64; 4], new_text: &st
             x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3] && !g.text.trim().is_empty()
         })
         .collect();
-    let Some(top) = inside.iter().max_by(|a, b| a.center().1.total_cmp(&b.center().1)) else {
+    // Where the text starts as the page is shown: tables are often on pages turned sideways.
+    let (boxes, w, h) = crate::stamp::shown_boxes(doc, page, inside.iter().map(|g| g.bbox))?;
+    let Some((top, b)) = inside.iter().zip(&boxes).max_by(|(_, a), (_, b)| (a[1] + a[3]).total_cmp(&(b[1] + b[3]))) else {
         return Err(GlyphbindError::InvalidArgument("No text in the selected area".into()));
     };
     let size = top.size;
-    let line_y = top.center().1;
-    let x = inside.iter().filter(|g| (g.center().1 - line_y).abs() < size * 0.5).map(|g| g.bbox[0]).fold(f64::MAX, f64::min);
-    let baseline = top.bbox[1] + 0.2 * size;
+    let x = boxes.iter().filter(|o| (o[1] + o[3] - b[1] - b[3]).abs() < size).map(|o| o[0]).fold(f64::MAX, f64::min);
     let original = OriginalFont::pick(doc, &glyphs, &inside, new_text);
-    let removed = redact(doc, page, &[rect], None)?.glyphs;
+    // A longer text is set smaller (down to 60 %) rather than over the word after it.
+    let long = new_text.lines().map(|l| match &original {
+        Some(f) => f.width(l, size),
+        None => crate::stamp::helvetica_width(&crate::stamp::win_ansi(l), size),
+    }).fold(0.0, f64::max);
+    let end = boxes.iter().filter(|o| (o[1] + o[3] - b[1] - b[3]).abs() < size).map(|o| o[2]).fold(x, f64::max);
+    let (all, _, _) = crate::stamp::shown_boxes(doc, page, glyphs.iter().filter(|g| !g.text.trim().is_empty()).map(|g| g.bbox))?;
+    let next = all.iter().filter(|o| (o[1] + o[3] - b[1] - b[3]).abs() < size && (o[0] + o[2]) / 2.0 > end).map(|o| o[0]).fold(f64::MAX, f64::min);
+    let size = if long > 0.0 { size * ((next - 0.2 * size - x) / long).clamp(0.6, 1.0) } else { size };
+    let (fx, fy) = (x / w, 1.0 - (b[1] + size) / h);
+    let removed = redact_with(doc, page, &[rect], None, Extent::Words)?.glyphs;
     if !new_text.trim().is_empty() {
-        let (fx, fy) = crate::stamp::page_user_to_frac(doc, page, x, baseline + 0.8 * size)?;
         match original {
             Some(f) => crate::stamp::add_runs_with_font(doc, page, fx, fy, f.id, size, size * 1.2, new_text.lines().map(|l| f.tj(l)).collect())?,
             None => crate::stamp::add_text_at(doc, page, fx, fy, new_text, &crate::stamp::TextStyle { size, margin: 0.0, ..Default::default() })?,
@@ -1325,13 +1661,18 @@ pub fn replace_text(doc: &mut Document, page: u32, rect: [f64; 4], new_text: &st
 /// (1.0 = original size).
 pub fn replace_paragraph(doc: &mut Document, page: u32, rect: [f64; 4], new_text: &str) -> Result<(usize, f64)> {
     let glyphs = page_glyphs(doc, page)?;
-    let lines = text_in_rect(&glyphs, rect);
+    let mut lines = text_in_rect(&glyphs, rect);
+    // From here on as the page is shown: it may be turned sideways.
+    let (boxes, page_w, page_h) = crate::stamp::shown_boxes(doc, page, lines.iter().map(|l| l.bbox).chain([rect]))?;
+    for (l, b) in lines.iter_mut().zip(&boxes) {
+        l.bbox = *b;
+    }
     let Some(first) = lines.first() else {
         return Err(GlyphbindError::InvalidArgument("No text in the selected area".into()));
     };
     let size = first.size.max(1.0);
     let left = lines.iter().map(|l| l.bbox[0]).fold(f64::MAX, f64::min);
-    let right = lines.iter().map(|l| l.bbox[2]).fold(f64::MIN, f64::max).max(rect[2].min(left + 2000.0));
+    let right = lines.iter().map(|l| l.bbox[2]).fold(f64::MIN, f64::max).max(boxes[lines.len()][2].min(left + 2000.0));
     let width = (right - left).max(size * 4.0);
     // Line pitch from the original lines (tops), else 1.2 × size.
     let leading = if lines.len() > 1 {
@@ -1374,9 +1715,8 @@ pub fn replace_paragraph(doc: &mut Document, page: u32, rect: [f64; 4], new_text
     }
     let (size_used, leading) = (size * scale, leading * scale);
     // The first line's top stays where the paragraph started.
-    let baseline = first.bbox[3] - 0.8 * size_used;
-    redact(doc, page, &[rect], None)?;
-    let (fx, fy) = crate::stamp::page_user_to_frac(doc, page, left, baseline + 0.8 * size_used)?;
+    let (fx, fy) = (left / page_w, 1.0 - first.bbox[3] / page_h);
+    redact_with(doc, page, &[rect], None, Extent::Words)?;
     match &original {
         Some(f) => crate::stamp::add_runs_with_font(doc, page, fx, fy, f.id, size_used, leading, wrapped.iter().map(|l| f.tj(l)).collect())?,
         None => crate::stamp::add_text_block(doc, page, fx, fy, &wrapped, &crate::stamp::TextStyle { size: size_used, margin: 0.0, ..Default::default() }, leading)?,
@@ -1408,6 +1748,255 @@ mod tests {
         doc
     }
 
+    fn page(content: &str, font: Dictionary) -> Document {
+        let mut d = doc();
+        let pid = d.get_pages()[&1];
+        let font = d.add_object(font);
+        let c = d.add_object(Stream::new(dictionary! {}, content.as_bytes().to_vec()));
+        let p = d.get_object_mut(pid).unwrap().as_dict_mut().unwrap();
+        p.set("Contents", c);
+        p.set("Resources", dictionary! { "Font" => dictionary! { "F1" => font } });
+        d
+    }
+
+    fn courier() -> Dictionary {
+        dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier" }
+    }
+
+    /// Word gaps as old scans and tight digital papers have them (all Courier, 6 pt a letter).
+    #[test]
+    fn words_stay_apart_in_scans_and_tight_lines() {
+        let read = |c: &str| page_text(&page(c, courier()), 1);
+        // Hidden words wider than the printed ones: each overlaps the next, with its own space.
+        assert_eq!(read("BT 3 Tr /F1 10 Tf 100 700 Td (JOURNAL ) Tj 40 0 Td (OF ) Tj 11 0 Td (RESEARCH) Tj ET").trim(), "JOURNAL OF RESEARCH");
+        // No spaces in the file at all: every word is a string, some overlapping.
+        let gaps = [3, -2, 4, 3, 2];
+        let (mut c, mut want, mut y) = (String::from("BT 3 Tr /F1 10 Tf 1 0 0 1 100 700 Tm "), String::new(), 700);
+        for line in 0..8 {
+            let mut x = 100;
+            for (i, w) in ["olivine", "melts", "at", "high", "pressure"].iter().enumerate() {
+                c += &format!("1 0 0 1 {x} {y} Tm ({w}) Tj ");
+                x += 6 * w.len() as i32 + gaps[(i + line) % 5];
+            }
+            want += "olivine melts at high pressure\n";
+            y -= 14;
+        }
+        assert_eq!(read(&(c + "ET")).trim(), want.trim());
+        // Word gaps of 0.15 em and no spaces; the parts of a kerned word stay together.
+        assert_eq!(read("BT /F1 10 Tf 100 700 Td [(natural) -150 (ring) 20 (woodite) -150 (veins)] TJ ET").trim(), "natural ringwoodite veins");
+        // Bold made by drawing the word twice.
+        assert_eq!(read("BT /F1 10 Tf 100 700 Td (Abstract) Tj 0.3 0 Td (Abstract) Tj ET").trim(), "Abstract");
+    }
+
+    /// Joined letters and glyph names that other readers take apart.
+    #[test]
+    fn ligatures_read_as_letters() {
+        let named = |names: Vec<Object>| {
+            let mut f = courier();
+            f.set("Encoding", dictionary! { "Type" => "Encoding", "Differences" => names });
+            f
+        };
+        let d = page("BT /F1 10 Tf 100 700 Td (signi\\002cant) Tj ET", named(vec![2.into(), "fi".into()]));
+        assert_eq!(page_text(&d, 1).trim(), "significant");
+        assert_eq!(find_on_page(&page_glyphs(&d, 1).unwrap(), "significant").len(), 1);
+        let d = page("BT /F1 10 Tf 100 700 Td (signi\\002cant) Tj ET", named(vec![2.into(), "uniFB01".into()]));
+        assert_eq!(page_text(&d, 1).trim(), "significant");
+        // Matplotlib numbers its glyphs; that is no text.
+        let d = page("BT /F1 10 Tf 100 700 Td (10) Tj ET", named(vec![48.into(), "uni00000013".into(), "uni00000014".into()]));
+        assert_eq!(page_text(&d, 1).trim(), "10");
+        // LaTeX fonts name their codes in the font program.
+        let mut d = page("BT /F1 10 Tf 100 700 Td (di\\013erent) Tj ET", courier());
+        let file = d.add_object(Stream::new(dictionary! {}, b"%!PS\n/Encoding 256 array\ndup 11/ff put\nreadonly def\ncurrentfile eexec".to_vec()));
+        let desc = d.add_object(dictionary! { "Type" => "FontDescriptor", "FontFile" => file });
+        for o in d.objects.values_mut() {
+            if let Object::Dictionary(f) = o {
+                if f.get(b"BaseFont").is_ok_and(|b| b.as_name().is_ok_and(|n| n == b"Courier")) {
+                    f.set("FontDescriptor", desc);
+                }
+            }
+        }
+        assert_eq!(page_text(&d, 1).trim(), "different");
+        // Google Docs: the character is only in the marked text around it.
+        let d = page("BT /F1 10 Tf 100 700 Td (speci) Tj /Span << /ActualText (fi) >> BDC (\\000) Tj EMC (c) Tj ET", courier());
+        assert_eq!(page_text(&d, 1).trim(), "specific");
+    }
+
+    /// A landscape table: the text runs up the page, and the page is turned to read it.
+    #[test]
+    fn replacing_on_a_page_turned_sideways() {
+        let mut d = page("BT /F1 10 Tf 0 1 -1 0 300 100 Tm (sorted by increasing weight) Tj ET", courier());
+        let pid = d.get_pages()[&1];
+        d.get_object_mut(pid).unwrap().as_dict_mut().unwrap().set("Rotate", 90);
+        let at = |d: &Document, w: &str| find_on_page(&page_glyphs(d, 1).unwrap(), w)[0];
+        let old = at(&d, "increasing");
+        let mut e = d.clone();
+        replace_text(&mut d, 1, old, "falling").unwrap();
+        replace_paragraph(&mut e, 1, old, "falling").unwrap();
+        for d in [d, e] {
+            let new = at(&d, "falling");
+            assert!((new[1] - old[1]).abs() < 0.5 && (new[0] - old[0]).abs() < 3.0, "{old:?} {new:?}");
+            assert_eq!(page_text(&d, 1).trim(), "sorted by falling weight");
+        }
+    }
+
+    #[test]
+    fn replacing_a_word_keeps_the_highlight_on_it() {
+        let mut d = page("BT /F1 10 Tf 100 700 Td (melts incongruently) Tj ET", courier());
+        let hit = find_on_page(&page_glyphs(&d, 1).unwrap(), "incongruently")[0];
+        let pid = d.get_pages()[&1];
+        let note = d.add_object(dictionary! { "Type" => "Annot", "Subtype" => "Highlight", "Rect" => hit.map(|v| Object::Real(v as f32)).to_vec() });
+        d.get_object_mut(pid).unwrap().as_dict_mut().unwrap().set("Annots", vec![note.into()]);
+        let notes = |d: &Document| d.get_dictionary(pid).unwrap().get(b"Annots").and_then(Object::as_array).map_or(0, Vec::len);
+        replace_text(&mut d, 1, hit, "congruently").unwrap();
+        assert!(page_text(&d, 1).contains("congruently") && notes(&d) == 1);
+        let hit = find_on_page(&page_glyphs(&d, 1).unwrap(), "congruently");
+        redact(&mut d, 1, &hit, None).unwrap();
+        assert_eq!(notes(&d), 0);
+        // Two highlighted lines whose box reaches over a word that is not highlighted.
+        let mut d = page("BT /F1 10 Tf 100 700 Td (first line) Tj 0 -14 Td (second line) Tj ET", courier());
+        let pid = d.get_pages()[&1];
+        let line = |y: i64, x0: i64, x1: i64| [x0, y + 9, x1, y + 9, x0, y - 2, x1, y - 2].map(Object::from);
+        let quads: Vec<Object> = line(700, 100, 160).into_iter().chain(line(686, 142, 166)).collect();
+        let note = d.add_object(dictionary! { "Type" => "Annot", "Subtype" => "Highlight", "Rect" => vec![100.into(), 684.into(), 166.into(), 709.into()], "QuadPoints" => quads });
+        d.get_object_mut(pid).unwrap().as_dict_mut().unwrap().set("Annots", vec![note.into()]);
+        for (word, left) in [("second", 1), ("first", 0)] {
+            let hit = find_on_page(&page_glyphs(&d, 1).unwrap(), word);
+            redact(&mut d, 1, &hit, None).unwrap();
+            assert_eq!(notes(&d), left, "{word}");
+        }
+    }
+
+    /// Longer words do not run over the next one.
+    #[test]
+    fn a_longer_replacement_fits_before_the_next_word() {
+        let mut d = page("BT /F1 10 Tf 100 700 Td (shock ice melts) Tj ET", courier());
+        let hit = find_on_page(&page_glyphs(&d, 1).unwrap(), "ice")[0];
+        replace_text(&mut d, 1, hit, "WATER").unwrap();
+        assert_eq!(page_text(&d, 1).trim(), "shock WATER melts");
+    }
+
+    /// Tight lines: the space above a letter reaches into the line above, which must stay.
+    #[test]
+    fn redacting_leaves_the_neighbouring_lines() {
+        let mut d = page("BT /F1 10 Tf 100 700 Td (above) Tj 0 -8.5 Td (secret) Tj 0 -8.5 Td (below) Tj ET", courier());
+        let hit = find_on_page(&page_glyphs(&d, 1).unwrap(), "secret");
+        redact(&mut d, 1, &hit, None).unwrap();
+        let t = page_text(&d, 1);
+        assert!(t.contains("above") && t.contains("below") && !t.contains("secret"), "{t}");
+    }
+
+    /// Redacting a word on a scanned page blanks that word's pixels and nothing else. (The
+    /// whole page picture used to be taken out.)
+    #[test]
+    fn redacting_part_of_a_scan_keeps_the_rest() {
+        // 64 x 64 pixels drawn at 640 x 640 pt: dark squares at pixels 10..20 and 40..50.
+        let (w, h) = (64usize, 64usize);
+        let dark = |x: usize, y: usize| (10..20).contains(&y) && ((10..20).contains(&x) || (40..50).contains(&x));
+        let gray: Vec<u8> = (0..w * h).map(|i| if dark(i % w, i / w) { 0 } else { 255 }).collect();
+        let bits = |one: u8| gray.chunks(8).map(|c| c.iter().fold(0u8, |a, v| a << 1 | (*v == one) as u8)).collect::<Vec<u8>>();
+        let mut enc = fax::encoder::Encoder::new(fax::VecWriter::new());
+        for r in gray.chunks(w) {
+            enc.encode_line(r.iter().map(|v| if *v == 0 { fax::Color::Black } else { fax::Color::White }), w as u16).unwrap();
+        }
+        let g4 = enc.finish().unwrap().finish();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95).encode(&gray, 64, 64, image::ExtendedColorType::L8).unwrap();
+        let base = || dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => 64, "Height" => 64 };
+        let with = |mut d: Dictionary, more: Dictionary, data: &[u8]| {
+            d.extend(&more);
+            Stream::new(d, data.to_vec())
+        };
+        let hex = |b: &[u8]| (b.iter().map(|v| format!("{v:02x}")).collect::<String>() + ">").into_bytes();
+        let g4_parms = dictionary! { "K" => -1, "Columns" => 64 };
+        let images = [
+            ("G4", with(base(), dictionary! { "BitsPerComponent" => 1, "ColorSpace" => "DeviceGray", "Filter" => "CCITTFaxDecode", "DecodeParms" => g4_parms.clone() }, &g4)),
+            ("G4 as text", with(base(), dictionary! { "BitsPerComponent" => 1, "ColorSpace" => "DeviceGray", "Filter" => vec!["ASCIIHexDecode".into(), "CCITTFaxDecode".into()], "DecodeParms" => vec![Object::Null, g4_parms.clone().into()] }, &hex(&g4))),
+            ("JPEG as text", with(base(), dictionary! { "BitsPerComponent" => 8, "ColorSpace" => "DeviceGray", "Filter" => vec!["ASCIIHexDecode".into(), "DCTDecode".into()] }, &hex(&jpeg))),
+            ("G4 mask", with(base(), dictionary! { "BitsPerComponent" => 1, "ImageMask" => true, "Filter" => "CCITTFaxDecode", "DecodeParms" => g4_parms }, &g4)),
+            ("JPEG", with(base(), dictionary! { "BitsPerComponent" => 8, "ColorSpace" => "DeviceGray", "Filter" => "DCTDecode" }, &jpeg)),
+            ("gray", with(base(), dictionary! { "BitsPerComponent" => 8, "ColorSpace" => "DeviceGray" }, &gray)),
+            ("bits", with(base(), dictionary! { "BitsPerComponent" => 1, "ColorSpace" => "DeviceGray" }, &bits(255))),
+            ("bits turned round", with(base(), dictionary! { "BitsPerComponent" => 1, "ColorSpace" => "DeviceGray", "Decode" => vec![1.into(), 0.into()] }, &bits(0))),
+            ("mask turned round", with(base(), dictionary! { "ImageMask" => true, "Decode" => vec![1.into(), 0.into()] }, &bits(0))),
+            ("palette", with(base(), dictionary! { "BitsPerComponent" => 1, "ColorSpace" => vec!["Indexed".into(), "DeviceGray".into(), 1.into(), Object::string_literal(vec![255u8, 0])] }, &bits(0))),
+        ];
+        for (what, image) in images {
+            // Drawn directly, inside two forms, and written into the page itself.
+            for place in ["page", "form", "inline"] {
+                let mut d = doc();
+                let pid = d.get_pages()[&1];
+                let (mut ops, mut res) = (b"640 0 0 640 0 0 cm /Im Do".to_vec(), dictionary! {});
+                if place == "inline" {
+                    ops = Content { operations: vec![Operation::new("cm", [640, 0, 0, 640, 0, 0].map(Object::from).to_vec()), Operation::new("BI", vec![Object::Stream(image.clone())])] }.encode().unwrap();
+                } else {
+                    let id = d.add_object(image.clone());
+                    res.set("XObject", dictionary! { "Im" => id });
+                }
+                if place == "form" {
+                    for _ in 0..2 {
+                        let f = d.add_object(Stream::new(dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 640.into(), 640.into()], "Resources" => res.clone() }, ops));
+                        (ops, res) = (b"/Im Do".to_vec(), dictionary! { "XObject" => dictionary! { "Im" => f } });
+                    }
+                }
+                let c = d.add_object(Stream::new(dictionary! {}, ops));
+                let page = d.get_dictionary_mut(pid).unwrap();
+                page.set("Contents", c);
+                page.set("Resources", res);
+                let shot = |d: &Document| crate::render::RenderSnapshot::from_document(d).unwrap().render_page(1, 1.0).unwrap();
+                let at = |p: &crate::render::RenderedPage, x: usize, y: usize| p.rgba[(y * p.width as usize + x) * 4];
+                // The page is 792 pt high, so pixel row 15 of the picture is at 792 - 640 + 150.
+                let (left, right, y) = (150, 450, 302);
+                let before = shot(&d);
+                assert!(at(&before, left, y) < 60 && at(&before, right, y) < 60, "{what} in {place}: {} {}", at(&before, left, y), at(&before, right, y));
+                for (n, (area, l, r)) in [([95.0, 430.0, 205.0, 545.0], 255, 0), ([395.0, 430.0, 505.0, 545.0], 255, 255)].into_iter().enumerate() {
+                    let rep = redact(&mut d, 1, &[area], None).unwrap();
+                    assert_eq!((rep.images, rep.images_removed), (1, 0), "{what} in {place}, area {n}");
+                    let after = shot(&d);
+                    assert!(at(&after, left, y).abs_diff(l) < 12 && at(&after, right, y).abs_diff(r) < 12, "{what} in {place}, area {n}");
+                    assert!(at(&after, 300, y) > 240, "{what} in {place}, area {n}");
+                }
+                // Nothing of the old picture stays in the file.
+                let old = &image.content;
+                assert!(!d.objects.values().any(|o| o.as_stream().is_ok_and(|s| s.content == *old)), "{what} in {place}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_inside_nested_forms_is_redacted_too() {
+        let mut d = doc();
+        let pid = d.get_pages()[&1];
+        let page = d.get_dictionary(pid).unwrap().clone();
+        let mut inner = page.get(b"Contents").unwrap().as_reference().unwrap();
+        let mut res = page.get(b"Resources").unwrap().as_dict().unwrap().clone();
+        for _ in 0..2 {
+            let mut s = d.get_object(inner).unwrap().as_stream().unwrap().clone();
+            s.dict.extend(&dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 612.into(), 792.into()], "Resources" => res.clone() });
+            let f = d.add_object(s);
+            res = dictionary! { "XObject" => dictionary! { "F" => f } };
+            inner = d.add_object(Stream::new(dictionary! {}, b"/F Do".to_vec()));
+        }
+        let p = d.get_dictionary_mut(pid).unwrap();
+        p.set("Contents", inner);
+        p.set("Resources", res);
+        assert!(page_text(&d, 1).contains("Secret olivine"));
+        redact(&mut d, 1, &[[90.0, 690.0, 160.0, 720.0]], None).unwrap();
+        let t = page_text(&d, 1);
+        assert!(!t.contains("Secret") && t.contains("olivine") && t.contains("data"), "{t}");
+    }
+
+    /// Replacing a word of a scan's hidden text layer writes text that can be seen.
+    #[test]
+    fn replacing_hidden_text_shows_the_new_word() {
+        let mut d = doc();
+        let pid = d.get_pages()[&1];
+        let c = d.add_object(Stream::new(dictionary! {}, b"BT 3 Tr /F1 20 Tf 100 700 Td (Secret olivine) Tj ET".to_vec()));
+        d.get_dictionary_mut(pid).unwrap().set("Contents", c);
+        replace_text(&mut d, 1, [90.0, 690.0, 160.0, 720.0], "Secrets").unwrap();
+        let shown: String = page_glyphs(&d, 1).unwrap().iter().filter(|g| !g.invisible).map(|g| g.text.as_str()).collect();
+        assert_eq!(shown, "Secrets");
+    }
+
     #[test]
     fn glyph_positions_follow_text_state() {
         let d = doc();
@@ -1430,7 +2019,9 @@ mod tests {
     fn tounicode_maps_are_read_leniently() {
         // Sections on one line, a range with an array, a pair of surrogates, text around them.
         let m = to_unicode_map(b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /x def\n1 begincodespacerange <01> <5b> endcodespacerange\n2 beginbfrange\n<01> <02> <0041>\n<10> <11> [<0066 0069> <D835 DC00>]\nendbfrange 1 beginbfchar <0003> <0020> endbfchar endcmap");
-        assert_eq!((m[&1].as_str(), m[&2].as_str(), m[&0x10].as_str(), m[&0x11].as_str(), m[&3].as_str()), ("A", "B", "fi", "\u{1D400}", " "));
+        let at = |c: u32| m.get(c).unwrap_or_default();
+        assert_eq!((at(1).as_str(), at(2).as_str(), at(0x10).as_str(), at(0x11).as_str(), at(3).as_str()), ("A", "B", "fi", "\u{1D400}", " "));
+        assert_eq!(m.get(9), None);
     }
 
     #[test]

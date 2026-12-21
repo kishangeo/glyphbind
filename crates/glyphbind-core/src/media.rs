@@ -494,14 +494,37 @@ fn decode_special(doc: &Document, s: &Stream, filter: &[u8], w: u32, h: u32) -> 
     }
 }
 
+/// An image packed twice (a fax scan written as ASCII85 text, a deflated JPEG) with the outer
+/// packing taken off. None when there is none, or it cannot be read.
+fn unpacked(doc: &Document, s: &Stream) -> Option<Stream> {
+    let filters = stream_filters(s);
+    let (last, outer) = filters.split_last()?;
+    if outer.is_empty() || !matches!(last.as_slice(), b"DCTDecode" | b"JPXDecode" | b"JBIG2Decode" | b"CCITTFaxDecode") {
+        return None;
+    }
+    let mut wrap = Stream::new(Dictionary::new(), s.content.clone());
+    wrap.dict.set("Filter", outer.iter().map(|f| Object::Name(f.clone())).collect::<Vec<_>>());
+    if let Some(Object::Array(p)) = s.dict.get(b"DecodeParms").ok().map(|o| deref(doc, o)) {
+        wrap.dict.set("DecodeParms", p.iter().take(outer.len()).map(|o| deref(doc, o).clone()).collect::<Vec<_>>());
+    }
+    let mut dict = s.dict.clone();
+    dict.set("Filter", Object::Name(last.clone()));
+    match last_parms(doc, s).cloned() {
+        Some(p) => dict.set("DecodeParms", p),
+        None => drop(dict.remove(b"DecodeParms")),
+    }
+    Some(Stream::new(dict, wrap.decompressed_content().ok()?))
+}
+
 /// Decodes an image XObject to 8-bit RGB (or gray) pixels: (width, height, channels, data).
 fn decode_pixels(doc: &Document, s: &Stream) -> Result<(u32, u32, u8, Vec<u8>)> {
+    let inner = unpacked(doc, s);
+    let s = inner.as_ref().unwrap_or(s);
     let w = s.dict.get(b"Width").and_then(Object::as_i64).unwrap_or(0) as u32;
     let h = s.dict.get(b"Height").and_then(Object::as_i64).unwrap_or(0) as u32;
     let filters = stream_filters(s);
     if filters.last().map(|f| f.as_slice()) == Some(b"DCTDecode") {
-        let raw = if filters.len() > 1 { s.decompressed_content().unwrap_or_else(|_| s.content.clone()) } else { s.content.clone() };
-        let img = image::load_from_memory_with_format(&raw, image::ImageFormat::Jpeg).map_err(|e| bad(&format!("JPEG: {e}")))?;
+        let img = image::load_from_memory_with_format(&s.content, image::ImageFormat::Jpeg).map_err(|e| bad(&format!("JPEG: {e}")))?;
         return Ok(match img.color().channel_count() {
             1 => (img.width(), img.height(), 1, img.into_luma8().into_raw()),
             _ => (img.width(), img.height(), 3, img.into_rgb8().into_raw()),
@@ -553,6 +576,200 @@ fn decode_pixels(doc: &Document, s: &Stream) -> Result<(u32, u32, u8, Vec<u8>)> 
         ),
         _ => return Err(bad("Unsupported image colour space")),
     })
+}
+
+/// An image with some of its area blanked, and its masks blanked the same way.
+pub(crate) struct Blanked {
+    pub image: Stream,
+    pub masks: Vec<(&'static str, Stream)>,
+}
+
+/// An inline image as an ordinary image XObject: full key, filter and colour space names.
+pub(crate) fn inline_to_xobject(doc: &Document, img: &Stream, res: &Dictionary) -> Stream {
+    const KEYS: [(&[u8], &str); 9] = [(b"BPC", "BitsPerComponent"), (b"CS", "ColorSpace"), (b"D", "Decode"), (b"DP", "DecodeParms"), (b"F", "Filter"), (b"H", "Height"), (b"IM", "ImageMask"), (b"I", "Interpolate"), (b"W", "Width")];
+    const NAMES: [(&[u8], &str); 11] = [(b"AHx", "ASCIIHexDecode"), (b"A85", "ASCII85Decode"), (b"LZW", "LZWDecode"), (b"Fl", "FlateDecode"), (b"RL", "RunLengthDecode"), (b"CCF", "CCITTFaxDecode"), (b"DCT", "DCTDecode"), (b"G", "DeviceGray"), (b"RGB", "DeviceRGB"), (b"CMYK", "DeviceCMYK"), (b"I", "Indexed")];
+    fn long(o: &Object) -> Object {
+        match o {
+            Object::Name(n) => Object::Name(NAMES.iter().find(|(s, _)| s == n).map_or(n.clone(), |(_, l)| l.as_bytes().to_vec())),
+            Object::Array(a) => Object::Array(a.iter().map(long).collect()),
+            o => o.clone(),
+        }
+    }
+    let mut dict = lopdf::dictionary! { "Type" => "XObject", "Subtype" => "Image" };
+    for (k, v) in img.dict.iter() {
+        let key = KEYS.iter().find(|(s, _)| s == k).map_or(k.clone(), |(_, l)| l.as_bytes().to_vec());
+        let mut v = long(v);
+        // A colour space may be named in the page's resources.
+        if let (b"ColorSpace", Object::Name(n)) = (key.as_slice(), &v) {
+            if let Some(cs) = res.get(b"ColorSpace").ok().and_then(|o| deref(doc, o).as_dict().ok()).and_then(|d| d.get(n).ok()) {
+                v = cs.clone();
+            }
+        }
+        dict.set(key, v);
+    }
+    if dict.has(b"ImageMask") && !dict.has(b"BitsPerComponent") {
+        dict.set("BitsPerComponent", 1);
+    }
+    Stream::new(dict, img.content.clone())
+}
+
+/// A copy of `s` (drawn with the matrix `ctm`) whose pixels under `rects` (page user space) are
+/// replaced by the colour around them. None when the image cannot be decoded or re-encoded.
+pub(crate) fn blank_areas(doc: &Document, s: &Stream, ctm: &[f64; 6], rects: &[[f64; 4]]) -> Option<Blanked> {
+    let mut masks = Vec::new();
+    for key in ["SMask", "Mask"] {
+        if let Some(Object::Stream(m)) = s.dict.get(key.as_bytes()).ok().map(|o| deref(doc, o)) {
+            masks.push((key, blank_pixels(doc, m, ctm, rects, Some(if key == "SMask" { 0 } else { 255 }))?));
+        }
+    }
+    let stencil = s.dict.get(b"ImageMask").and_then(Object::as_bool).unwrap_or(false);
+    Some(Blanked { image: blank_pixels(doc, s, ctm, rects, stencil.then_some(255))?, masks })
+}
+
+/// `value`: what the blanked samples become (255 = not painted in a stencil mask, 0 = see-through
+/// in a soft mask); None takes the most common colour just outside each area.
+fn blank_pixels(doc: &Document, s: &Stream, ctm: &[f64; 6], rects: &[[f64; 4]], value: Option<u8>) -> Option<Stream> {
+    let filters = stream_filters(s);
+    let last = filters.last().map(Vec::as_slice);
+    let bilevel = matches!(last, Some(b"CCITTFaxDecode" | b"JBIG2Decode"));
+    let mut dict = s.dict.clone();
+    for k in [b"Filter".as_slice(), b"DecodeParms", b"Metadata", b"Alternates", b"PieceInfo", b"OPI"] {
+        dict.remove(k);
+    }
+    // The samples as stored: `n` per pixel, one byte each, with the bits they came from.
+    let (w, h, n, bits, mut px) = if bilevel || matches!(last, Some(b"DCTDecode" | b"JPXDecode")) {
+        let (w, h, n, px) = decode_pixels(doc, s).ok()?;
+        if bilevel {
+            dict.remove(b"Decode"); // already applied
+        } else if last == Some(b"JPXDecode") || color_info(doc, s).is_none_or(|(c, _)| c != n as usize) {
+            if last == Some(b"JPXDecode") && color_info(doc, s).is_some_and(|(_, p)| p.is_some()) {
+                return None; // palette indices inside JPEG 2000
+            }
+            dict.remove(b"Decode");
+            dict.set("ColorSpace", Object::Name(if n == 1 { b"DeviceGray".to_vec() } else { b"DeviceRGB".to_vec() }));
+        }
+        (w as usize, h as usize, n as usize, if bilevel { 1 } else { 8 }, px)
+    } else {
+        let int = |k: &[u8]| s.dict.get(k).ok().and_then(|o| deref(doc, o).as_i64().ok());
+        let (w, h) = (usize::try_from(int(b"Width")?).ok()?, usize::try_from(int(b"Height")?).ok()?);
+        let stencil = s.dict.get(b"ImageMask").and_then(Object::as_bool).unwrap_or(false);
+        let bits = if stencil { 1 } else { int(b"BitsPerComponent").unwrap_or(8) as usize };
+        let n = if stencil { 1 } else { components(doc, s.dict.get(b"ColorSpace").ok()?)? };
+        let data = if filters.is_empty() { s.content.clone() } else { s.decompressed_content().ok()? };
+        let row = w.checked_mul(n)?.checked_mul(bits)?.div_ceil(8);
+        if !matches!(bits, 1 | 2 | 4 | 8) || w == 0 || data.len() < row.checked_mul(h)? {
+            return None;
+        }
+        let mut px = Vec::with_capacity(w * h * n);
+        for r in data.chunks_exact(row).take(h) {
+            px.extend((0..w * n).map(|i| if bits == 8 { r[i] } else { r[i * bits / 8] >> (8 - bits - i * bits % 8) & ((1 << bits) - 1) }));
+        }
+        // "255" means "not painted": the sample value 1, or 0 when /Decode turns them round.
+        let inverted = s.dict.get(b"Decode").and_then(Object::as_array).ok().and_then(|d| d.first()).and_then(|v| v.as_float().ok()) == Some(1.0);
+        if bits == 1 && n == 1 {
+            px.iter_mut().for_each(|v| *v = if (*v == 1) != (inverted && value.is_some()) { 255 } else { 0 });
+        }
+        if value.is_some() && inverted {
+            if bits != 1 {
+                return None;
+            }
+            dict.remove(b"Decode");
+        }
+        (w, h, n, bits, px)
+    };
+    if px.len() < w * h * n || w == 0 || h == 0 {
+        return None;
+    }
+
+    // Page point of a pixel's corner, and back.
+    let det = ctm[0] * ctm[3] - ctm[1] * ctm[2];
+    if det.abs() < 1e-9 {
+        return None;
+    }
+    let pixel = |x: f64, y: f64| {
+        let (x, y) = (x - ctm[4], y - ctm[5]);
+        let (u, v) = ((x * ctm[3] - y * ctm[2]) / det, (y * ctm[0] - x * ctm[1]) / det);
+        (u * w as f64, (1.0 - v) * h as f64)
+    };
+    for r in rects {
+        let c = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])].map(|(x, y)| pixel(x, y));
+        let range = |v: [f64; 4], max: usize| {
+            let (lo, hi) = (v.iter().cloned().fold(f64::MAX, f64::min), v.iter().cloned().fold(f64::MIN, f64::max));
+            (lo.floor().clamp(0.0, max as f64) as usize, hi.ceil().clamp(0.0, max as f64) as usize)
+        };
+        // ponytail: on a tilted image the area's whole bounding box is blanked, a little too much rather than too little.
+        let ((x0, x1), (y0, y1)) = (range(c.map(|p| p.0), w), range(c.map(|p| p.1), h));
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        let colour: Vec<u8> = match value {
+            Some(v) => vec![v; n],
+            None => {
+                let (l, t, rt, b) = (x0.saturating_sub(1), y0.saturating_sub(1), x1.min(w - 1), y1.min(h - 1));
+                let edge = (l..=rt).flat_map(|x| [(x, t), (x, b)]).chain((t..=b).flat_map(|y| [(l, y), (rt, y)])).filter(|(x, y)| !(x0..x1).contains(x) || !(y0..y1).contains(y));
+                let mut seen: std::collections::HashMap<Vec<u8>, usize> = std::collections::HashMap::new();
+                for (x, y) in edge {
+                    *seen.entry(px[(y * w + x) * n..][..n].to_vec()).or_default() += 1;
+                }
+                seen.into_iter().max_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0))).map_or(vec![px[0]; n], |m| m.0)
+            }
+        };
+        for y in y0..y1 {
+            for p in px[(y * w + x0) * n..(y * w + x1) * n].chunks_exact_mut(n) {
+                p.copy_from_slice(&colour);
+            }
+        }
+    }
+
+    dict.set("Width", w as i64);
+    dict.set("Height", h as i64);
+    dict.set("BitsPerComponent", bits as i64);
+    if last == Some(b"DCTDecode") {
+        let mut out = Vec::new();
+        let kind = if n == 1 { image::ExtendedColorType::L8 } else { image::ExtendedColorType::Rgb8 };
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92).encode(&px, w as u32, h as u32, kind).ok()?;
+        dict.set("Filter", Object::Name(b"DCTDecode".to_vec()));
+        return Some(Stream::new(dict, out));
+    }
+    if bits == 1 && n == 1 {
+        if bilevel && w <= u16::MAX as usize {
+            let mut enc = fax::encoder::Encoder::new(fax::VecWriter::new());
+            for row in px.chunks_exact(w) {
+                let _ = enc.encode_line(row.iter().map(|v| if *v == 0 { fax::Color::Black } else { fax::Color::White }), w as u16);
+            }
+            let Ok(writer) = enc.finish();
+            dict.set("Filter", Object::Name(b"CCITTFaxDecode".to_vec()));
+            dict.set("DecodeParms", lopdf::dictionary! { "K" => -1, "Columns" => w as i64, "Rows" => h as i64, "BlackIs1" => false });
+            return Some(Stream::new(dict, writer.finish()));
+        }
+        px.iter_mut().for_each(|v| *v = (*v != 0) as u8);
+    }
+    let data = if bits == 8 {
+        px
+    } else {
+        px.chunks_exact(w * n).flat_map(|r| r.chunks(8 / bits).map(|c| c.iter().enumerate().fold(0u8, |a, (i, v)| a | v << (8 - bits - i * bits)))).collect()
+    };
+    Some(flate(data, dict))
+}
+
+/// Samples per pixel of any colour space.
+fn components(doc: &Document, cs: &Object) -> Option<usize> {
+    match deref(doc, cs) {
+        Object::Name(n) => match n.as_slice() {
+            b"DeviceGray" | b"CalGray" => Some(1),
+            b"DeviceRGB" | b"CalRGB" => Some(3),
+            b"DeviceCMYK" => Some(4),
+            _ => None,
+        },
+        Object::Array(a) => match a.first()?.as_name().ok()? {
+            b"ICCBased" => deref(doc, a.get(1)?).as_stream().ok()?.dict.get(b"N").ok()?.as_i64().ok().map(|n| n as usize),
+            b"Indexed" | b"Separation" | b"CalGray" => Some(1),
+            b"CalRGB" | b"Lab" => Some(3),
+            b"DeviceN" => deref(doc, a.get(1)?).as_array().ok().map(Vec::len),
+            _ => components(doc, a.first()?),
+        },
+        _ => None,
+    }
 }
 
 /// The image as a file: its original JPEG bytes when it is a JPEG, else a PNG.

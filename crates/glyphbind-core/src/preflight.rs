@@ -6,7 +6,6 @@
 
 use std::path::{Path, PathBuf};
 
-use lopdf::content::Content;
 use lopdf::{Document, Object};
 use serde::{Deserialize, Serialize};
 
@@ -263,7 +262,7 @@ fn gather(doc: &Document) -> Facts {
         let mut thin = f64::MAX;
         {
             let data = doc.get_page_content(id);
-            if let Ok(c) = Content::decode(&data) {
+            if let Ok(c) = crate::content::decode(&data) {
                 for op in &c.operations {
                     match op.operator.as_str() {
                         "rg" | "RG" => f.rgb.push(page),
