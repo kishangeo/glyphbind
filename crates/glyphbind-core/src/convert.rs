@@ -85,7 +85,7 @@ pub fn to_xml(doc: &Document) -> String {
     // Text of each marked-content sequence: (page object, MCID) → text.
     let mut text: std::collections::HashMap<(lopdf::ObjectId, i64), String> = std::collections::HashMap::new();
     for (p, id) in doc.get_pages() {
-        let ops = lopdf::content::Content::decode(&doc.get_page_content(id)).map(|c| c.operations).unwrap_or_default();
+        let ops = crate::content::decode(&doc.get_page_content(id)).map(|c| c.operations).unwrap_or_default();
         let mc = crate::acccheck::op_mcids(&ops);
         let mut last: Option<(i64, [f64; 4])> = None;
         for g in crate::text::page_glyphs(doc, p).unwrap_or_default() {

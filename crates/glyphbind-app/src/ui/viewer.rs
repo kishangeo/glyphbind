@@ -1132,7 +1132,7 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
             app.plot_series = glyphbind_core::plotdata::series_in(doc, page, area).unwrap_or_default();
             app.plot_axes = glyphbind_core::plotdata::find_axes(doc, page, area);
             let points: usize = app.plot_series.iter().map(|s| s.points.len()).sum();
-            let calibrated = app.digitize_pts.len() >= 4 && app.digitize_vals.iter().all(|v| v.trim().parse::<f64>().is_ok());
+            let calibrated = super::tools::clicked_axes(app).is_ok();
             app.status_message = if app.plot_series.is_empty() {
                 "No curves or markers drawn as vectors in that area: the plot may be a picture. Click the points instead.".into()
             } else if !calibrated && app.plot_axes.is_none() {

@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.12",
+    "softwareVersion": "0.3.13",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.3.12</a>
+        <a href="#new">New in 0.3.13</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.12, 20 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.3.13, 21 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -178,14 +178,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.3.12</h2>
-      <p class="section-lead reveal">Steady scrolling from page to page, your place kept in every file, and safer unsaved work, on top of 0.3.11's microscope data bars.</p>
+      <h2 class="reveal">New in 0.3.13</h2>
+      <p class="section-lead reveal">Safe redaction on scanned pages, reference lists found in many more papers, and surer scale bars, on top of 0.3.12's steady scrolling.</p>
       <ul class="news reveal">
-        <li><strong>Steady scrolling</strong><span>The view glides from one page to the next, and Page Down moves by a screen, so no text is skipped.</span></li>
-        <li><strong>Back to the same spot</strong><span>Tabs and reopened files return to where you were reading on the page.</span></li>
-        <li><strong>Safer unsaved work</strong><span>Every new document has its own recovery copy, and a crash no longer deletes it.</span></li>
-        <li><strong>Microscope data bars</strong><span>New in 0.3.11: Find scale bar reads the small &quot;10 µm&quot; bar of SEM pictures, shows its progress and can be stopped.</span></li>
-        <li><strong>A scale for each picture</strong><span>New in 0.3.11: each scale holds in its own picture or panel; a length drawn elsewhere comes with a warning.</span></li>
+        <li><strong>Redaction on scans</strong><span>Redacting or replacing a word on a scanned page removes only that word; the rest of the page stays.</span></li>
+        <li><strong>More reference lists</strong><span>Nature, PNAS and Science lists, abstracts and old scans: citations link to their entries in many more papers.</span></li>
+        <li><strong>Surer scale bars</strong><span>Each label is paired with its own bar, and frames and box edges are no longer taken for bars.</span></li>
+        <li><strong>Steady scrolling</strong><span>New in 0.3.12: the view glides from one page to the next, and Page Down moves by a screen, so no text is skipped.</span></li>
+        <li><strong>Back to the same spot</strong><span>New in 0.3.12: tabs and reopened files return to where you were reading on the page.</span></li>
       </ul>
     </section>
 
@@ -514,7 +514,27 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.12 <span class="tag">Latest</span></h3><time datetime="2026-12-20">20 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.12">Downloads for 0.3.12</a></header>
+        <header><h3>0.3.13 <span class="tag">Latest</span></h3><time datetime="2026-12-21">21 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.13">Downloads for 0.3.13</a></header>
+        <ul>
+          <li>A scale bar typed or printed as "1,000 nm" is read as 1000 nm. (It was read as 1 nm, so lengths came out 1000 times too small.) Numbers can be typed as 0.5, 0,5 or 1,000.</li>
+          <li>Very small values are shown and exported in full: values under 0.000001 read off a plot were saved as 0.</li>
+          <li>Reading curves from a plot keeps a curve that runs past the axis limits, and reads open triangle and diamond markers.</li>
+          <li>The digitizer says which tick to correct when the four ticks cannot make an axis.</li>
+          <li>The grain summary CSV has a name for every column, and tables saved as CSV show µm and accented letters correctly in Excel.</li>
+          <li>A library whose drive is not connected keeps its index. (It was replaced by an empty one.) Names such as Åkermanite are found in any case.</li>
+          <li>One measurement can be removed from the list, a cleared list can be brought back, and buttons in the Measure, Library and Redact panels are no longer cut off while a page tool is in use.</li>
+          <li>The map tools in the Measure panel no longer need a measurement first.</li>
+          <li>A damaged settings file is kept beside the new one.</li>
+          <li>Redacting or replacing a word on a scanned page removes only that word. (In 0.3.12 and earlier the whole page picture was erased, and a scan stored with two filters could keep its original. Redact such files again before sharing them.)</li>
+          <li>A highlight or note is kept when a redaction touches another line of it, and a longer replacement word shrinks to fit before the next word.</li>
+          <li>Text of large scanned books is read several times faster, and fewer words are joined or split in scans and in Times and ligature text.</li>
+          <li>Scale bars: frames and box edges are no longer taken for bars, a label is paired with its own bar, and "100 m" on a micrograph is not read as metres.</li>
+          <li>Reference lists are found in many more papers: PNAS, Nature and Science style lists (also with the numbers set apart), run-in and centred headings, lists without a heading, two-column lists with hanging indents and scanned lists.</li>
+          <li>A paper's title is found without the journal's banner, an article label or a DOI line, and a conference abstract no longer takes the DOI of a paper it cites. DOIs ending in ")" keep it, and supplement links give the paper's DOI.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.12</h3><time datetime="2026-12-20">20 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.12">Downloads for 0.3.12</a></header>
         <ul>
           <li>Continuous scrolling moves steadily from one page to the next, down and up. (The view snapped to the top of each page that came into sight.)</li>
           <li>After zooming in, the view stays on the spot you zoomed at. Fit page keeps one zoom when pages differ in size, and a page turned in the single-page view opens at its top.</li>

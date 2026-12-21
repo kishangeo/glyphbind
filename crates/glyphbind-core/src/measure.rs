@@ -32,12 +32,32 @@ impl Scale {
     }
 }
 
-/// Reads a scale-bar label such as "50 µm", "50um", "0.5 mm", "200 nm", "1 cm".
+/// Reads a number as people type and print it: "0,5" (decimal comma), "1,000" and "1,250.5"
+/// (thousands), "−2" (a printed minus), "1e-3". A single comma before exactly three digits is a
+/// thousands mark, unless the number starts with 0 ("0,125").
+pub fn parse_number(text: &str) -> Option<f64> {
+    let t = text.trim().replace(['\u{2212}', '\u{2013}'], "-");
+    let digits = t.trim_start_matches(['-', '+']);
+    let t = match (t.rfind(','), t.rfind('.')) {
+        (None, _) => t,
+        (Some(c), Some(p)) if c > p => t.replace('.', "").replace(',', "."), // 1.250,5
+        (Some(_), Some(_)) => t.replace(',', ""),
+        (Some(_), None) => {
+            let mut groups = digits.split(',');
+            let first = groups.next().unwrap_or_default();
+            let thousands = (1..=3).contains(&first.len()) && !first.starts_with('0') && groups.all(|g| g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit()));
+            t.replace(',', if thousands { "" } else { "." })
+        }
+    };
+    t.parse().ok().filter(|v: &f64| v.is_finite())
+}
+
+/// Reads a scale-bar label such as "50 µm", "50um", "0.5 mm", "1,000 nm", "1 cm".
 /// Returns the value and the unit written the usual way ("µm" for um / microns).
 pub fn parse_length(text: &str) -> Option<(f64, String)> {
-    let t = text.trim().replace(',', ".");
-    let split = t.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+')).unwrap_or(t.len());
-    let value: f64 = t[..split].trim().parse().ok()?;
+    let t = text.trim();
+    let split = t.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',' || c == '-' || c == '+')).unwrap_or(t.len());
+    let value = parse_number(&t[..split])?;
     let unit = t[split..].trim().to_lowercase();
     let unit = match unit.as_str() {
         "µm" | "μm" | "um" | "micron" | "microns" | "micrometre" | "micrometer" | "micrometres" | "micrometers" => "µm",
@@ -104,13 +124,16 @@ pub fn stats(values: &[f64]) -> Stats {
     Stats { n, mean, sd, min: sorted[0], median, max: sorted[n - 1] }
 }
 
-/// A number with sensible precision for its size (e.g. 0.0123, 1.23, 123.4, 12345).
+/// A number with sensible precision for its size (e.g. 1.20e-9, 0.0123, 1.234, 123.4, 12345).
 pub fn fmt(v: f64) -> String {
     let a = v.abs();
     if a == 0.0 {
         "0".into()
+    } else if a < 1e-6 {
+        format!("{v:.2e}")
     } else if a < 0.1 {
-        format!("{v:.4}")
+        // Three digits that count, however small: 0.0000 would read as nothing.
+        format!("{v:.*}", (2.0 - a.log10().floor()) as usize)
     } else if a < 10.0 {
         format!("{v:.3}")
     } else if a < 1000.0 {
@@ -137,13 +160,36 @@ impl Axis {
         let v = f(self.a.1) + t * (f(self.b.1) - f(self.a.1));
         if self.log { 10f64.powf(v) } else { v }
     }
+
+    /// An axis from two ticks, or what is wrong with them.
+    pub fn new(a: (f64, f64), b: (f64, f64), log: bool) -> std::result::Result<Axis, &'static str> {
+        if (a.0 - b.0).abs() < 1e-9 {
+            Err("the two ticks were clicked at the same place")
+        } else if a.1 == b.1 {
+            Err("the two ticks have the same value")
+        } else if log && (a.1 <= 0.0 || b.1 <= 0.0) {
+            Err("a log axis needs tick values above 0")
+        } else {
+            Ok(Axis { a, b, log })
+        }
+    }
+
+    /// The value at `p` for a table: 8 digits that count, so small values are kept, and a
+    /// linear axis' zero is 0 and not a rounding left-over such as 1e-17.
+    pub fn text(&self, p: f64) -> String {
+        let v = self.value(p);
+        if !self.log && v.abs() < 1e-9 * (self.b.1 - self.a.1).abs() {
+            return "0".into();
+        }
+        format!("{v:.7e}").parse::<f64>().map_or_else(|_| v.to_string(), |r| if r != 0.0 && r.abs() < 1e-6 { format!("{r:e}") } else { r.to_string() })
+    }
 }
 
 /// Data points read off a plot: page points → (x, y) values, as CSV with a header.
 pub fn digitize_csv(x: &Axis, y: &Axis, points: &[(f64, f64)], names: (&str, &str)) -> String {
     let mut out = format!("{},{}\n", names.0, names.1);
     for p in points {
-        out.push_str(&format!("{},{}\n", x.value(p.0), y.value(p.1)));
+        out.push_str(&format!("{},{}\n", x.text(p.0), y.text(p.1)));
     }
     out
 }
@@ -220,6 +266,12 @@ mod tests {
         assert!((x.value(200.0) - 5.0).abs() < 1e-9);
         assert!((y.value(166.666_666_666_7) - 10.0).abs() < 1e-6);
         assert_eq!(digitize_csv(&x, &y, &[(100.0, 100.0)], ("x", "y")), "x,y\n0,1\n");
+        // Small values on a log axis are kept; ticks that cannot make an axis are refused.
+        let small = Axis::new((0.0, 1e-12), (1.0, 1e-6), true).unwrap();
+        assert!((small.text(0.5).parse::<f64>().unwrap() / 1e-9 - 1.0).abs() < 1e-6, "{}", small.text(0.5));
+        assert!(Axis::new((0.0, 0.0), (1.0, 10.0), true).is_err());
+        assert!(Axis::new((0.5, 0.0), (0.5, 10.0), false).is_err());
+        assert!(Axis::new((0.0, 3.0), (1.0, 3.0), false).is_err());
 
         // 10 × 10 white image: one dark 2 × 2 grain inside, one touching the edge.
         let (w, h) = (10, 10);
@@ -237,6 +289,14 @@ mod tests {
         assert_eq!(parse_length("50um"), Some((50.0, "µm".into())));
         assert_eq!(parse_length(" 0,5 mm "), Some((0.5, "mm".into())));
         assert_eq!(parse_length("200 nm"), Some((200.0, "nm".into())));
+        // Thousands marks and decimal commas.
+        assert_eq!(parse_length("1,000 nm"), Some((1000.0, "nm".into())));
+        assert_eq!(parse_number("0,125"), Some(0.125));
+        assert_eq!(parse_number("1,5"), Some(1.5));
+        assert_eq!(parse_number("1,234,567"), Some(1_234_567.0));
+        assert_eq!((parse_number("1,250.5"), parse_number("1.250,5")), (Some(1250.5), Some(1250.5)));
+        assert_eq!((parse_number("\u{2212}2,5"), parse_number("\u{2212}1,000")), (Some(-2.5), Some(-1000.0)));
+        assert_eq!((parse_number("1,5,2"), parse_number(""), parse_number("nan")), (None, None, None));
         assert_eq!(parse_length("50"), None);
         assert_eq!(parse_length("fifty µm"), None);
         assert_eq!(parse_length("-5 µm"), None);
@@ -260,5 +320,6 @@ mod tests {
         assert_eq!(stats(&[3.0]).sd, 0.0);
         assert_eq!(fmt(0.01234), "0.0123");
         assert_eq!(fmt(12.345), "12.3");
+        assert_eq!((fmt(0.00001234).as_str(), fmt(-0.0005).as_str(), fmt(1.2e-9).as_str()), ("0.0000123", "-0.000500", "1.20e-9"));
     }
 }

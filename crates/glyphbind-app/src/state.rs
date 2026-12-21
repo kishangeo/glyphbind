@@ -715,6 +715,8 @@ pub struct GlyphbindApp {
     /// The found bar whose row the mouse is on, in this frame: it is lit up on the page.
     pub scale_bar_hover: Option<usize>,
     pub measurements: Vec<Measurement>,
+    /// The list as it was before Clear or Save as comments, to bring back.
+    pub cleared_measurements: Vec<Measurement>,
     /// Reference panel: DOI (editable), title search, the chosen work and search matches.
     /// Library tool: the index (None while loading or building), progress, search and duplicates.
     pub library: Option<glyphbind_core::library::Library>,
@@ -1211,6 +1213,7 @@ impl GlyphbindApp {
             scale_bars: Vec::new(),
             scale_bar_hover: None,
             measurements: Vec::new(),
+            cleared_measurements: Vec::new(),
             library: None,
             library_loaded: false,
             lib_progress: None,
@@ -1809,6 +1812,7 @@ impl GlyphbindApp {
         self.redo = t.redo;
         self.sig_status = t.sig_status;
         self.measurements = t.measurements;
+        self.cleared_measurements.clear();
         self.calibrations = t.calibrations;
         self.picture_scales = t.picture_scales;
         self.scale_bars.clear();
@@ -1988,6 +1992,7 @@ impl GlyphbindApp {
         self.picture_scales.clear();
         self.scale_bars.clear();
         self.measurements.clear();
+        self.cleared_measurements.clear();
         self.ref_work = None;
         self.ref_matches.clear();
         if let Some(s) = &self.session {

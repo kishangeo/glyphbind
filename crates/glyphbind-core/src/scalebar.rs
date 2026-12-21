@@ -174,7 +174,12 @@ fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink:
                 let t2 = format!("{t} {}", n.0);
                 parse_ocr_length(&t2).map(|l| (l, t2, [b[0].min(n.1[0]), b[1].min(n.1[1]), b[2].max(n.1[2]), b[3].max(n.1[3])]))
             });
+            // "Distance, 1 mm from the vein" is the title of an axis: a word follows at once.
+            let after = found.get(i + if one.is_some() { 1 } else { 2 }).filter(|n| n.2 == *line);
             if let Some(((value, unit), text, b)) = one.or(two) {
+                if after.is_some_and(|n| n.0.len() >= 3 && n.0.chars().all(|c| c.is_ascii_lowercase()) && n.1[0] - b[2] < b[3] - b[1]) {
+                    continue;
+                }
                 out.push(Label { value, unit, text, bbox: [b[0] / z + x0 as f64, b[1] / z + y0 as f64, b[2] / z + x0 as f64, b[3] / z + y0 as f64], from_image: true, zoom });
             }
         }
@@ -329,6 +334,33 @@ fn bar_for(img: &RenderedPage, l: &Label, region: [f64; 4], text_boxes: &[[f64; 
             };
             d(a).total_cmp(&d(b))
         })
+}
+
+/// Whether a bar spanning `b` lies where a label would be put for it: the label beside it on the
+/// same height, or over or under it. A line much longer than its label is the frame of a panel
+/// unless the label stands at its middle, or at its right end ("0 - 1 - 2 km").
+fn sits_at(l: &[f64; 4], b: &Bar) -> bool {
+    let (x0, x1, y0, y1) = (b.x0 as f64, b.x1 as f64 + 1.0, b.y0 as f64, b.y1 as f64 + 1.0);
+    if y0 < l[3] && y1 > l[1] {
+        return true;
+    }
+    let (lw, len, mid) = (l[2] - l[0], x1 - x0, (l[0] + l[2]) / 2.0);
+    let at_end = (mid - x1).abs() < 0.75 * lw;
+    if len > 3.0 * lw {
+        return at_end || (0.3..0.7).contains(&((mid - x0) / len));
+    }
+    at_end || l[2].min(x1) - l[0].max(x0) >= 0.5 * lw.min(len)
+}
+
+/// Of two lines near the same label, whether `a` is rather its bar than `b`: the edge of the box
+/// around a label and its bar, or of the panel, reaches past the bar at both ends; else the nearer.
+fn rather(l: &[f64; 4], a: &Bar, b: &Bar) -> bool {
+    let within = |a: &Bar, b: &Bar| a.x0 + 2 >= b.x0 && a.x1 <= b.x1 + 2;
+    if within(a, b) != within(b, a) {
+        return within(a, b);
+    }
+    let gap = |b: &Bar| (b.y0 as f64 - l[3]).max(l[1] - b.y1 as f64).max(0.0);
+    gap(a) < gap(b)
 }
 
 /// Sorts `items` row by row, then from left to right; places less than `row` apart in height
@@ -527,6 +559,10 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
         found.extend(done.into_inner().unwrap().into_iter().flatten());
     }
     found.retain(|(l, _)| !l.from_image || l.zoom > 0);
+    // "100 m" burned into a picture, on a page that speaks of µm or of microscopes, is "100 µm" with the µ lost.
+    let page_text = crate::text::page_text(doc, page);
+    let micro = ["µm", "μm", "micrograph", "microscop", "BSE", "SEM ", "TEM "].iter().any(|w| page_text.contains(w));
+    found.retain(|(l, b)| !l.from_image || ((l.unit != "m" || !micro) && sits_at(&l.bbox, b)));
     // Image readings at the same spot that disagree ("710 µm" here, "410 µm" there) cancel out.
     let overlap = |a: &[f64; 4], b: &[f64; 4]| {
         let ix = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
@@ -585,6 +621,14 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
             chosen.push((Label { text, unit: found[j].0.unit.clone(), ..found[j].0 }, found[j].1));
         }
     }
+    // A label belongs to one bar.
+    let spare: Vec<bool> = chosen
+        .iter()
+        .enumerate()
+        .map(|(i, (l, b))| chosen.iter().enumerate().any(|(j, (m, c))| i != j && (l.value, &l.unit) == (m.value, &m.unit) && overlap(&l.bbox, &m.bbox) && (rather(&l.bbox, c, b) || (!rather(&l.bbox, b, c) && j < i))))
+        .collect();
+    let mut spare = spare.into_iter();
+    chosen.retain(|_| !spare.next().unwrap_or(false));
     // Listed as the panels are lettered, a b / c d, so a row of the list is easy to match to its panel.
     reading_order(&mut chosen, |(_, b)| (b.x0 as f64, b.y0 as f64), 20.0 * PX_PER_PT as f64);
     // The scale holds inside the picture the bar is on, not for other pictures of the page.
@@ -642,6 +686,19 @@ mod tests {
         reading_order(&mut v, |p| (p.1, p.2), 20.0);
         assert_eq!(v.iter().map(|p| p.0).collect::<String>(), "abcd");
         reading_order(&mut [] as &mut [(char, f64, f64)], |p| (p.1, p.2), 20.0);
+    }
+
+    #[test]
+    fn frames_are_not_bars() {
+        let bar = |x0, x1, y| Bar { x0, x1, y0: y, y1: y + 2 };
+        let label = [100.0, 50.0, 140.0, 62.0];
+        assert!(sits_at(&label, &bar(90, 150, 66)) && sits_at(&label, &bar(100, 125, 66)), "under it");
+        assert!(sits_at(&label, &bar(20, 220, 66)), "long, label at the middle");
+        assert!(sits_at(&label, &bar(0, 118, 66)) && sits_at(&label, &bar(150, 190, 56)), "at its end; beside it");
+        assert!(!sits_at(&label, &bar(60, 400, 66)) && !sits_at(&label, &bar(150, 240, 66)) && !sits_at(&label, &bar(139, 300, 66)), "frames");
+        // The label's box reaches past the bar at both ends, and may be nearer.
+        assert!(rather(&label, &bar(95, 145, 70), &bar(90, 150, 64)) && !rather(&label, &bar(90, 150, 64), &bar(95, 145, 70)));
+        assert!(rather(&label, &bar(95, 145, 66), &bar(99, 150, 80)));
     }
 
     #[test]

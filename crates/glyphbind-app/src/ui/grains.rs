@@ -20,15 +20,6 @@ fn options(app: &GlyphbindApp, tesseract: bool) -> Options {
     }
 }
 
-fn save_csv(app: &mut GlyphbindApp, name: &str, csv: String) {
-    if let Some(path) = crate::dialog::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name(name).save_file() {
-        app.status_message = match std::fs::write(&path, csv) {
-            Ok(()) => format!("Saved {}", path.display()),
-            Err(e) => format!("⚠ {e}"),
-        };
-    }
-}
-
 pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
     if !app.grain_batch.open {
         return;
@@ -135,10 +126,10 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
         }
         ui.horizontal(|ui| {
             if ui.button("💾 Save summary CSV…").on_hover_text("One line per image and one for all").clicked() {
-                save_csv(app, "grain-sizes-summary.csv", grains::summary_csv(&results));
+                crate::actions::save_csv(app, "grain-sizes-summary.csv", &grains::summary_csv(&results));
             }
             if ui.button("💾 Save every grain CSV…").on_hover_text("Area, equivalent diameter and position of each grain").clicked() {
-                save_csv(app, "grain-sizes.csv", grains::grains_csv(&results));
+                crate::actions::save_csv(app, "grain-sizes.csv", &grains::grains_csv(&results));
             }
             if ui.button("📋 Copy summary").clicked() {
                 ui.ctx().copy_text(grains::summary_csv(&results));

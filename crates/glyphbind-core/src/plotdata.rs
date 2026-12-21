@@ -3,7 +3,6 @@
 //! as the PDF. Each colour is one data series; small closed shapes (markers) become points.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
-use lopdf::content::Content;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::error::{GlyphbindError, Result};
@@ -51,6 +50,15 @@ fn colour(v: &[f64]) -> Option<[f32; 3]> {
     })
 }
 
+/// Closes the last subpath (back to its first point), as "h" and "s" draw it.
+fn close(subpaths: &mut [Vec<(f64, f64)>]) {
+    if let Some(s) = subpaths.last_mut() {
+        if let Some(first) = s.first().copied().filter(|f| s.last() != Some(f)) {
+            s.push(first);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct State {
     ctm: M,
@@ -66,7 +74,7 @@ struct Walker<'a> {
 
 impl Walker<'_> {
     fn run(&mut self, bytes: &[u8], res: Option<&Dictionary>, start: M, depth: u32) {
-        let Ok(content) = Content::decode(bytes) else { return };
+        let Ok(content) = crate::content::decode(bytes) else { return };
         let mut st = State { ctm: start, stroke: [0.0; 3], fill: [0.0; 3] };
         let mut stack = Vec::new();
         let mut subpaths: Vec<Vec<(f64, f64)>> = Vec::new();
@@ -95,7 +103,11 @@ impl Walker<'_> {
                     let (x, y, w, h) = (v[0], v[1], v[2], v[3]);
                     subpaths.push(vec![apply(st.ctm, x, y), apply(st.ctm, x + w, y), apply(st.ctm, x + w, y + h), apply(st.ctm, x, y + h), apply(st.ctm, x, y)]);
                 }
+                "h" => close(&mut subpaths),
                 "S" | "s" => {
+                    if op.operator == "s" {
+                        close(&mut subpaths);
+                    }
                     for s in subpaths.drain(..) {
                         self.out.push((false, st.stroke, s));
                     }
@@ -142,9 +154,10 @@ pub fn series_in(doc: &Document, page: u32, area: [f64; 4]) -> Result<Vec<Series
     };
     for (filled, col, pts) in w.out {
         let fr: Vec<(f64, f64)> = pts.iter().filter_map(|(x, y)| crate::stamp::page_user_to_frac(doc, page, *x, *y).ok()).collect();
-        if fr.is_empty() || !fr.iter().all(inside) {
+        if !fr.iter().any(inside) {
             continue;
         }
+        let whole = fr.iter().all(inside);
         let (mut bx0, mut by0, mut bx1, mut by1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
         for p in &fr {
             (bx0, by0, bx1, by1) = (bx0.min(p.0), by0.min(p.1), bx1.max(p.0), by1.max(p.1));
@@ -155,12 +168,20 @@ pub fn series_in(doc: &Document, page: u32, area: [f64; 4]) -> Result<Vec<Series
             (a.0 - b.0).abs() + (a.1 - b.1).abs() < 1e-6
         };
         if small && (filled || closed) {
+            if !whole {
+                continue;
+            }
             add(col, true, vec![((bx0 + bx1) / 2.0, (by0 + by1) / 2.0)]);
             continue;
         }
         // Axis lines, ticks, gridlines and frames are straight horizontal or vertical.
         let straight = (bx1 - bx0) < 1e-4 || (by1 - by0) < 1e-4 || (fr.len() == 5 && closed);
         if filled || straight || fr.len() < 3 {
+            continue;
+        }
+        // A curve that runs out of the area (past the axis limits) keeps its points inside.
+        let fr: Vec<(f64, f64)> = fr.into_iter().filter(inside).collect();
+        if fr.len() < 3 {
             continue;
         }
         add(col, false, fr);
@@ -204,10 +225,9 @@ fn number_labels(doc: &Document, page: u32) -> Vec<Label> {
     words
         .into_iter()
         .filter_map(|(t, b)| {
-            let t = t.trim().replace(['−', '–'], "-");
-            let value: f64 = t.parse().ok()?;
+            let value = crate::measure::parse_number(&t)?;
             let (x, y) = crate::stamp::page_user_to_frac(doc, page, (b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0).ok()?;
-            value.is_finite().then_some(Label { value, x, y })
+            Some(Label { value, x, y })
         })
         .collect()
 }
@@ -263,17 +283,10 @@ pub fn series_csv(series: &[Series], x: &crate::measure::Axis, y: &crate::measur
     let mut out = String::from("series,x,y\n");
     for s in series {
         for p in &s.points {
-            out.push_str(&format!("{},{},{}\n", s.name(), short(x.value(p.0)), short(y.value(p.1))));
+            out.push_str(&format!("{},{},{}\n", s.name(), x.text(p.0), y.text(p.1)));
         }
     }
     out
-}
-
-/// A value with at most 6 decimals and no trailing zeros ("200", "0.125").
-fn short(v: f64) -> String {
-    let s = format!("{v:.6}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".into() } else { s.to_string() }
 }
 
 #[cfg(test)]
@@ -307,6 +320,18 @@ mod tests {
         // An area that leaves out the markers' corner.
         let part = series_in(&doc, 1, [0.0, 0.4, 0.45, 1.0]).unwrap();
         assert!(part.iter().all(|s| s.markers), "{part:?}");
+    }
+
+    #[test]
+    fn curves_past_the_area_and_open_markers_are_read() {
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        let id = *doc.get_pages().get(&1).unwrap();
+        // A curve whose last point is above the area, and two triangle outlines closed by h / s.
+        let ops = "1 0 0 RG 100 100 m 150 180 l 200 300 l 250 700 l S 0 0 1 RG 300 200 m 306 200 l 303 206 l h S 350 200 m 356 200 l 353 206 l s";
+        let sid = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), ops.as_bytes().to_vec()));
+        doc.get_object_mut(id).unwrap().as_dict_mut().unwrap().set("Contents", sid);
+        let all = series_in(&doc, 1, [0.1, 0.5, 0.9, 0.95]).unwrap();
+        assert_eq!(all.iter().map(|s| (s.markers, s.points.len())).collect::<Vec<_>>(), vec![(false, 3), (true, 2)], "{all:?}");
     }
 
     #[test]

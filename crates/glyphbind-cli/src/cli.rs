@@ -1073,6 +1073,11 @@ fn default_index() -> PathBuf {
 /// Runs the command line with these arguments (the first is the program name) and returns the
 /// exit code: 0 done, 1 failed, 2 wrong arguments, 101 crashed.
 pub fn main_from(args: Vec<std::ffi::OsString>) -> i32 {
+    // Parsing the many commands and the one big match over them outgrow the main thread's 1 MB.
+    std::thread::Builder::new().stack_size(64 << 20).spawn(|| parse_and_run(args)).expect("thread").join().unwrap_or(101)
+}
+
+fn parse_and_run(args: Vec<std::ffi::OsString>) -> i32 {
     // GLYPHBIND_OFFLINE=1: no network connections (see `glyphbind_core::net`).
     glyphbind_core::net::set_offline(std::env::var_os("GLYPHBIND_OFFLINE").is_some_and(|v| v != "0" && !v.is_empty()));
     let cli = match Cli::try_parse_from(args) {
@@ -1082,15 +1087,12 @@ pub fn main_from(args: Vec<std::ffi::OsString>) -> i32 {
             return e.exit_code();
         }
     };
-    // Parsing the many commands and the one big match over them outgrow the main thread's 1 MB.
-    let result = std::thread::Builder::new().stack_size(64 << 20).spawn(|| run(cli).map_err(|e| e.to_string())).expect("thread").join();
-    match result {
-        Ok(Ok(())) => 0,
-        Ok(Err(e)) => {
+    match run(cli) {
+        Ok(()) => 0,
+        Err(e) => {
             eprintln!("error: {e}");
             1
         }
-        Err(_) => 101,
     }
 }
 
@@ -2613,6 +2615,8 @@ fn run(cli: Cli) -> Res {
             match command {
                 LibraryCmd::Index { folder } => {
                     let t = std::time::Instant::now();
+                    // A folder that cannot be read must not empty the saved index.
+                    std::fs::read_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
                     let lib = Library::build(&folder, Library::load(&index), &Progress::default());
                     lib.save(&index)?;
                     println!("Indexed {} PDFs ({} pages) in {:.0} s → {}", lib.entries.len(), lib.pages(), t.elapsed().as_secs_f32(), index.display());

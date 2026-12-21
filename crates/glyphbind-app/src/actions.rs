@@ -847,3 +847,20 @@ pub fn show_in_folder(file: &std::path::Path) -> std::io::Result<()> {
     }
     open_external(file.parent().unwrap_or(file))
 }
+
+/// CSV text as a file: with the UTF-8 mark Excel needs to show "µm" or "é" correctly, when the
+/// text has such characters.
+pub fn csv_bytes(csv: &str) -> Vec<u8> {
+    let mark = if csv.is_ascii() { "" } else { "\u{feff}" };
+    [mark.as_bytes(), csv.as_bytes()].concat()
+}
+
+/// Asks where to save a table and writes it as CSV.
+pub fn save_csv(app: &mut GlyphbindApp, name: &str, csv: &str) {
+    if let Some(path) = crate::dialog::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name(name).save_file() {
+        app.status_message = match std::fs::write(&path, csv_bytes(csv)) {
+            Ok(()) => format!("Saved {}", path.display()),
+            Err(e) => format!("⚠ {} was not saved (if it is open in Excel, close it first): {e}", display_name(&path)),
+        };
+    }
+}

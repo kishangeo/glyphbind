@@ -431,7 +431,7 @@ pub fn content_audit(doc: &Document) -> Vec<OperatorUse> {
     for id in streams {
         let Ok(s) = doc.get_object(id).and_then(Object::as_stream) else { continue };
         let data = s.decompressed_content().unwrap_or_else(|_| s.content.clone());
-        let Ok(c) = Content::decode(&data) else { continue };
+        let Ok(c) = crate::content::decode(&data) else { continue };
         for op in c.operations {
             *counts.entry(op.operator).or_default() += 1;
         }

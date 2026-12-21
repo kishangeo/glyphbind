@@ -5,6 +5,23 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.3.13 - 2026-12-21
+- A scale bar typed or printed as "1,000 nm" is read as 1000 nm. (It was read as 1 nm, so lengths came out 1000 times too small.) Numbers can be typed as 0.5, 0,5 or 1,000.
+- Very small values are shown and exported in full: values under 0.000001 read off a plot were saved as 0.
+- Reading curves from a plot keeps a curve that runs past the axis limits, and reads open triangle and diamond markers.
+- The digitizer says which tick to correct when the four ticks cannot make an axis.
+- The grain summary CSV has a name for every column, and tables saved as CSV show µm and accented letters correctly in Excel.
+- A library whose drive is not connected keeps its index. (It was replaced by an empty one.) Names such as Åkermanite are found in any case.
+- One measurement can be removed from the list, a cleared list can be brought back, and buttons in the Measure, Library and Redact panels are no longer cut off while a page tool is in use.
+- The map tools in the Measure panel no longer need a measurement first.
+- A damaged settings file is kept beside the new one.
+- Redacting or replacing a word on a scanned page removes only that word. (In 0.3.12 and earlier the whole page picture was erased, and a scan stored with two filters could keep its original. Redact such files again before sharing them.)
+- A highlight or note is kept when a redaction touches another line of it, and a longer replacement word shrinks to fit before the next word.
+- Text of large scanned books is read several times faster, and fewer words are joined or split in scans and in Times and ligature text.
+- Scale bars: frames and box edges are no longer taken for bars, a label is paired with its own bar, and "100 m" on a micrograph is not read as metres.
+- Reference lists are found in many more papers: PNAS, Nature and Science style lists (also with the numbers set apart), run-in and centred headings, lists without a heading, two-column lists with hanging indents and scanned lists.
+- A paper's title is found without the journal's banner, an article label or a DOI line, and a conference abstract no longer takes the DOI of a paper it cites. DOIs ending in ")" keep it, and supplement links give the paper's DOI.
+
 ## 0.3.12 - 2026-12-20
 - Continuous scrolling moves steadily from one page to the next, down and up. (The view snapped to the top of each page that came into sight.)
 - After zooming in, the view stays on the spot you zoomed at. Fit page keeps one zoom when pages differ in size, and a page turned in the single-page view opens at its top.

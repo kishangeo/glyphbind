@@ -284,7 +284,7 @@ pub(crate) fn rewrite_streams(doc: &mut Document, f: impl Fn(Vec<Operation>) -> 
     for id in streams {
         let Ok(s) = doc.get_object(id).and_then(Object::as_stream) else { continue };
         let data = if s.dict.has(b"Filter") { s.decompressed_content().unwrap_or_else(|_| s.content.clone()) } else { s.content.clone() };
-        let Ok(content) = Content::decode(&data) else { continue };
+        let Ok(content) = crate::content::decode(&data) else { continue };
         let (ops, changed) = f(content.operations);
         if !changed {
             continue;

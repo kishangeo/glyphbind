@@ -252,6 +252,7 @@ fn table_rows(doc: &Document, page: u32) -> Vec<Vec<String>> {
             })
             .collect();
         members.sort_by(|a, b| a.bbox[0].total_cmp(&b.bbox[0]));
+        let visible = crate::text::word_gap(&members);
         let mut cur = String::new();
         let mut prev: Option<&Glyph> = None;
         for g in members {
@@ -259,7 +260,7 @@ fn table_rows(doc: &Document, page: u32) -> Vec<Vec<String>> {
                 let gap = g.bbox[0] - p.bbox[2];
                 if gap > g.size * 1.5 {
                     cells.push(std::mem::take(&mut cur));
-                } else if g.starts_word(gap) {
+                } else if g.starts_word(p, gap, visible) {
                     cur.push(' ');
                 }
             }

@@ -1310,11 +1310,9 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         }
         if wide(&mut c[1], "Comment list (.csv)…").clicked() {
-            if let (Some(s), Some(path)) = (&app.session, crate::dialog::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name(format!("{}_comments.csv", actions::stem(app))).save_file()) {
-                app.status_message = match std::fs::write(&path, glyphbind_core::annotations::comments_csv(&s.document)) {
-                    Ok(()) => format!("Saved {}", path.display()),
-                    Err(e) => format!("⚠ {e}"),
-                };
+            if let Some(csv) = app.session.as_ref().map(|s| glyphbind_core::annotations::comments_csv(&s.document)) {
+                let name = format!("{}_comments.csv", actions::stem(app));
+                actions::save_csv(app, &name, &csv);
             }
         }
     });
@@ -1455,7 +1453,7 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
                 let csv = out.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
                 app.spawn_job(&ctx, "Merging form data", move || {
                     let table = glyphbind_core::forms::merge_form_data(&files);
-                    let bytes = if csv { Ok(glyphbind_core::forms::table_csv(&table).into_bytes()) } else { glyphbind_core::office::xlsx_from_sheets(&[("Form data".to_string(), table.clone())]) };
+                    let bytes = if csv { Ok(actions::csv_bytes(&glyphbind_core::forms::table_csv(&table))) } else { glyphbind_core::office::xlsx_from_sheets(&[("Form data".to_string(), table.clone())]) };
                     JobResult::Status(match bytes.map_err(|e| e.to_string()).and_then(|b| std::fs::write(&out, b).map_err(|e| e.to_string())) {
                         Ok(()) => format!("Merged {} form(s) with {} field(s) into {}", table.len() - 1, table[0].len() - 1, out.display()),
                         Err(e) => format!("⚠ {e}"),
@@ -2087,7 +2085,7 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
     section(ui, "Mark");
     click_tool_button(ui, app, ClickTool::Redact, "▢ Mark an area");
     click_tool_button(ui, app, ClickTool::SelectText, "🔡 Select text, then “Mark for redaction”");
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add(egui::TextEdit::singleline(&mut app.search_query).hint_text("Word or phrase").desired_width(150.0));
         if ui.button("Mark every occurrence").on_hover_text("Mark every occurrence").clicked() {
             if let Some(s) = &app.session {
@@ -2640,7 +2638,7 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let root = app.settings.library_root.clone();
     ui.label(RichText::new(root.as_ref().map_or("No folder chosen".to_string(), |r| r.display().to_string())).small());
     let busy = app.lib_progress.is_some();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.add_enabled(!busy, egui::Button::new("📂 Choose folder…")).on_hover_text("The folder whose PDFs (and all subfolders) are indexed").clicked() {
             if let Some(dir) = crate::dialog::FileDialog::new().pick_folder() {
                 app.settings.library_root = Some(dir);
@@ -2667,6 +2665,10 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             app.lib_map = None;
             app.spawn_job(ctx, "Indexing the library", move || {
                 let t = std::time::Instant::now();
+                // A drive that is not plugged in must not empty the saved index.
+                if std::fs::read_dir(&root).is_err() {
+                    return JobResult::Library(prev, format!("⚠ {} cannot be opened (is the drive connected?): the index was left as it is", root.display()));
+                }
                 let before = prev.as_ref().map(|l| l.entries.len());
                 let lib = Library::build(&root, prev, &progress);
                 let msg = match lib.save(&library_file()) {
@@ -2721,6 +2723,7 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     }
 
     section(ui, "Literature map");
+    let mut save_map = None;
     if ui.button("🕸 Map citations").on_hover_text("From the DOIs in each paper's reference list: which of your papers cite which, and what they cite that is not in the folder").clicked() {
         let t = std::time::Instant::now();
         let map = lib.literature_map();
@@ -2761,13 +2764,12 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             });
         }
         if !map.links.is_empty() && ui.button("💾 Save as CSV…").on_hover_text("Every citation (citing file, cited DOI, cited file): open in a spreadsheet or a network program such as Gephi").clicked() {
-            if let Some(path) = crate::dialog::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name("literature-map.csv").save_file() {
-                app.status_message = match std::fs::write(&path, map.csv(lib)) {
-                    Ok(()) => format!("Saved {}", path.display()),
-                    Err(e) => format!("⚠ {e}"),
-                };
-            }
+            save_map = Some(map.csv(lib));
         }
+    }
+
+    if let Some(csv) = save_map {
+        actions::save_csv(app, "literature-map.csv", &csv);
     }
 
     section(ui, "Duplicates");
@@ -2829,9 +2831,24 @@ fn grains_section(ui: &mut Ui, app: &mut GlyphbindApp) {
     reached(app, "grains", &r.header_response);
 }
 
+/// The plot's axes from the four clicked ticks and their typed values, or what is missing.
+pub fn clicked_axes(app: &GlyphbindApp) -> Result<(glyphbind_core::measure::Axis, glyphbind_core::measure::Axis), String> {
+    use glyphbind_core::measure::{parse_number, Axis};
+    let p = &app.digitize_pts;
+    if p.len() < 4 {
+        return Err(format!("{} of 4 ticks clicked", p.len()));
+    }
+    let mut v = [0.0; 4];
+    for (i, name) in ["x1", "x2", "y1", "y2"].iter().enumerate() {
+        v[i] = parse_number(&app.digitize_vals[i]).ok_or_else(|| format!("Type the value of tick {name}"))?;
+    }
+    let x = Axis::new((p[0].0, v[0]), (p[1].0, v[1]), app.digitize_log[0]).map_err(|e| format!("x axis: {e}"))?;
+    let y = Axis::new((p[2].1, v[2]), (p[3].1, v[3]), app.digitize_log[1]).map_err(|e| format!("y axis: {e}"))?;
+    Ok((x, y))
+}
+
 /// Plot digitizer: four axis ticks, then data points, out as CSV.
 fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
-    use glyphbind_core::measure::{digitize_csv, Axis};
     let open = asked(app, "digitize");
     let r = egui::CollapsingHeader::new(RichText::new("📈 Digitize a plot").strong()).id_salt("digitize").open(open).show(ui, |ui| {
         hint(ui, app, "Vector plot (most recent papers): press Read all curves and drag around the data area; the axes are read from the tick numbers. Otherwise type the values of two x-axis ticks and two y-axis ticks, click those four ticks (x1, x2, y1, y2), then click the data points.");
@@ -2847,14 +2864,12 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
         });
         click_tool_button(ui, app, ClickTool::Digitize, "📈 Click ticks and points");
         let n = app.digitize_pts.len();
-        let calibrated = n >= 4 && app.digitize_vals.iter().all(|v| v.trim().parse::<f64>().is_ok());
+        let clicked = clicked_axes(app);
         click_tool_button(ui, app, ClickTool::PlotCurves, "〰 Read all curves (vector plots)");
         if !app.plot_series.is_empty() {
-            let v: Vec<f64> = app.digitize_vals.iter().map(|v| v.trim().parse().unwrap_or(0.0)).collect();
-            let p = &app.digitize_pts;
             // Clicked ticks win; otherwise the axes read from the plot's numbers.
-            let axes = if calibrated { Some((Axis { a: (p[0].0, v[0]), b: (p[1].0, v[1]), log: app.digitize_log[0] }, Axis { a: (p[2].1, v[2]), b: (p[3].1, v[3]), log: app.digitize_log[1] })) } else { app.plot_axes };
-            if !calibrated {
+            let axes = clicked.clone().ok().or(app.plot_axes);
+            if clicked.is_err() {
                 if let Some((x, y)) = axes {
                     ui.label(RichText::new(format!("Axes read from the plot: x {}–{}{}, y {}–{}{}", x.a.1, x.b.1, if x.log { " (log)" } else { "" }, y.a.1, y.b.1, if y.log { " (log)" } else { "" })).small());
                 }
@@ -2874,12 +2889,7 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
                         app.status_message = "Copied the curves as CSV".into();
                     }
                     if ui.button("💾 Save…").clicked() {
-                        if let Some(path) = crate::dialog::FileDialog::new().add_filter("CSV", &["csv"]).set_file_name("plot-data.csv").save_file() {
-                            app.status_message = match std::fs::write(&path, &csv) {
-                                Ok(()) => format!("Saved {}", path.display()),
-                                Err(e) => format!("⚠ {e}"),
-                            };
-                        }
+                        actions::save_csv(app, "plot-data.csv", &csv);
                     }
                     if ui.button("Clear").clicked() {
                         app.plot_series.clear();
@@ -2887,17 +2897,16 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
                 });
             }
         }
-        ui.label(if n < 4 { format!("{n} of 4 ticks clicked") } else { format!("4 ticks, {} data point(s)", n - 4) });
-        let vals: Vec<Option<f64>> = app.digitize_vals.iter().map(|v| v.trim().parse().ok()).collect();
-        let ready = n > 4 && vals.iter().all(Option::is_some);
+        match &clicked {
+            Err(e) if n >= 4 => ui.label(RichText::new(format!("⚠ {e}")).color(theme::danger(ui))),
+            Err(e) => ui.label(e),
+            Ok(_) => ui.label(format!("4 ticks, {} data point(s)", n - 4)),
+        };
         ui.horizontal(|ui| {
-            if ui.add_enabled(ready, egui::Button::new("📋 Copy CSV")).on_hover_text("x,y for every data point").clicked() {
-                let p = &app.digitize_pts;
-                let v: Vec<f64> = vals.iter().map(|v| v.unwrap_or(0.0)).collect();
-                let x = Axis { a: (p[0].0, v[0]), b: (p[1].0, v[1]), log: app.digitize_log[0] };
-                let y = Axis { a: (p[2].1, v[2]), b: (p[3].1, v[3]), log: app.digitize_log[1] };
-                ui.ctx().copy_text(digitize_csv(&x, &y, &p[4..], ("x", "y")));
-                app.status_message = format!("Copied {} point(s) as CSV", p.len() - 4);
+            let copy = ui.add_enabled(n > 4 && clicked.is_ok(), egui::Button::new("📋 Copy CSV")).on_hover_text("x,y for every data point").clicked();
+            if let (true, Ok((x, y))) = (copy, &clicked) {
+                ui.ctx().copy_text(glyphbind_core::measure::digitize_csv(x, y, &app.digitize_pts[4..], ("x", "y")));
+                app.status_message = format!("Copied {} point(s) as CSV", n - 4);
             }
             if ui.add_enabled(n > 0, egui::Button::new("↺ Undo point")).clicked() {
                 app.digitize_pts.pop();
@@ -3025,6 +3034,12 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     grains_section(ui, app);
     digitizer_section(ui, app);
     if app.measurements.is_empty() {
+        let n = app.cleared_measurements.len();
+        if n > 0 && ui.button(format!("↺ Bring back {n} measurement(s)")).on_hover_text("The list as it was before it was cleared").clicked() {
+            app.measurements = std::mem::take(&mut app.cleared_measurements);
+            app.status_message = format!("{n} measurement(s) are back in the list.");
+        }
+        geospatial_section(ui, app);
         return;
     }
     section(ui, "Measurements");
@@ -3038,8 +3053,9 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             (i + 1, m.page, m.area, v, unit, extra)
         })
         .collect();
-    egui::Grid::new("measurements").striped(true).num_columns(4).spacing([10.0, 3.0]).show(ui, |ui| {
-        for h in ["#", "Page", "Value", "Eq. diameter"] {
+    let mut remove = None;
+    egui::Grid::new("measurements").striped(true).num_columns(5).spacing([10.0, 3.0]).show(ui, |ui| {
+        for h in ["#", "Page", "Value", "Eq. diameter", ""] {
             ui.label(RichText::new(h).small().strong());
         }
         ui.end_row();
@@ -3048,6 +3064,9 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.label(p.to_string());
             ui.label(format!("{} {unit}", fmt(*v)));
             ui.label(if *area { format!("{} {}", fmt(*d), unit.trim_end_matches('²')) } else { String::new() }).on_hover_text("Diameter of a circle with the same area");
+            if ui.small_button("✖").on_hover_text(format!("Remove measurement #{n}")).clicked() {
+                remove = Some(n - 1);
+            }
             ui.end_row();
         }
     });
@@ -3061,7 +3080,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         ui.label(RichText::new(format!("{} ({unit}): n = {}, mean {} ± {} (1σ), median {}, range {}–{}", if area { "Areas" } else { "Lengths" }, s.n, fmt(s.mean), fmt(s.sd), fmt(s.median), fmt(s.min), fmt(s.max))).small());
         super::more::histogram(ui, &vals, &unit);
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button("📋 Copy as CSV").on_hover_text("Paste into Excel or Origin").clicked() {
             let mut csv = String::from("number,page,type,value,unit,equivalent_diameter,perimeter\n");
             for ((n, p, area, v, unit, d), m) in rows.iter().zip(&app.measurements) {
@@ -3085,6 +3104,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     (m.page, m.points.clone(), per_pt, unit_len, format!("{} {unit}", fmt(v)))
                 })
                 .collect();
+            let edits = app.edits;
             app.edit(|d| {
                 for (page, pts, per_pt, unit, label) in &items {
                     let user: Vec<(f64, f64)> = pts.iter().filter_map(|p| glyphbind_core::stamp::page_frac_to_user(d, *page, p.0, p.1).ok()).collect();
@@ -3092,17 +3112,24 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 }
                 Ok(format!("Saved {} measurement(s) as comments", items.len()))
             });
-            app.measurements.clear();
+            // Only when they are in the PDF: a failed save must not lose them.
+            if app.edits != edits {
+                app.cleared_measurements = std::mem::take(&mut app.measurements);
+            }
         }
         if ui.button("Undo last").on_hover_text("Remove the last measurement").clicked() {
             app.measurements.pop();
             app.status_message = format!("Measurement #{} removed.", app.measurements.len() + 1);
         }
         if ui.button("Clear").on_hover_text("Remove all measurements").clicked() {
-            app.measurements.clear();
+            app.cleared_measurements = std::mem::take(&mut app.measurements);
             app.status_message = "Measurements cleared.".into();
         }
     });
+    if let Some(i) = remove.filter(|i| *i < app.measurements.len()) {
+        app.measurements.remove(i);
+        app.status_message = format!("Measurement #{} removed.", i + 1);
+    }
     hint(ui, app, "Measurements are shown on the page; 📌 Save as comments puts them in the PDF, or copy them as CSV.");
     geospatial_section(ui, app);
 }
