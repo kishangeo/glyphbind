@@ -5,7 +5,7 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.3.15 - 2026-12-22
 - Android: the app opens again. (Since 0.3.2 every Android version closed at once.) A release now waits until the app has started and been walked through on an Android phone emulator.
 - Text recognition (OCR) is built in, on every system including Android: nothing to install, and nothing leaves the device. On one page from each of 30 papers it found more words than Tesseract (96 % against 94 %), more numbers (84 % against 75 %), and Greek letters, in less time. Tesseract is still used for Russian, Hindi, Arabic and other scripts, on computers where it is installed.
 - Turning sideways and upside-down pages, checking recognised text, Batch OCR, scale bars and grain sizes no longer need Tesseract. On 18 figure pages the built-in reader found 42 scale bars, Tesseract 26.

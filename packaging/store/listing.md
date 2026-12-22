@@ -72,6 +72,10 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.15:
+- Text recognition (OCR) is built in and works offline: nothing to install.
+- Many more scale bars are read from micrographs.
+
 Version 0.3.14:
 - Conference abstract titles no longer run on into the author names.
 
