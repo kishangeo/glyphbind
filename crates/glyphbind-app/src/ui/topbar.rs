@@ -560,7 +560,7 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let resp = ui.add(
             egui::TextEdit::singleline(&mut app.search_query)
-                .hint_text("🔍  Find in document (Ctrl+F)")
+                .hint_text(if super::touch() { "🔍  Find in document" } else { "🔍  Find in document (Ctrl+F)" })
                 .desired_width(240.0),
         );
         if app.focus_search {
