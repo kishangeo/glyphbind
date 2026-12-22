@@ -750,7 +750,13 @@ mod tests {
     /// data bars are): found by OCR, with the bar's length right.
     #[test]
     fn reads_a_label_burned_into_an_image() {
-        let Some(tess) = crate::ocr::find_tesseract() else { return };
+        reads_a_label_burned_into_an_image_with(crate::ocr::built_in());
+        if let Some(tess) = crate::ocr::find_tesseract() {
+            reads_a_label_burned_into_an_image_with(tess);
+        }
+    }
+
+    fn reads_a_label_burned_into_an_image_with(tess: std::path::PathBuf) {
         // Draw the "micrograph" as a page, then turn it into a picture.
         let mut art = crate::pages::blank_document(200.0, 100.0);
         let pid = art.get_pages()[&1];
@@ -783,7 +789,13 @@ mod tests {
     /// (a figure assembled before it was placed): each bar's scale holds in its own panel.
     #[test]
     fn two_panels_in_one_image_get_a_scale_each() {
-        let Some(tess) = crate::ocr::find_tesseract() else { return };
+        two_panels_in_one_image_get_a_scale_each_with(crate::ocr::built_in());
+        if let Some(tess) = crate::ocr::find_tesseract() {
+            two_panels_in_one_image_get_a_scale_each_with(tess);
+        }
+    }
+
+    fn two_panels_in_one_image_get_a_scale_each_with(tess: std::path::PathBuf) {
         let mut art = crate::pages::blank_document(200.0, 200.0);
         let pid = art.get_pages()[&1];
         let panel = |y: i32, bar_x: i32, bar: i32| format!("0.45 g 0 {y} 200 100 re f 0 g 0 {y} 200 40 re f 1 g {bar_x} {} {bar} 5 re f BT /F1 14 Tf 1 g 118 {} Td (50 @m) Tj ET ", y + 14, y + 24);

@@ -61,8 +61,8 @@ fn osd_rotation(tesseract: &Path, png: &[u8]) -> Option<i64> {
     (conf >= 5.0).then_some(rot)
 }
 
-/// Turns pages whose text runs sideways or upside down so it reads upright (Tesseract's
-/// orientation detection). Returns (page, degrees turned) for each page changed.
+/// Turns pages whose text runs sideways or upside down so it reads upright (read both
+/// ways; Tesseract's orientation detection when it is given). Returns (page, degrees turned) for each page changed.
 pub fn auto_rotate(doc: &mut Document, tesseract: &Path) -> Result<Vec<(u32, i64)>> {
     let snap = RenderSnapshot::from_document(doc)?;
     let mut done = Vec::new();
@@ -71,6 +71,13 @@ pub fn auto_rotate(doc: &mut Document, tesseract: &Path) -> Result<Vec<(u32, i64
         // sparse page could come out upside down.
         let img = snap.render_page(p, 300.0 / 72.0)?;
         let luma: Vec<u8> = img.rgba.as_chunks::<4>().0.iter().map(|px| ((px[0] as u32 * 299 + px[1] as u32 * 587 + px[2] as u32 * 114) / 1000) as u8).collect();
+        if crate::ocr::is_built_in(tesseract) {
+            if let Some(r) = crate::reader::orientation(&crate::reader::Picture::from_page(&img))?.filter(|r| *r != 0) {
+                crate::pages::rotate_page(doc, p, r)?;
+                done.push((p, r));
+            }
+            continue;
+        }
         let mut png = Vec::new();
         image::GrayImage::from_raw(img.width, img.height, luma).ok_or_else(|| GlyphbindError::InvalidArgument("Bad page picture".into()))?.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| GlyphbindError::InvalidArgument(e.to_string()))?;
         if let Some(r) = osd_rotation(tesseract, &png).filter(|r| r % 360 != 0) {
@@ -228,14 +235,24 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Tesseract with osd.traineddata"]
     fn sideways_page_is_turned() {
-        let tess = crate::ocr::find_tesseract().unwrap();
+        for turn in [0, 90, 180, 270] {
+            turned_page_reads_upright(crate::ocr::built_in(), turn);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs Tesseract with osd.traineddata"]
+    fn sideways_page_is_turned_by_tesseract() {
+        turned_page_reads_upright(crate::ocr::find_tesseract().unwrap(), 90);
+    }
+
+    fn turned_page_reads_upright(tess: std::path::PathBuf, turn: i64) {
         let mut doc = crate::pages::blank_document(595.0, 842.0);
         let lines: Vec<String> = (0..40).map(|i| format!("Line {i}: the olivine to ringwoodite transformation in shocked chondrites is a pressure indicator.")).collect();
         crate::stamp::add_text_block(&mut doc, 1, 0.08, 0.05, &lines, &crate::stamp::TextStyle { size: 10.0, ..Default::default() }, 18.0).unwrap();
-        crate::pages::rotate_page(&mut doc, 1, 90).unwrap();
+        crate::pages::rotate_page(&mut doc, 1, turn).unwrap();
         let r = auto_rotate(&mut doc, &tess).unwrap();
-        assert_eq!(r.len(), 1, "{r:?}");
+        assert_eq!(r, if turn == 0 { vec![] } else { vec![(1, 360 - turn)] });
     }
 }

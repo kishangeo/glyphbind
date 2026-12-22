@@ -66,6 +66,9 @@ hayro-ccitt = { version = "0.5", default-features = false }
 hayro-jpeg2000 = { version = "0.5", default-features = false, features = ["std", "simd"] }
 rxing = { version = "0.9", default-features = false, features = ["encoders", "decoders", "pdf417", "qrcode", "encoding_rs"] }
 openjp2 = { version = "0.7", default-features = false, features = ["image"] }
+# Text recognition: runs the PP-OCR models (crates/glyphbind-core/assets/ocr), pure Rust.
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
 clap = { version = "4.5", features = ["derive"] }
 
 # Dependencies (RSA key generation, scrypt, image codecs) are very slow unoptimized.

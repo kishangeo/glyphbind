@@ -2407,83 +2407,15 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         });
     }
     section(ui, "Recognize text (OCR)");
-    if app.tesseract.is_none() {
-        app.tesseract = Some(glyphbind_core::ocr::find_tesseract().map(|p| {
-            let langs = glyphbind_core::ocr::tesseract_languages(&p);
-            (p, langs)
-        }));
-    }
-    let Some(Some((path, langs))) = app.tesseract.clone() else {
-        section(ui, "Tesseract not found");
-        hint(ui, app, "Text recognition uses the free Tesseract OCR engine. Install it (Windows builds by UB Mannheim), then press Look again.");
-        ui.hyperlink_to("Tesseract for Windows", "https://github.com/UB-Mannheim/tesseract/wiki");
-        if wide(ui, "Look again").clicked() {
-            app.tesseract = None;
-        }
-        return;
-    };
-    hint(ui, app, &format!("Using {}", path.display()));
+    hint(ui, app, "Built in, nothing to install, and nothing leaves this device. Reads English and other Latin scripts, Greek letters and symbols such as µ, Chinese and Japanese.");
     let needing: Vec<u32> = match &app.session {
         Some(s) => (1..=app.page_count()).filter(|p| glyphbind_core::ocr::needs_ocr(&s.document, *p)).collect(),
         None => vec![],
     };
     ui.label(format!("{} of {} page(s) have no text layer.", needing.len(), app.page_count()));
-    // Languages: tick the ones the pages use; more can be downloaded.
-    use glyphbind_core::ocr::{language_name, LANGUAGES};
-    ui.label(RichText::new("Languages on the pages").strong());
-    let mut chosen: Vec<String> = app.ocr_lang.split('+').map(str::to_string).filter(|l| langs.contains(l)).collect();
-    if chosen.is_empty() {
-        chosen.push(langs.first().cloned().unwrap_or_else(|| "eng".into()));
+    if !cfg!(target_os = "android") {
+        ocr_languages(ui, ctx, app);
     }
-    let mut remove = None;
-    ui.horizontal_wrapped(|ui| {
-        for l in &langs {
-            let mut on = chosen.contains(l);
-            if ui.checkbox(&mut on, language_name(l)).on_hover_text(format!("Tesseract language \"{l}\"")).changed() {
-                if on {
-                    chosen.push(l.clone());
-                } else if chosen.len() > 1 {
-                    chosen.retain(|c| c != l);
-                }
-            }
-            let downloaded = glyphbind_core::ocr::user_tessdata().join(format!("{l}.traineddata")).is_file();
-            if l != "eng" && downloaded && crate::ui::small(ui, "×").on_hover_text(format!("Remove {}", language_name(l))).clicked() {
-                remove = Some(l.clone());
-            }
-        }
-    });
-    // Tesseract leans on the first language: put the others before English.
-    chosen.sort_by_key(|l| (l == "eng", langs.iter().position(|x| x == l)));
-    app.ocr_lang = chosen.join("+");
-    if let Some(l) = remove {
-        app.status_message = match glyphbind_core::ocr::remove_language(&l) {
-            Ok(()) => format!("Removed {}", language_name(&l)),
-            Err(e) => format!("⚠ {e}"),
-        };
-        app.ocr_lang = app.ocr_lang.split('+').filter(|c| *c != l).collect::<Vec<_>>().join("+");
-        app.tesseract = None;
-    }
-    let missing: Vec<(&str, &str)> = LANGUAGES.iter().copied().filter(|(c, _)| !langs.iter().any(|l| l == c)).collect();
-    if !missing.is_empty() {
-        let mut pick = None;
-        egui::ComboBox::from_id_salt("ocr_add_lang").selected_text("⬇ Add a language…").width(ui.available_width() - 10.0).show_ui(ui, |ui| {
-            for (code, name) in &missing {
-                if ui.selectable_label(false, *name).on_hover_text("Downloads 1–5 MB from the Tesseract project (github.com/tesseract-ocr)").clicked() {
-                    pick = Some(code.to_string());
-                }
-            }
-        });
-        if let Some(code) = pick {
-            let tess = path.clone();
-            app.spawn_job(ctx, &format!("Downloading {}", language_name(&code)), move || {
-                JobResult::Languages(match glyphbind_core::ocr::download_language(&tess, &code) {
-                    Ok(()) => format!("Added {} for text recognition", language_name(&code)),
-                    Err(e) => format!("⚠ {e}"),
-                })
-            });
-        }
-    }
-    hint(ui, app, "Tick every language the pages use; papers with German or Russian text need that language for letters such as ä, ß or и.");
     ui.horizontal(|ui| {
         ui.selectable_value(&mut app.ocr_all, true, "Pages without text");
         ui.selectable_value(&mut app.ocr_all, false, "Current page");
@@ -2499,7 +2431,7 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         progress.total.store(pages.len(), std::sync::atomic::Ordering::Relaxed);
         app.ocr_progress = Some(progress.clone());
         app.spawn_job(ctx, "Recognizing text", move || {
-            JobResult::Ocr(glyphbind_core::ocr::recognize_pages(&path, &snapshot, &pages, &lang, &progress.done).map_err(|e| e.to_string()))
+            JobResult::Ocr(glyphbind_core::ocr::engine_for(&lang).and_then(|engine| glyphbind_core::ocr::recognize_pages(&engine, &snapshot, &pages, &lang, &progress.done)).map_err(|e| e.to_string()))
         });
     }
     if let Some(p) = &app.ocr_progress {
@@ -2507,6 +2439,77 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32).text(format!("{done} / {total} pages")));
         ctx.request_repaint_after(std::time::Duration::from_millis(300));
     }
+}
+
+/// Other scripts (Russian, Hindi, Arabic…): read by Tesseract, a separate program, when installed.
+fn ocr_languages(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    use glyphbind_core::ocr::{language_name, BUILT_IN_LANGUAGES, LANGUAGES};
+    egui::CollapsingHeader::new("Russian, Hindi, Arabic and other scripts").id_salt("ocr_languages").show(ui, |ui| {
+        if app.tesseract.is_none() {
+            app.tesseract = Some(glyphbind_core::ocr::find_tesseract().map(|p| {
+                let langs = glyphbind_core::ocr::tesseract_languages(&p);
+                (p, langs)
+            }));
+        }
+        let Some(Some((path, langs))) = app.tesseract.clone() else {
+            hint(ui, app, "These are read by the free Tesseract OCR engine. Install it, then press Look again.");
+            ui.hyperlink_to("Tesseract for Windows", "https://github.com/UB-Mannheim/tesseract/wiki");
+            if wide(ui, "Look again").clicked() {
+                app.tesseract = None;
+            }
+            return;
+        };
+        let extra = |l: &str| !BUILT_IN_LANGUAGES.contains(&l);
+        let mut chosen: Vec<String> = app.ocr_lang.split('+').filter(|l| extra(l) && langs.iter().any(|x| x == l)).map(str::to_string).collect();
+        let mut remove = None;
+        ui.horizontal_wrapped(|ui| {
+            for l in langs.iter().filter(|l| extra(l)) {
+                let mut on = chosen.contains(l);
+                if ui.checkbox(&mut on, language_name(l)).on_hover_text(format!("Tesseract language \"{l}\"")).changed() {
+                    if on {
+                        chosen.push(l.clone());
+                    } else {
+                        chosen.retain(|c| c != l);
+                    }
+                }
+                let downloaded = glyphbind_core::ocr::user_tessdata().join(format!("{l}.traineddata")).is_file();
+                if downloaded && crate::ui::small(ui, "×").on_hover_text(format!("Remove {}", language_name(l))).clicked() {
+                    remove = Some(l.clone());
+                }
+            }
+        });
+        if let Some(l) = remove {
+            app.status_message = match glyphbind_core::ocr::remove_language(&l) {
+                Ok(()) => format!("Removed {}", language_name(&l)),
+                Err(e) => format!("⚠ {e}"),
+            };
+            chosen.retain(|c| *c != l);
+            app.tesseract = None;
+        }
+        // English last: Tesseract leans on the first language.
+        chosen.push("eng".into());
+        app.ocr_lang = chosen.join("+");
+        let missing: Vec<(&str, &str)> = LANGUAGES.iter().copied().filter(|(c, _)| extra(c) && !langs.iter().any(|l| l == c)).collect();
+        if !missing.is_empty() {
+            let mut pick = None;
+            egui::ComboBox::from_id_salt("ocr_add_lang").selected_text("⬇ Add a language…").width(ui.available_width() - 10.0).show_ui(ui, |ui| {
+                for (code, name) in &missing {
+                    if ui.selectable_label(false, *name).on_hover_text("Downloads 1–5 MB from the Tesseract project (github.com/tesseract-ocr)").clicked() {
+                        pick = Some(code.to_string());
+                    }
+                }
+            });
+            if let Some(code) = pick {
+                app.spawn_job(ctx, &format!("Downloading {}", language_name(&code)), move || {
+                    JobResult::Languages(match glyphbind_core::ocr::download_language(&path, &code) {
+                        Ok(()) => format!("Added {} for text recognition", language_name(&code)),
+                        Err(e) => format!("⚠ {e}"),
+                    })
+                });
+            }
+        }
+        hint(ui, app, "Tick a language only for pages written in it: Tesseract then reads them instead of the built-in reader.");
+    });
 }
 
 /// Measuring lengths and areas, calibrated from a scale bar (SEM / BSE images, maps).
@@ -2953,7 +2956,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     }
     if ui
         .add_enabled(searching.is_none(), egui::Button::new("🔍 Find scale bar").min_size(egui::vec2(ui.available_width(), 0.0)))
-        .on_hover_text("Looks for a label such as \"50 µm\" (in the page text, or read from the image with Tesseract) and the bar next to it")
+        .on_hover_text("Looks for a label such as \"50 µm\" (in the page text, or read from the image) and the bar next to it")
         .clicked()
     {
         if let Some(s) = &app.session {
@@ -2962,12 +2965,12 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             let progress = std::sync::Arc::new(glyphbind_core::library::Progress::default());
             app.scale_progress = Some(progress.clone());
             app.spawn_cancellable(ctx, SEARCH, move |stop| {
-                let tess = glyphbind_core::ocr::find_tesseract();
+                let reader = glyphbind_core::ocr::label_reader();
                 let result = match snapshot {
                     Some(s) => Ok(s),
                     None => glyphbind_core::render::RenderSnapshot::from_document(&doc).map(std::sync::Arc::new).map_err(|e| e.to_string()),
                 }
-                .and_then(|snap| glyphbind_core::scalebar::find_scale_bars_watched(&doc, &snap, page, tess.as_deref(), stop, &progress).map_err(|e| e.to_string()));
+                .and_then(|snap| glyphbind_core::scalebar::find_scale_bars_watched(&doc, &snap, page, Some(&reader), stop, &progress).map_err(|e| e.to_string()));
                 JobResult::ScaleBars(page, result)
             });
         }
@@ -4360,16 +4363,16 @@ fn export_raster(ctx: &Context, app: &mut GlyphbindApp, ext: &'static str) {
     });
 }
 
-/// Words Tesseract was unsure of: listed for checking, corrected in the text layer.
+/// Words the reader was unsure of: listed for checking, corrected in the text layer.
 fn ocr_suspects_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new(RichText::new("Check recognised text").strong()).show(ui, |ui| {
-        hint(ui, app, "Reads the pages again and lists the words Tesseract was unsure of. Correct a word and press ✔: the hidden text layer changes, the scan stays as it is.");
+        hint(ui, app, "Reads the pages again and lists the words the reader was unsure of. Correct a word and press ✔: the hidden text layer changes, the scan stays as it is.");
         ui.add(egui::Slider::new(&mut app.suspect_below, 30.0..=95.0).suffix(" %").text("Below confidence"));
         if ui.button("Find doubtful words").clicked() {
-            match (glyphbind_core::ocr::find_tesseract(), app.render.clone(), &app.session) {
-                (None, ..) => app.status_message = "⚠ Tesseract OCR is not installed".into(),
+            match (glyphbind_core::ocr::engine_for(&app.ocr_lang), app.render.clone(), &app.session) {
+                (Err(e), ..) => app.status_message = format!("⚠ {e}"),
                 (_, None, _) | (_, _, None) => app.status_message = "Still preparing the document — try again in a moment.".into(),
-                (Some(tess), Some(snap), Some(s)) => {
+                (Ok(tess), Some(snap), Some(s)) => {
                     let (doc, lang, below) = (s.document.clone(), app.ocr_lang.clone(), app.suspect_below);
                     // ponytail: every page, about 3 s each; a page range can be added if books need it.
                     let pages: Vec<u32> = (1..=app.page_count()).collect();

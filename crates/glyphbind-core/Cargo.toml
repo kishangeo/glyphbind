@@ -54,3 +54,5 @@ pkcs8 = { workspace = true }
 rand_core = { workspace = true }
 p12-keystore = { workspace = true }
 ureq = { workspace = true }
+rten = { workspace = true }
+rten-tensor = { workspace = true }

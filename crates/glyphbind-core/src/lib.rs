@@ -55,6 +55,7 @@ pub mod policy;
 pub mod preflight;
 pub mod production;
 pub mod rasterfile;
+pub mod reader;
 pub mod reference;
 pub mod render;
 pub mod response;

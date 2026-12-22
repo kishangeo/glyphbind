@@ -57,6 +57,10 @@ fn home() -> PathBuf {
 /// Calls into MainActivity (its static methods) on this thread. On failure the reason is kept
 /// for the status bar (`last_error`).
 fn java<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Option<T> {
+    // The tests run on Android as a plain program, without the activity.
+    if cfg!(test) {
+        return failed("no activity".into());
+    }
     let ctx = ndk_context::android_context();
     // SAFETY: both pointers come from android-activity and live as long as the activity.
     let vm = match unsafe { JavaVM::from_raw(ctx.vm().cast()) } {

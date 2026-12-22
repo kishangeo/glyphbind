@@ -16,7 +16,7 @@ fn options(app: &GlyphbindApp, tesseract: bool) -> Options {
         min_px: app.grain_min,
         um_per_px: b.um_per_px.trim().replace(',', ".").parse().ok().filter(|v: &f64| *v > 0.0),
         bottom_rows: None,
-        tesseract: if tesseract { glyphbind_core::ocr::find_tesseract() } else { None },
+        tesseract: tesseract.then(glyphbind_core::ocr::label_reader),
     }
 }
 
@@ -27,7 +27,7 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
     let mut open = true;
     let (mut run, mut preview) = (false, false);
     egui::Window::new("Grain sizes of a folder").open(&mut open).default_width(560.0).default_height(620.0).show(ctx, |ui| {
-        ui.label(RichText::new("Every micrograph in a folder (TIFF, PNG, JPEG, BMP). The scale comes from the microscope's metadata (Zeiss, FEI / Thermo Fisher, Tescan), else from the scale bar (needs Tesseract), else the value below. The data bar at the bottom is left out.").small());
+        ui.label(RichText::new("Every micrograph in a folder (TIFF, PNG, JPEG, BMP). The scale comes from the microscope's metadata (Zeiss, FEI / Thermo Fisher, Tescan), else from the scale bar read from the image, else the value below. The data bar at the bottom is left out.").small());
         ui.horizontal(|ui| {
             if ui.button("📁 Choose folder…").clicked() {
                 if let Some(dir) = crate::dialog::FileDialog::new().set_title("Folder of micrographs").pick_folder() {
