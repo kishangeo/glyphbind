@@ -347,7 +347,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             actions::toggle_read_aloud(app);
         }
         if app.speech.is_some() {
-            if item(ui, has, if app.speech_paused { "▶  Resume reading" } else { "⏸  Pause reading" }, "") {
+            if !cfg!(target_os = "android") && item(ui, has, if app.speech_paused { "▶  Resume reading" } else { "⏸  Pause reading" }, "") {
                 actions::pause_speech(app);
             }
         } else if item(ui, has, "🔊  Read to end of document", "") {
@@ -563,6 +563,13 @@ const PHONE_SEARCH: &str = "phone_search_row";
 
 fn phone_search(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(egui::Id::unique(PHONE_SEARCH))).unwrap_or(false)
+}
+
+/// Closes the phone's search row; false when it was not open.
+pub fn close_phone_search(ctx: &Context) -> bool {
+    let open = super::compact(ctx) && phone_search(ctx);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(PHONE_SEARCH), false));
+    open
 }
 
 /// Phones: what the desktop toolbar has that does not fit on the phone's.

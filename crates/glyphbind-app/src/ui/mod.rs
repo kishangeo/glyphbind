@@ -364,6 +364,29 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
     }
 }
 
+/// Back on a phone: closes the topmost thing open. False when there was nothing to close.
+pub fn back(ctx: &Context, app: &mut GlyphbindApp) -> bool {
+    use crate::state::ClickTool;
+    if egui::Popup::is_any_open(ctx) {
+        egui::Popup::close_all(ctx);
+    } else if app.palette.take().is_some() || app.pending.take().is_some() || app.web_url.take().is_some() || app.presenting.take().is_some() {
+    } else if app.show_about || app.show_shortcuts || app.show_customize {
+        (app.show_about, app.show_shortcuts, app.show_customize) = (false, false, false);
+    } else if let Some(field) = ctx.memory(|m| m.focused()) {
+        ctx.memory_mut(|m| m.surrender_focus(field));
+    } else if topbar::close_phone_search(ctx) {
+    } else if app.click_tool != ClickTool::None {
+        app.click_tool = ClickTool::None;
+    } else if sidebar::phone_pages(ctx) {
+        sidebar::set_phone_pages(ctx, false);
+    } else if app.tool != Tool::View {
+        app.tool = Tool::View;
+    } else {
+        return false;
+    }
+    true
+}
+
 pub fn statusbar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     egui::Panel::bottom("status_bar").exact_size(26.0).show(root, |ui| {
         ui.horizontal_centered(|ui| {

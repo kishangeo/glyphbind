@@ -37,7 +37,8 @@ jobs:
           export CC_x86_64_linux_android="$B/x86_64-linux-android26-clang" CXX_x86_64_linux_android="$B/x86_64-linux-android26-clang++" AR_x86_64_linux_android="$B/llvm-ar"
           export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$B/x86_64-linux-android26-clang"
           mkdir tests-bin
-          cargo test --no-run --target x86_64-linux-android -p glyphbind-core -p glyphbind-app --lib --message-format=json-render-diagnostics > build.json
+          cargo test --no-run --target x86_64-linux-android -p glyphbind-core --lib --message-format=json-render-diagnostics > build.json
+          cargo test --no-run --target x86_64-linux-android -p glyphbind-app --lib --features eframe/android-native-activity --message-format=json-render-diagnostics >> build.json
           for t in glyphbind_core glyphbind_app; do
             f=$(grep '"profile":{[^}]*"test":true' build.json | grep -o "\"executable\":\"[^\"]*/$t-[^\"]*\"" | head -1 | cut -d'"' -f4)
             "$B/llvm-strip" "$f" -o "tests-bin/$t"
@@ -95,6 +96,7 @@ jobs:
           arch: x86_64
           profile: ${{ matrix.device }}
           disable-animations: true
+          ram-size: 4096M
           script: sh packaging/android/screens.sh apk/Glyphbind-emulator.apk shots "${{ matrix.open_at }}" "${{ github.event.inputs.taps }}"
       - uses: actions/upload-artifact@v4
         if: always()

@@ -2617,3 +2617,41 @@ fn a_finger_scrolls_the_page() {
     }
     crate::ui::TOUCH_TEST.set(false);
 }
+
+/// Android's Back closes one thing at a time, then leaves the app.
+#[test]
+fn back_closes_what_is_open() {
+    let mut h = Harness::new();
+    h.open_blank("back.pdf", &[(595.0, 842.0); 2]);
+    h.frames(30);
+    h.app.tool = crate::state::Tool::Measure;
+    h.app.click_tool = crate::state::ClickTool::Note;
+    h.app.show_about = true;
+    h.frame();
+    let ctx = h.ctx.clone();
+    assert!(crate::ui::back(&ctx, &mut h.app) && !h.app.show_about);
+    assert!(crate::ui::back(&ctx, &mut h.app) && h.app.click_tool == crate::state::ClickTool::None && h.app.tool == crate::state::Tool::Measure);
+    assert!(crate::ui::back(&ctx, &mut h.app) && h.app.tool == crate::state::Tool::View);
+    assert!(!crate::ui::back(&ctx, &mut h.app), "nothing left: the app may leave");
+}
+
+/// Two fingers moving apart make the page larger.
+#[test]
+fn pinching_zooms_the_page() {
+    crate::ui::TOUCH_TEST.set(true);
+    let mut h = Harness::new();
+    h.open_blank("pinch.pdf", &[(595.0, 842.0); 2]);
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    h.frames(30);
+    let before = h.app.zoom;
+    let c = h.app.page_rect.unwrap().1.center();
+    let touch = |id, phase, dx: f32| Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(id), phase, pos: c + egui::vec2(dx, 0.0), force: None };
+    use egui::TouchPhase::*;
+    h.frame_with(vec![Event::PointerMoved(c), touch(1, Start, -40.0), touch(2, Start, 40.0)], Modifiers::NONE);
+    for k in 1..10 {
+        let d = 40.0 + 8.0 * k as f32;
+        h.frame_with(vec![touch(1, Move, -d), touch(2, Move, d)], Modifiers::NONE);
+    }
+    crate::ui::TOUCH_TEST.set(false);
+    assert!(h.app.zoom > before * 1.5, "zoom {before} -> {}", h.app.zoom);
+}

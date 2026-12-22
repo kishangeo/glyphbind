@@ -35,6 +35,12 @@ pub(crate) fn startup_mark(what: &str) {
 }
 
 impl eframe::App for GlyphbindApp {
+    /// Android: what the on-screen keyboard typed.
+    #[cfg(target_os = "android")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        raw.events.extend(android::typed());
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -129,8 +135,10 @@ impl GlyphbindApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
-        // Autosave: copy unsaved edits for crash recovery every couple of minutes.
-        if self.is_dirty() && self.edits != self.autosaved_edits && self.last_autosave.elapsed() >= recovery::INTERVAL {
+        // Autosave: copy unsaved edits for crash recovery every couple of minutes; on a phone also
+        // at once when another app comes to the front (Android may close this one).
+        let wait = if ui::touch() && !ctx.input(|i| i.focused) { std::time::Duration::ZERO } else { recovery::INTERVAL };
+        if self.is_dirty() && self.edits != self.autosaved_edits && self.last_autosave.elapsed() >= wait {
             let doc = self.take_copy();
             if let (Some(doc), Some(s)) = (doc, &self.session) {
                 recovery::write(doc, s);
@@ -142,7 +150,7 @@ impl GlyphbindApp {
             ctx.request_repaint_after(recovery::INTERVAL);
         }
         // Forget the speech process once it has finished reading.
-        if self.speech.as_mut().is_some_and(|c| !matches!(c.try_wait(), Ok(None))) {
+        if self.speech.as_mut().is_some_and(|c| c.done()) {
             self.speech = None;
         }
 
@@ -210,6 +218,11 @@ impl GlyphbindApp {
         ui::grains::window(ctx, self);
         ui::compare::window(ctx, self);
         ui::more::latex_window(ctx, self);
+        // The Back button or gesture closes what is open; with nothing open it leaves the app.
+        if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) && ui::touch() && !ui::back(ctx, self) {
+            #[cfg(target_os = "android")]
+            android::leave();
+        }
         #[cfg(target_os = "android")]
         android::tick(ctx, self);
     }
@@ -229,7 +242,8 @@ pub fn set_system_bars(f: Box<SystemBarsFn>) {
 fn system_bar_gaps(ctx: &egui::Context) -> (f32, f32) {
     let ppp = ctx.pixels_per_point();
     match SYSTEM_BARS.get().and_then(|f| f()) {
-        Some((t, b)) => ((t / ppp).clamp(0.0, 120.0), (b / ppp).clamp(0.0, 120.0)),
+        // At the bottom also the on-screen keyboard, about half the screen.
+        Some((t, b)) => ((t / ppp).clamp(0.0, 120.0), (b / ppp).clamp(0.0, 600.0)),
         // Android before the content rectangle is known: about a status bar's height.
         None if cfg!(target_os = "android") => (30.0, 0.0),
         None => (0.0, 0.0),

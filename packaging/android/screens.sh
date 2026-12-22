@@ -11,12 +11,12 @@ OUT=$2
 OPEN_AT=$3
 TAPS=${4:-}
 PKG=in.kishantiwari.glyphbind
-SAMPLE=Glyphbind-User-Manual.pdf
+SAMPLE=scan.pdf
 mkdir -p "$OUT"
 adb wait-for-device
 adb install -r "$APK"
 adb shell mkdir -p /sdcard/Download
-adb push docs/USER_MANUAL.pdf "/sdcard/Download/$SAMPLE"
+adb push packaging/android/scan.pdf "/sdcard/Download/$SAMPLE"
 adb shell wm size > "$OUT/screen-size.txt"
 adb shell wm density >> "$OUT/screen-size.txt"
 shot() {
@@ -82,6 +82,8 @@ fi
 
 # Is Glyphbind offered for PDFs ("Open with")?
 adb shell cmd package query-activities --brief -a android.intent.action.VIEW -t application/pdf > "$OUT/pdf-handlers.txt" 2>&1 || true
+# The walk through every tool, on the phone.
+case "$(adb shell wm size)" in *1080x2400*) sh packaging/android/walk.sh "$OUT" || exit 1 ;; esac
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
 adb logcat -d --pid="$PID" > "$OUT/log.txt" 2>/dev/null || true
 adb logcat -d -s AndroidRuntime:E ActivityManager:W > "$OUT/system-log.txt" 2>/dev/null || true

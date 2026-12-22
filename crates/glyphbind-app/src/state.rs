@@ -700,7 +700,7 @@ pub struct GlyphbindApp {
     /// Saved between sessions (theme, author, recent files, positions).
     pub settings: crate::settings::Settings,
     pub ocr_all: bool,
-    pub speech: Option<std::process::Child>,
+    pub speech: Option<crate::actions::Speech>,
     pub speech_paused: bool,
     pub image_sel: Option<(u32, usize, [f64; 4])>,
     pub poly_points: Vec<(f64, f64)>,
