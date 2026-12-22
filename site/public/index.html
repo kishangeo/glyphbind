@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.15",
+    "softwareVersion": "0.3.16",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.3.15</a>
+        <a href="#new">New in 0.3.16</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.15, 22 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.3.16, 22 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -178,14 +178,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.3.15</h2>
-      <p class="section-lead reveal">Text recognition is built in on every system, and Glyphbind for Android opens and works again.</p>
+      <h2 class="reveal">New in 0.3.16</h2>
+      <p class="section-lead reveal">Nothing else to install: text recognition for every supported script, and spelling, come with Glyphbind on Windows, macOS, Linux and Android.</p>
       <ul class="news reveal">
-        <li><strong>OCR built in</strong><span>Scans become searchable offline, with nothing to install, Greek letters and µ included.</span></li>
-        <li><strong>Android works again</strong><span>Versions 0.3.2 to 0.3.14 closed at once on Android. This one opens, with OCR, the on-screen keyboard and Back.</span></li>
-        <li><strong>More scale bars</strong><span>The built-in reader found 42 bars on 18 figure pages where Tesseract found 26.</span></li>
-        <li><strong>Redaction on scans</strong><span>New in 0.3.13: redacting or replacing a word on a scanned page removes only that word; the rest of the page stays.</span></li>
-        <li><strong>More reference lists</strong><span>New in 0.3.13: citations link to their entries in many more papers.</span></li>
+        <li><strong>Eight more scripts and languages</strong><span>OCR of Russian, Ukrainian, Greek, Hindi, Bengali, Arabic, Persian and Korean, offline, on phones too.</span></li>
+        <li><strong>More accurate OCR</strong><span>A larger model on computers: 95.5 % of the words and 83 % of the numbers on 30 scanned pages, against 94 % and 78 % before.</span></li>
+        <li><strong>Undo after saving</strong><span>Saving a file no longer empties Undo.</span></li>
+        <li><strong>Mac and Linux</strong><span>Double-clicked PDFs open on the Mac, the Linux packages bring what they need, and English spelling is built in.</span></li>
+        <li><strong>Android works again</strong><span>New in 0.3.15: versions 0.3.2 to 0.3.14 closed at once on Android.</span></li>
       </ul>
     </section>
 
@@ -513,7 +513,23 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.15 <span class="tag">Latest</span></h3><time datetime="2026-12-22">22 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.15">Downloads for 0.3.15</a></header>
+        <header><h3>0.3.16 <span class="tag">Latest</span></h3><time datetime="2026-12-22">22 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.16">Downloads for 0.3.16</a></header>
+        <ul>
+          <li>OCR of Russian, Ukrainian, Greek, Hindi, Bengali, Arabic, Persian and Korean needs nothing installed or downloaded any more: Tesseract and these languages come with Glyphbind, on every system, now including Android.</li>
+          <li>Hindi OCR reads the digit 1. (Tesseract's Hindi file leaves it out: 1911 became 9.) Korean OCR reads whole pages, and its words can be searched. (Tesseract took pages for vertical writing and put a space after every syllable.)</li>
+          <li>Spelling works on macOS, Linux and Android without installing anything: the checker and British and American English come with Glyphbind. Other installed Hunspell dictionaries are used too.</li>
+          <li>Saving keeps the undo steps. (A second after each save the file was read in again as "changed on disk", and Undo was empty.)</li>
+          <li>macOS: a PDF opened from the Finder (double-click, Open With, dropped on the Dock icon) is shown. (Glyphbind started without it.) glyphbind:// links work too.</li>
+          <li>macOS and Linux: installed fonts are found, for embedding missing fonts; Liberation, Arimo and Nimbus fonts stand in for Arial, Times New Roman and Courier New.</li>
+          <li>Office files become PDFs with LibreOffice where Microsoft Office is not installed, on every system.</li>
+          <li>macOS: Chrome or Edge is found for saving web pages as PDF; shortcuts are shown with ⌘.</li>
+          <li>Linux: the .deb brings every library it needs, and the AppImage carries the one that some desktops lack. (Glyphbind stopped at its start without libxkbcommon-x11.) When no file window can be shown, or printing or reading aloud needs a package, Glyphbind says which.</li>
+          <li>Text recognition on computers uses the larger PP-OCRv6 model: on 30 scanned pages it read 95.5 % of the words and 83 % of the numbers right (94 % and 78 % before). Android keeps the small, fast one.</li>
+          <li>Scanner commands are shown on Windows only, where they work.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.15</h3><time datetime="2026-12-22">22 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.15">Downloads for 0.3.15</a></header>
         <ul>
           <li>Android: the app opens again. (Since 0.3.2 every Android version closed at once.) A release now waits until the app has started and been walked through on an Android phone emulator.</li>
           <li>Text recognition (OCR) is built in, on every system including Android: nothing to install, and nothing leaves the device. On one page from each of 30 papers it found more words than Tesseract (96 % against 94 %), more numbers (84 % against 75 %), and Greek letters, in less time. Tesseract is still used for Russian, Hindi, Arabic and other scripts, on computers where it is installed.</li>

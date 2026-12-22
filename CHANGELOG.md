@@ -5,7 +5,7 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.3.16 - 2026-12-22
 - OCR of Russian, Ukrainian, Greek, Hindi, Bengali, Arabic, Persian and Korean needs nothing installed or downloaded any more: Tesseract and these languages come with Glyphbind, on every system, now including Android.
 - Hindi OCR reads the digit 1. (Tesseract's Hindi file leaves it out: 1911 became 9.) Korean OCR reads whole pages, and its words can be searched. (Tesseract took pages for vertical writing and put a space after every syllable.)
 - Spelling works on macOS, Linux and Android without installing anything: the checker and British and American English come with Glyphbind. Other installed Hunspell dictionaries are used too.
