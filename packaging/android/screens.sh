@@ -118,7 +118,9 @@ case "$(adb shell wm size)" in *1080x2400*)
   D=$(adb shell wm density | tail -1 | grep -o '[0-9]*' | tail -1)
   at() { adb shell input tap $(($1 * D / 160)) $(($2 * D / 160)); sleep "${3:-3}"; }
   at 371 863; at 188 670 4; shot 71-ocr-panel
-  at 100 728; shot 72-other-scripts ;;
+  # The sheet pulled up, so that everything in it is in sight.
+  adb shell input swipe $((206 * D / 160)) $((452 * D / 160)) $((206 * D / 160)) $((160 * D / 160)) 600; sleep 3; shot 72-sheet-up
+  at 100 410; shot 73-other-scripts ;;
 esac
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
 adb logcat -d --pid="$PID" > "$OUT/log.txt" 2>/dev/null || true
