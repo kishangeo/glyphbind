@@ -5,8 +5,10 @@ mod actions;
 #[cfg(feature = "demo")]
 mod demo;
 mod dialog;
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "android")]
-mod android;
+pub mod android;
 mod manual;
 mod openwith;
 mod print;
@@ -224,6 +226,10 @@ impl GlyphbindApp {
             #[cfg(target_os = "android")]
             android::leave();
         }
+        #[cfg(target_os = "linux")]
+        if dialog::missing() {
+            self.status_message = "⚠ No file window could be shown: install zenity or xdg-desktop-portal with your package manager.".into();
+        }
         #[cfg(target_os = "android")]
         android::tick(ctx, self);
     }
@@ -255,6 +261,17 @@ fn system_bar_gaps(ctx: &egui::Context) -> (f32, f32) {
 /// open, else opens a window with the files on the command line.
 pub fn desktop_main() -> eframe::Result<()> {
     startup_mark("main");
+    // An app started from the Finder sees only the system's own programs: add where Homebrew and
+    // MacPorts put Tesseract, Hunspell and the rest.
+    #[cfg(target_os = "macos")]
+    macos::listen_for_files();
+    #[cfg(target_os = "macos")]
+    if let Some(path) = std::env::var_os("PATH") {
+        let more = ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"].map(std::path::PathBuf::from);
+        if let Ok(all) = std::env::join_paths(std::env::split_paths(&path).chain(more)) {
+            std::env::set_var("PATH", all);
+        }
+    }
     // One window: the first launch takes the lock at once; while another window holds it,
     // this launch hands its request to that window and stops.
     if !texsync::claim() {

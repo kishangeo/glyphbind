@@ -100,6 +100,15 @@ pub fn attach(ctx: egui::Context) {
     let _ = CTX.set(ctx);
 }
 
+/// Opens `pdf` in this window's next frame, at `page` (0 = where it was left).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn enqueue(pdf: &Path, page: u32) {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(format!("{}\n{PAGE_REQUEST}\n{page}\n", pdf.display()));
+    if let Some(ctx) = CTX.get() {
+        ctx.request_repaint();
+    }
+}
+
 /// Brings this process's window forward (also from minimized), from any thread.
 fn raise_own_window() {
     #[cfg(windows)]

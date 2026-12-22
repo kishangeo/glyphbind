@@ -37,11 +37,14 @@ jobs:
       - name: Build
         # glyphbind.exe is the small launcher: the command line runs inside glyphbind-app.exe.
         run: cargo build --release --locked --target $env:TARGET -p glyphbind-app -p glyphbind-cli --features glyphbind-cli/launcher
+      - uses: ./.github/actions/tesseract
+        with:
+          target: windows-${{ matrix.arch }}
       - name: MSIX with the Store identity
         shell: pwsh
         run: |
           ./packaging/msix/build-msix.ps1 -Exe "target/$env:TARGET/release/glyphbind-app.exe" -Cli "target/$env:TARGET/release/glyphbind.exe" `
-            -Arch ${{ matrix.arch }} -IdentityName $env:IDN -Publisher $env:PUB -PublisherDisplayName $env:PUBD
+            -Tesseract "dist/tesseract-windows-${{ matrix.arch }}" -Arch ${{ matrix.arch }} -IdentityName $env:IDN -Publisher $env:PUB -PublisherDisplayName $env:PUBD
       - name: Windows App Certification Kit (x64, when the runner has it)
         if: matrix.arch == 'x64'
         continue-on-error: true

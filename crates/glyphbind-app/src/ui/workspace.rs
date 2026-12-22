@@ -83,8 +83,8 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.add_space(if narrow { 18.0 } else { 30.0 });
             // Narrow screens: one column, as wide as the screen allows.
             let width = if narrow { (ui.available_width() - 24.0).max(240.0) } else { 3.0 * 210.0 + 2.0 * 16.0 };
-            let open_hint = if cfg!(target_os = "android") { "From your phone's storage" } else { "Ctrl+O, or drop a file here" };
-            let cards = [("📂", "Open a PDF", open_hint, Pending::Open), ("🗐", "Combine files", "Merge several PDFs into one", Pending::Merge), ("📄", "New blank PDF", "Start from an empty page", Pending::New)];
+            let open_hint = if cfg!(target_os = "android") { "From your phone's storage".into() } else { super::keys("Ctrl+O, or drop a file here") };
+            let cards = [("📂", "Open a PDF", &*open_hint, Pending::Open), ("🗐", "Combine files", "Merge several PDFs into one", Pending::Merge), ("📄", "New blank PDF", "Start from an empty page", Pending::New)];
             if narrow {
                 for (icon, title, sub, p) in cards {
                     if card_sized(ui, app, icon, title, sub, vec2(width, 118.0)) {

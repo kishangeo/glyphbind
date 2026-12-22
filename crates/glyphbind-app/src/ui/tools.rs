@@ -210,7 +210,7 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
             app.edit(|d| pages::insert_blank_page(d, cur, w, h).map(|_| format!("Inserted a blank page after page {cur}")));
         }
     });
-    if !cfg!(target_os = "android") && wide(ui, "📠 Insert a page from the scanner…").clicked() {
+    if cfg!(windows) && wide(ui, "📠 Insert a page from the scanner…").clicked() {
         app.status_message = "Waiting for the scanner…".into();
         *insert_scan = true;
     }
@@ -751,7 +751,7 @@ fn transitions_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             if ui.button("Remove").clicked() {
                 app.edit(|d| set_transition(d, &pages, None).map(|n| format!("Transitions removed from {n} page(s)")));
             }
-            if ui.button("🖵 Full screen").on_hover_text("Ctrl+L; Esc to leave").clicked() {
+            if ui.button("🖵 Full screen").on_hover_text(crate::ui::keys("Ctrl+L; Esc to leave")).clicked() {
                 super::present::enter(ui.ctx(), app);
             }
         });
@@ -1194,10 +1194,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
     let r = egui::CollapsingHeader::new(RichText::new("✉ Response to reviewers").strong()).id_salt("response_letter").open(asked(app, "response_letter")).show(ui, |ui| response_letter(ui, app));
     reached(app, "response_letter", &r.header_response);
     let open = std::mem::take(&mut app.spell_open).then_some(true);
-    // (Android gives apps no dictionary to check whole texts with.)
-    if !cfg!(target_os = "android") {
-        egui::CollapsingHeader::new(RichText::new("✓ Spelling").strong()).open(open).show(ui, |ui| spelling(ui, app));
-    }
+    egui::CollapsingHeader::new(RichText::new("✓ Spelling").strong()).open(open).show(ui, |ui| spelling(ui, app));
     section(ui, "Text");
     ui.columns(2, |c| {
         click_tool_button(&mut c[0], app, ClickTool::Highlight, "🖊 Highlight");
@@ -2359,8 +2356,8 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         let page = app.selected_page;
         super::more::preview_button(ui, app, "find the sheet", move |d| glyphbind_core::perspective::correct_page(d, page, None, 200.0).map(|_| ()));
     });
-    // (Scanners are driven through Windows; Android has no scanner service for apps.)
-    if !cfg!(target_os = "android") {
+    // (Scanners are driven through Windows.)
+    if cfg!(windows) {
         section(ui, "Scan");
         ui.columns(2, |c| {
             if wide(&mut c[0], "📠 New from scanner").clicked() {
@@ -2415,15 +2412,13 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 /// Makes scanned pages searchable: what most people open this panel for, so it comes first.
 fn recognize(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     section(ui, "Recognize text (OCR)");
-    hint(ui, app, "Built in, nothing to install, and nothing leaves this device. Reads English and other Latin scripts, Greek letters and symbols such as µ, Chinese and Japanese.");
+    hint(ui, app, "Built in, nothing to install, and nothing leaves this device. Reads English and other Latin scripts, Greek letters and symbols such as µ, Chinese and Japanese; more scripts below.");
     let needing: Vec<u32> = match &app.session {
         Some(s) => (1..=app.page_count()).filter(|p| glyphbind_core::ocr::needs_ocr(&s.document, *p)).collect(),
         None => vec![],
     };
     ui.label(format!("{} of {} page(s) have no text layer.", needing.len(), app.page_count()));
-    if !cfg!(target_os = "android") {
-        ocr_languages(ui, ctx, app);
-    }
+    ocr_languages(ui, app);
     crate::ui::row(ui, |ui| {
         ui.selectable_value(&mut app.ocr_all, true, "Pages without text");
         ui.selectable_value(&mut app.ocr_all, false, "Current page");
@@ -2449,74 +2444,33 @@ fn recognize(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     }
 }
 
-/// Other scripts (Russian, Hindi, Arabic…): read by Tesseract, a separate program, when installed.
-fn ocr_languages(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
-    use glyphbind_core::ocr::{language_name, BUILT_IN_LANGUAGES, LANGUAGES};
+/// Other scripts (Russian, Hindi, Arabic…): read by the Tesseract that comes with Glyphbind.
+fn ocr_languages(ui: &mut Ui, app: &mut GlyphbindApp) {
+    use glyphbind_core::ocr::{language_name, BUILT_IN_LANGUAGES};
     egui::CollapsingHeader::new("Russian, Hindi, Arabic and other scripts").id_salt("ocr_languages").show(ui, |ui| {
-        if app.tesseract.is_none() {
-            app.tesseract = Some(glyphbind_core::ocr::find_tesseract().map(|p| {
-                let langs = glyphbind_core::ocr::tesseract_languages(&p);
-                (p, langs)
-            }));
-        }
-        let Some(Some((path, langs))) = app.tesseract.clone() else {
-            hint(ui, app, "These are read by the free Tesseract OCR engine. Install it, then press Look again.");
-            ui.hyperlink_to("Tesseract for Windows", "https://github.com/UB-Mannheim/tesseract/wiki");
-            if wide(ui, "Look again").clicked() {
-                app.tesseract = None;
-            }
+        let langs = app.tesseract.get_or_insert_with(|| glyphbind_core::ocr::find_tesseract().map(|p| glyphbind_core::ocr::tesseract_languages(&p))).clone();
+        let Some(langs) = langs else {
+            hint(ui, app, "The part that reads these is missing from this copy of Glyphbind. Install Glyphbind again.");
             return;
         };
         let extra = |l: &str| !BUILT_IN_LANGUAGES.contains(&l);
         let mut chosen: Vec<String> = app.ocr_lang.split('+').filter(|l| extra(l) && langs.iter().any(|x| x == l)).map(str::to_string).collect();
-        let mut remove = None;
         ui.horizontal_wrapped(|ui| {
             for l in langs.iter().filter(|l| extra(l)) {
                 let mut on = chosen.contains(l);
-                if ui.checkbox(&mut on, language_name(l)).on_hover_text(format!("Tesseract language \"{l}\"")).changed() {
+                if ui.checkbox(&mut on, language_name(l)).changed() {
                     if on {
                         chosen.push(l.clone());
                     } else {
                         chosen.retain(|c| c != l);
                     }
                 }
-                let downloaded = glyphbind_core::ocr::user_tessdata().join(format!("{l}.traineddata")).is_file();
-                if downloaded && crate::ui::small(ui, "×").on_hover_text(format!("Remove {}", language_name(l))).clicked() {
-                    remove = Some(l.clone());
-                }
             }
         });
-        if let Some(l) = remove {
-            app.status_message = match glyphbind_core::ocr::remove_language(&l) {
-                Ok(()) => format!("Removed {}", language_name(&l)),
-                Err(e) => format!("⚠ {e}"),
-            };
-            chosen.retain(|c| *c != l);
-            app.tesseract = None;
-        }
         // English last: Tesseract leans on the first language.
         chosen.push("eng".into());
         app.ocr_lang = chosen.join("+");
-        let missing: Vec<(&str, &str)> = LANGUAGES.iter().copied().filter(|(c, _)| extra(c) && !langs.iter().any(|l| l == c)).collect();
-        if !missing.is_empty() {
-            let mut pick = None;
-            egui::ComboBox::from_id_salt("ocr_add_lang").selected_text("⬇ Add a language…").width(ui.available_width() - 10.0).show_ui(ui, |ui| {
-                for (code, name) in &missing {
-                    if ui.selectable_label(false, *name).on_hover_text("Downloads 1–5 MB from the Tesseract project (github.com/tesseract-ocr)").clicked() {
-                        pick = Some(code.to_string());
-                    }
-                }
-            });
-            if let Some(code) = pick {
-                app.spawn_job(ctx, &format!("Downloading {}", language_name(&code)), move || {
-                    JobResult::Languages(match glyphbind_core::ocr::download_language(&path, &code) {
-                        Ok(()) => format!("Added {} for text recognition", language_name(&code)),
-                        Err(e) => format!("⚠ {e}"),
-                    })
-                });
-            }
-        }
-        hint(ui, app, "Tick a language only for pages written in it: Tesseract then reads them instead of the built-in reader.");
+        hint(ui, app, "Tick a language only for pages written in it: Tesseract, which comes with Glyphbind, then reads them instead of the built-in reader.");
     });
 }
 
@@ -2609,7 +2563,7 @@ fn reference_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 actions::rename_current(app, &name);
             }
         }
-        if ui.button("📝 Fill document properties").on_hover_text("Sets Title, Author, Subject (the citation) and Keywords (the DOI); undo with Ctrl+Z").clicked() {
+        if ui.button("📝 Fill document properties").on_hover_text(crate::ui::keys("Sets Title, Author, Subject (the citation) and Keywords (the DOI); undo with Ctrl+Z")).clicked() {
             let mut meta = app.editable_meta.clone();
             meta.title = w.title.clone();
             meta.author = w.authors.iter().map(|(f, g)| if g.is_empty() { f.clone() } else { format!("{g} {f}") }).collect::<Vec<_>>().join("; ");
@@ -4231,7 +4185,7 @@ fn read_digital_id(app: &mut GlyphbindApp, path: &std::path::Path) -> Result<(),
 }
 
 /// Spelling check: comments, form fields and (optionally) the page text, with the
-/// Windows spelling dictionaries.
+/// Windows spelling dictionaries or Glyphbind's own.
 fn spelling(ui: &mut Ui, app: &mut GlyphbindApp) {
     use glyphbind_core::spell::{self, Place};
     if app.spell_lang.is_empty() {

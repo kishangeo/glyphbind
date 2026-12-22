@@ -62,19 +62,44 @@ fn err(e: impl std::fmt::Display) -> GlyphbindError {
     GlyphbindError::InvalidArgument(format!("Text recognition failed: {e}"))
 }
 
-fn models() -> Result<&'static Models> {
-    static MODELS: OnceLock<std::result::Result<Models, String>> = OnceLock::new();
-    MODELS
-        .get_or_init(|| {
-            let load = |b: &'static [u8]| Model::load_static_slice(b).map_err(|e| e.to_string());
-            // Class 0 is "nothing"; after the listed characters comes the space.
-            let mut chars = vec![""];
-            chars.extend(include_str!("../assets/ocr/characters.txt").split('\n').map(|c| c.trim_end_matches('\r')));
-            chars.push(" ");
-            Ok(Models { det: load(include_bytes!("../assets/ocr/det.onnx"))?, rec: load(include_bytes!("../assets/ocr/rec.onnx"))?, chars })
-        })
-        .as_ref()
-        .map_err(err)
+/// The models for whole pages, or for the labels in pictures (scale bars).
+///
+/// Computers read pages with the larger model: on 30 scanned pages it got 95.5 % of the words and
+/// 83 % of the numbers right, the tiny one 94 % and 78 %, in 3 s a page instead of 1. On scale
+/// bars the tiny one is the better reader (the larger one lost two bars of 42). Phones do
+/// everything with the tiny one (4 MB instead of 21).
+fn models(pages: bool) -> Result<&'static Models> {
+    type Loaded = OnceLock<std::result::Result<Models, String>>;
+    static LABELS: Loaded = OnceLock::new();
+    #[cfg(not(target_os = "android"))]
+    if pages {
+        static PAGES: Loaded = OnceLock::new();
+        return load(&PAGES, include_bytes!("../assets/ocr/rec-large.onnx"), include_str!("../assets/ocr/characters-large.txt"));
+    }
+    let _ = pages;
+    load(&LABELS, include_bytes!("../assets/ocr/rec.onnx"), include_str!("../assets/ocr/characters.txt"))
+}
+
+/// The models that read pages and labels here, by the characters they know.
+pub fn model_names() -> Result<[String; 2]> {
+    let name = |m: &Models| match m.chars.len() {
+        n if n > 10_000 => format!("PP-OCRv6 small ({n} characters)"),
+        n => format!("PP-OCRv6 tiny ({n} characters)"),
+    };
+    Ok([name(models(true)?), name(models(false)?)])
+}
+
+fn load(slot: &'static OnceLock<std::result::Result<Models, String>>, rec: &'static [u8], characters: &'static str) -> Result<&'static Models> {
+    slot.get_or_init(|| {
+        let load = |b: &'static [u8]| Model::load_static_slice(b).map_err(|e| e.to_string());
+        // Class 0 is "nothing"; after the listed characters comes the space.
+        let mut chars = vec![""];
+        chars.extend(characters.split('\n').map(|c| c.trim_end_matches('\r')));
+        chars.push(" ");
+        Ok(Models { det: load(include_bytes!("../assets/ocr/det.onnx"))?, rec: load(rec)?, chars })
+    })
+    .as_ref()
+    .map_err(err)
 }
 
 impl Picture {
@@ -88,12 +113,21 @@ impl Picture {
     }
 }
 
-/// Every word in the picture, line by line in reading order.
+/// Every word on a page, line by line in reading order.
 pub fn read(pic: &Picture) -> Result<Vec<Word>> {
+    read_with(pic, true)
+}
+
+/// Every word in a picture or a part of one: labels, scale bars.
+pub fn read_labels(pic: &Picture) -> Result<Vec<Word>> {
+    read_with(pic, false)
+}
+
+fn read_with(pic: &Picture, pages: bool) -> Result<Vec<Word>> {
     if pic.w < 8 || pic.h < 8 {
         return Ok(vec![]);
     }
-    let m = models()?;
+    let m = models(pages)?;
     let lines = in_reading_order(find_lines(m, pic)?);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found = std::sync::Mutex::new(Ok(Vec::new()));
@@ -163,7 +197,7 @@ pub fn to_the_ink(pic: &Picture, b: [f32; 4]) -> [f32; 4] {
 /// Degrees the page must turn clockwise to read upright (0, 90, 180 or 270), from its longest
 /// lines read both ways; None when there is too little text to tell.
 pub fn orientation(pic: &Picture) -> Result<Option<i64>> {
-    let m = models()?;
+    let m = models(false)?;
     let mut lines = find_lines(m, pic)?;
     let long = |l: &Line| (l.bbox[2] - l.bbox[0]).max(l.bbox[3] - l.bbox[1]);
     lines.sort_by(|a, b| long(b).total_cmp(&long(a)));

@@ -1,6 +1,6 @@
 //! OCR: scanned pages get an invisible, searchable text layer on top of the original image (the
-//! page itself is not changed). Glyphbind reads the text itself (reader.rs); an installed
-//! Tesseract can be used instead, for scripts the built-in reader does not know.
+//! page itself is not changed). Glyphbind reads the text itself (reader.rs); scripts its reader does
+//! not know are read by the Tesseract that comes with it (packaging/tesseract).
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 use std::path::{Path, PathBuf};
@@ -36,12 +36,11 @@ pub fn label_reader() -> PathBuf {
 /// Languages the built-in reader knows (it needs no choice among them).
 pub const BUILT_IN_LANGUAGES: &[&str] = &["eng", "deu", "fra", "spa", "ita", "por", "nld", "pol", "ces", "swe", "tur", "lat", "chi_sim", "chi_tra", "jpn"];
 
-/// What reads `lang` ("deu+eng"): the built-in reader, or Tesseract when it is installed and a
-/// language needs it.
+/// What reads `lang` ("deu+eng"): the built-in reader, or Tesseract when a language needs it.
 pub fn engine_for(lang: &str) -> Result<PathBuf> {
     match lang.split('+').find(|l| !l.is_empty() && !BUILT_IN_LANGUAGES.contains(l)) {
         None => Ok(built_in()),
-        Some(l) => find_tesseract().ok_or_else(|| GlyphbindError::InvalidArgument(format!("{} needs Tesseract OCR, which is not installed", language_name(l)))),
+        Some(l) => find_tesseract().ok_or_else(|| GlyphbindError::InvalidArgument(format!("{} is read by Tesseract, which is missing from this copy of Glyphbind: install Glyphbind again", language_name(l)))),
     }
 }
 
@@ -128,8 +127,36 @@ fn words_tsv(words: &[crate::reader::Word]) -> String {
     out
 }
 
-/// Tesseract on PATH or in its usual Windows install folders.
+/// The Tesseract that came with Glyphbind.
+fn bundled_tesseract() -> Option<PathBuf> {
+    // The tests are told its folder where it must be tested.
+    #[cfg(test)]
+    if let Some(d) = std::env::var_os("GLYPHBIND_NEED_TESSERACT") {
+        return Some(Path::new(&d).join(if cfg!(windows) { "tesseract.exe" } else { "tesseract" }));
+    }
+    if cfg!(target_os = "android") {
+        // Programs run only from the folder of the app's libraries, under a library's name.
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+        let own = maps.lines().filter_map(|l| l.find('/').map(|i| Path::new(&l[i..]))).find(|p| p.ends_with("libglyphbind.so"));
+        if let Some(p) = own.map(|p| p.with_file_name("libtesseract.so")).filter(|p| p.is_file()) {
+            return Some(p);
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    // Through links on Linux and macOS. (Windows would give a \\?\ path, which Tesseract cannot open.)
+    let exe = if cfg!(windows) { exe } else { std::fs::canonicalize(&exe).unwrap_or(exe) };
+    let dir = exe.parent()?;
+    let name = if cfg!(windows) { "tesseract.exe" } else { "tesseract" };
+    // Beside the program (Windows); usr/lib (Linux); Contents/Helpers, seen from the app and from
+    // the command line in Resources/bin (macOS).
+    ["tesseract", "../lib/glyphbind/tesseract", "../Helpers", "../../Helpers"].iter().map(|d| dir.join(d).join(name)).find(|p| p.is_file())
+}
+
+/// The Tesseract that came with Glyphbind, else one on PATH or in its usual Windows folders.
 pub fn find_tesseract() -> Option<PathBuf> {
+    if let Some(p) = bundled_tesseract() {
+        return Some(p);
+    }
     let exe = if cfg!(windows) { "tesseract.exe" } else { "tesseract" };
     let mut candidates: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).map(|d| d.join(exe)).collect())
@@ -143,7 +170,7 @@ pub fn find_tesseract() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Languages that can be downloaded: Tesseract code and name.
+/// Tesseract codes and names. Those the built-in reader does not know come with Glyphbind.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("eng", "English"), ("deu", "German"), ("fra", "French"), ("rus", "Russian"), ("spa", "Spanish"),
     ("ita", "Italian"), ("por", "Portuguese"), ("nld", "Dutch"), ("pol", "Polish"), ("ces", "Czech"),
@@ -163,33 +190,51 @@ pub fn user_tessdata() -> PathBuf {
     crate::data_dir().join("tessdata")
 }
 
-/// The folder Tesseract should read languages from: Glyphbind's, once a language was added.
-fn tessdata_arg() -> Option<PathBuf> {
-    let d = user_tessdata();
-    d.join("eng.traineddata").is_file().then_some(d)
+/// The languages that came with this Tesseract. (On Android the app unpacks them at its start and
+/// says where; on macOS they are among the app's resources.)
+fn own_tessdata(tesseract: &Path) -> Option<PathBuf> {
+    let beside = tesseract.parent()?;
+    std::env::var_os("GLYPHBIND_TESSDATA").map(PathBuf::from).into_iter().chain([beside.join("tessdata"), beside.join("../Resources/tessdata")]).find(|d| d.is_dir())
 }
 
-pub(crate) fn with_tessdata(cmd: &mut Command) {
-    if let Some(d) = tessdata_arg() {
+/// Tells Tesseract to read `lang`, and where its languages are: its own folder, or Glyphbind's when only that one has
+/// all of `lang` ("mar+eng").
+fn tell_tesseract(cmd: &mut Command, tesseract: &Path, lang: &str) {
+    let own = own_tessdata(tesseract);
+    let has_all = |d: &PathBuf| lang.split('+').all(|l| d.join(format!("{l}.traineddata")).is_file());
+    if let Some(d) = own.iter().cloned().chain([user_tessdata()]).find(has_all).or(own) {
         cmd.arg("--tessdata-dir").arg(d);
     }
+    cmd.args(["-l", lang]);
+    // The Hindi file forbids the digit 1 ("1911" became "9"), and Korean pages were taken for
+    // vertical writing.
+    cmd.args(["-c", "tessedit_char_blacklist=", "-c", "textord_tabfind_vertical_text=0"]);
 }
 
-/// Sets up Glyphbind's language folder from Tesseract's own (English, orientation
-/// data and the output settings), once.
+/// How Tesseract takes a page apart: by itself, but Korean as one column of text. (Left to itself
+/// it read nothing on one clean page of six, and single letters on others.)
+fn page_mode(lang: &str) -> &'static str {
+    if lang.split('+').any(|l| l == "kor") { "4" } else { "3" }
+}
+
+/// The languages in a folder.
+fn languages_in(dir: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    files.filter_map(|e| e.file_name().to_str()?.strip_suffix(".traineddata").map(str::to_string)).collect()
+}
+
+/// Sets up Glyphbind's language folder from Tesseract's own languages and output settings, once:
+/// Tesseract reads one folder only, and a page can need languages of both.
 fn prepare_user_tessdata(tesseract: &Path) -> Result<PathBuf> {
     let dir = user_tessdata();
     std::fs::create_dir_all(dir.join("configs"))?;
-    let installed = tesseract.parent().map(|p| p.join("tessdata")).ok_or_else(|| GlyphbindError::InvalidArgument("Tesseract folder not found".into()))?;
-    for f in ["eng.traineddata", "osd.traineddata"] {
-        if !dir.join(f).is_file() && installed.join(f).is_file() {
-            std::fs::copy(installed.join(f), dir.join(f))?;
-        }
-    }
-    for e in std::fs::read_dir(installed.join("configs")).into_iter().flatten().flatten() {
-        let to = dir.join("configs").join(e.file_name());
-        if !to.exists() {
-            let _ = std::fs::copy(e.path(), to);
+    let installed = own_tessdata(tesseract).ok_or_else(|| GlyphbindError::InvalidArgument("Tesseract folder not found".into()))?;
+    let mut files: Vec<String> = languages_in(&installed).into_iter().map(|l| format!("{l}.traineddata")).collect();
+    files.push("pdf.ttf".into());
+    files.extend(std::fs::read_dir(installed.join("configs")).into_iter().flatten().flatten().map(|e| format!("configs/{}", e.file_name().to_string_lossy())));
+    for f in files {
+        if !dir.join(&f).is_file() && installed.join(&f).is_file() {
+            std::fs::copy(installed.join(&f), dir.join(&f))?;
         }
     }
     Ok(dir)
@@ -230,22 +275,23 @@ pub fn remove_language(code: &str) -> Result<()> {
     Ok(())
 }
 
-/// Languages Tesseract can use (e.g. "eng", "deu"), including downloaded ones.
+/// Languages Tesseract can use (e.g. "rus", "hin"), including downloaded ones.
 pub fn tesseract_languages(tesseract: &Path) -> Vec<String> {
-    let mut cmd = Command::new(tesseract);
-    cmd.arg("--list-langs");
-    with_tessdata(&mut cmd);
-    hide_window(&mut cmd);
-    cmd.output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .skip(1)
-                .map(|l| l.trim().to_string())
-                .filter(|l| !l.is_empty() && l != "osd")
-                .collect()
-        })
-        .unwrap_or_default()
+    let mut v = match own_tessdata(tesseract) {
+        Some(d) => languages_in(&d),
+        None => {
+            let mut cmd = Command::new(tesseract);
+            cmd.arg("--list-langs");
+            hide_window(&mut cmd);
+            let out = cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+            out.lines().skip(1).map(|l| l.trim().to_string()).collect()
+        }
+    };
+    v.extend(languages_in(&user_tessdata()));
+    v.retain(|l| !l.is_empty() && l != "osd");
+    v.sort();
+    v.dedup();
+    v
 }
 
 pub(crate) fn hide_window(cmd: &mut Command) {
@@ -268,7 +314,8 @@ pub fn recognize_tsv(tesseract: &Path, png: &[u8]) -> Result<String> {
 pub fn recognize_tsv_with(tesseract: &Path, png: &[u8], lang: &str, psm: &str) -> Result<String> {
     if is_built_in(tesseract) {
         let pic = crate::reader::Picture::from_png(png)?;
-        let mut words = crate::reader::read(&pic)?;
+        // Mode 11 (scattered text) is how labels in figures are asked for.
+        let mut words = if psm == "11" { crate::reader::read_labels(&pic) } else { crate::reader::read(&pic) }?;
         words.iter_mut().filter(|w| w.turn == 0).for_each(|w| w.bbox = crate::reader::to_the_ink(&pic, w.bbox));
         return Ok(words_tsv(&words));
     }
@@ -278,8 +325,8 @@ pub fn recognize_tsv_with(tesseract: &Path, png: &[u8], lang: &str, psm: &str) -
     std::fs::write(&img, png)?;
     let mut cmd = Command::new(tesseract);
     cmd.arg(&img).arg("stdout");
-    with_tessdata(&mut cmd);
-    cmd.args(["--psm", psm, "-l", lang, "tsv"]);
+    tell_tesseract(&mut cmd, tesseract, lang);
+    cmd.args(["--psm", psm, "tsv"]);
     cmd.env("OMP_THREAD_LIMIT", "1");
     hide_window(&mut cmd);
     let res = cmd.output();
@@ -309,7 +356,7 @@ pub fn ocr_suspects(doc: &lopdf::Document, snapshot: &crate::render::RenderSnaps
     let mut out = Vec::new();
     for &page in pages {
         let img = snapshot.render_page(page, 300.0 / 72.0)?;
-        let tsv = recognize_tsv_with(tesseract, &img.to_png()?, lang, "3")?;
+        let tsv = recognize_tsv_with(tesseract, &img.to_png()?, lang, page_mode(lang))?;
         for line in tsv.lines().skip(1) {
             let c: Vec<&str> = line.split('\t').collect();
             if c.len() < 12 || c[0] != "5" {
@@ -337,6 +384,39 @@ pub fn correct_ocr_word(doc: &mut lopdf::Document, page: u32, rect: [f64; 4], wi
     crate::stamp::add_invisible_text(doc, page, rect, with)
 }
 
+/// The words of a Korean page. Tesseract's table and its PDF have every syllable as a word of its
+/// own, so that no word could be searched; its plain text, in the same order, has the right spaces.
+fn joined_words(tsv: &str, txt: &str) -> Vec<crate::reader::Word> {
+    let mut out: Vec<crate::reader::Word> = Vec::new();
+    let mut txt = txt.chars().peekable();
+    let (mut line, mut key) = (0, String::new());
+    for c in tsv.lines().skip(1).map(|l| l.split('\t').collect::<Vec<_>>()).filter(|c| c.len() > 11 && c[0] == "5" && !c[11].trim().is_empty()) {
+        let v: Vec<f32> = c[6..11].iter().filter_map(|n| n.parse().ok()).collect();
+        let [x, y, w, h, confidence] = v[..] else { continue };
+        let k = c[1..5].join(".");
+        let mut new = k != key;
+        if new && !key.is_empty() {
+            line += 1;
+        }
+        key = k;
+        while txt.next_if(|t| t.is_whitespace()).is_some() {
+            new = true;
+        }
+        for t in c[11].chars().filter(|t| !t.is_whitespace()) {
+            txt.next_if(|x| *x == t);
+        }
+        match out.last_mut() {
+            Some(l) if !new => {
+                l.text.push_str(c[11].trim());
+                l.bbox = [l.bbox[0].min(x), l.bbox[1].min(y), l.bbox[2].max(x + w), l.bbox[3].max(y + h)];
+                l.confidence = l.confidence.min(confidence);
+            }
+            _ => out.push(crate::reader::Word { text: c[11].trim().to_string(), bbox: [x, y, x + w, y + h], line, confidence, turn: 0 }),
+        }
+    }
+    out
+}
+
 /// Runs Tesseract on a PNG and returns the one-page searchable PDF it writes.
 pub fn recognize_png(tesseract: &Path, png: &[u8], lang: &str) -> Result<Vec<u8>> {
     if is_built_in(tesseract) {
@@ -352,14 +432,23 @@ pub fn recognize_png(tesseract: &Path, png: &[u8], lang: &str) -> Result<Vec<u8>
     let out = dir.join("page");
     let mut cmd = Command::new(tesseract);
     cmd.arg(&img).arg(&out);
-    with_tessdata(&mut cmd);
-    cmd.args(["--dpi", &format!("{OCR_DPI}"), "-l", lang, "pdf"]);
+    tell_tesseract(&mut cmd, tesseract, lang);
+    cmd.args(["--dpi", &format!("{OCR_DPI}"), "--psm", page_mode(lang)]);
+    // Options go before "pdf": after it, Linux and macOS take them for file names.
+    let korean = page_mode(lang) == "4";
+    cmd.args(if korean { &["-c", "tessedit_create_txt=1", "-c", "tessedit_create_tsv=1"][..] } else { &["pdf"] });
     // Pages run in parallel; one thread per Tesseract keeps them from competing.
     cmd.env("OMP_THREAD_LIMIT", "1");
     hide_window(&mut cmd);
     let res = cmd.output()?;
     let pdf = out.with_extension("pdf");
-    let bytes = std::fs::read(&pdf);
+    let bytes = if korean {
+        let read = |x: &str| std::fs::read_to_string(out.with_extension(x));
+        let (w, h) = image::ImageReader::open(&img)?.into_dimensions().map_err(|e| GlyphbindError::InvalidArgument(e.to_string()))?;
+        read("tsv").and_then(|t| Ok(joined_words(&t, &read("txt")?))).map_err(GlyphbindError::from).and_then(|words| words_pdf(&words, w as usize, h as usize))
+    } else {
+        std::fs::read(&pdf).map_err(GlyphbindError::from)
+    };
     let _ = std::fs::remove_dir_all(&dir);
     match bytes {
         Ok(b) if res.status.success() => Ok(b),
@@ -373,7 +462,7 @@ pub fn recognize_pages(tesseract: &Path, snapshot: &crate::render::RenderSnapsho
     use std::sync::atomic::Ordering;
     // The built-in reader reads a page's lines in parallel: one page at a time.
     let built_in = is_built_in(tesseract);
-    let workers = if built_in { 1 } else { std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 6).min(pages.len().max(1)) };
+    let workers = if built_in { 1 } else { std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, if cfg!(target_os = "android") { 2 } else { 6 }).min(pages.len().max(1)) };
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::with_capacity(pages.len()));
     std::thread::scope(|s| {
@@ -557,6 +646,45 @@ mod tests {
         assert_eq!(crate::inspect::search_text(&scan, "coesite", 5).len(), 1);
         assert_eq!(crate::text::page_images(&scan, 1).unwrap().len(), 1, "the scan image stays");
         assert!(crate::inspect::search_text(&scan, "seifertite", 5).len() == 1, "neighbouring words stay");
+    }
+
+    /// Every script that the built-in reader does not know, by the Tesseract that comes with Glyphbind.
+    #[test]
+    fn other_scripts_are_read_by_the_bundled_tesseract() {
+        let Some(tess) = bundled_tesseract() else {
+            return eprintln!("no Tesseract beside the test program (packaging/tesseract/build.sh); skipped");
+        };
+        let samples: &[(&str, &[u8], &[&str])] = &[
+            ("rus", include_bytes!("../assets/ocr/test/rus.png"), &["Образование", "рингвудит", "давление"]),
+            ("ukr", include_bytes!("../assets/ocr/test/ukr.png"), &["їхні", "мінерали", "олівін"]),
+            ("ell", include_bytes!("../assets/ocr/test/ell.png"), &["Ορυκτά", "μετεωρίτες"]),
+            ("hin", include_bytes!("../assets/ocr/test/hin.png"), &["खनिज", "उल्कापिंड", "1911"]),
+            ("ben", include_bytes!("../assets/ocr/test/ben.png"), &["খনিজ", "চাপে"]),
+            ("ara", include_bytes!("../assets/ocr/test/ara.png"), &["المعادن", "الضغط"]),
+            ("fas", include_bytes!("../assets/ocr/test/fas.png"), &["فشار", "الیوین"]),
+            ("kor", include_bytes!("../assets/ocr/test/kor.png"), &["감람석은", "압력에서", "25"]),
+        ];
+        let langs = tesseract_languages(&tess);
+        for (lang, png, words) in samples {
+            assert!(langs.iter().any(|l| l == lang), "{lang} is missing: {langs:?}");
+            let lang = format!("{lang}+eng");
+            assert_eq!(engine_for(&lang).unwrap(), tess, "{lang}");
+            let mut scan = crate::media::images_to_pdf(&[png.to_vec()]).unwrap();
+            apply_ocr_layer(&mut scan, 1, &recognize_png(&tess, png, &lang).unwrap()).unwrap();
+            for w in *words {
+                assert!(!crate::inspect::search_text(&scan, w, 5).is_empty(), "{lang}: {w} not found in {}", crate::text::page_text(&scan, 1));
+            }
+        }
+    }
+
+    /// Pages by the larger model on computers and the tiny one on phones; labels by the tiny one.
+    #[test]
+    fn each_model_is_in_its_place() {
+        assert!(engine_for("eng").is_ok_and(|e| is_built_in(&e)) && engine_for("deu+jpn").is_ok_and(|e| is_built_in(&e)));
+        assert!(is_built_in(&label_reader()));
+        let [pages, labels] = crate::reader::model_names().unwrap();
+        assert!(pages.starts_with(if cfg!(target_os = "android") { "PP-OCRv6 tiny" } else { "PP-OCRv6 small" }), "{pages}");
+        assert!(labels.starts_with("PP-OCRv6 tiny"), "{labels}");
     }
 
     #[test]

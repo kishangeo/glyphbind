@@ -4,11 +4,11 @@
 ;
 ;   iscc /DAppVersion=0.1.0 /DArch=x64 /DSourceDir=..\..\dist\stage-x64 packaging\windows\glyphbind.iss
 ;
-; SourceDir holds glyphbind-app.exe, glyphbind.exe, the manual PDF and LICENSE-Inter.txt.
+; SourceDir holds glyphbind-app.exe, glyphbind.exe, tesseract\ (packaging/tesseract), the manual PDF and LICENSE-Inter.txt.
 ; Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 #ifndef AppVersion
-  #define AppVersion "0.3.15"
+  #define AppVersion "0.3.16"
 #endif
 #ifndef Arch
   #define Arch "x64"
@@ -60,6 +60,7 @@ Name: "path"; Description: "Add the glyphbind command-line tool to PATH"; GroupD
 [Files]
 Source: "{#SourceDir}\glyphbind-app.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\glyphbind.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\tesseract\*"; DestDir: "{app}\tesseract"; Flags: ignoreversion recursesubdirs
 Source: "{#SourceDir}\*.pdf"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\LICENSE-Inter.txt"; DestDir: "{app}\licences"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist

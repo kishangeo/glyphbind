@@ -13,17 +13,19 @@ on:
       - "crates/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "packaging/tesseract/**"
+      - ".github/actions/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
     inputs:
       abis:
-        description: "Comma-separated Rust targets"
+        description: "Rust target: aarch64-linux-android or x86_64-linux-android"
         required: false
         default: "aarch64-linux-android"
   workflow_call:
     inputs:
       abis:
-        description: "Comma-separated Rust targets"
+        description: "Rust target: aarch64-linux-android or x86_64-linux-android"
         required: false
         type: string
         default: "aarch64-linux-android"
@@ -45,6 +47,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android
+      - uses: ./.github/actions/tesseract
+        with:
+          target: ${{ inputs.abis == 'x86_64-linux-android' && 'android-x86_64' || 'android-arm64' }}
       - name: cargo-apk
         run: cargo install cargo-apk --locked
       - name: Signing key
@@ -68,14 +73,10 @@ jobs:
           # min_sdk is 26) shrink .rela.dyn.
           export CARGO_ENCODED_RUSTFLAGS=$(printf '%s\x1f' "-Clink-arg=-Wl,--pack-dyn-relocs=android" "--remap-path-prefix=$GITHUB_WORKSPACE=/src" "--remap-path-prefix=$HOME/.cargo=/cargo" "--remap-path-prefix=$HOME/.rustup=/rustup" | sed 's/\x1f$//')
           ABIS="${{ inputs.abis || 'aarch64-linux-android' }}"
-          # cargo-apk takes one --target; without it, it builds every build_targets entry of the
-          # crate's metadata (ARM64 and x86_64).
-          case "$ABIS" in
-            *,*) cargo apk build --release -p glyphbind-android ;;
-            *) cargo apk build --release -p glyphbind-android --target "$ABIS" ;;
-          esac
-          # The Java activity (system document picker and "save to" screen).
-          sh crates/glyphbind-android/java/build.sh target/release/apk/Glyphbind.apk "$CARGO_APK_RELEASE_KEYSTORE" "$CARGO_APK_RELEASE_KEYSTORE_PASSWORD"
+          cargo apk build --release -p glyphbind-android --target "$ABIS"
+          # The Java activity (system document picker and "save to" screen), and Tesseract.
+          case "$ABIS" in x86_64*) set -- x86_64 dist/tesseract-android-x86_64 ;; *) set -- arm64-v8a dist/tesseract-android-arm64 ;; esac
+          sh crates/glyphbind-android/java/build.sh target/release/apk/Glyphbind.apk "$CARGO_APK_RELEASE_KEYSTORE" "$CARGO_APK_RELEASE_KEYSTORE_PASSWORD" "$@"
           mkdir -p dist
           cp target/release/apk/Glyphbind.apk "dist/Glyphbind-${{ inputs.name || 'android' }}.apk"
       - uses: actions/upload-artifact@v4

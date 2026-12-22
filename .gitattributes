@@ -5,3 +5,7 @@
 *.yml       text eol=lf
 *.yaml      text eol=lf
 packaging/linux/*.xml text eol=lf
+# Dictionaries and models are used exactly as published.
+crates/glyphbind-core/assets/spell/*.aff -text
+crates/glyphbind-core/assets/spell/*.dic -text
+packaging/tesseract/tessdata.sha256 text eol=lf

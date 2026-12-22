@@ -127,9 +127,11 @@ The `android` job builds `Glyphbind-android.apk` with cargo-apk on GitHub's Ubun
 
 ## Linux
 
-The `.deb` recommends the helpers Glyphbind uses on Linux: `hunspell` (spelling), `espeak-ng`
+The `.deb` recommends the helpers Glyphbind uses on Linux: `espeak-ng`
 (read aloud), `cups-client` (printing), `xdg-utils` (e-mail, "Open with"), `wl-clipboard` or
-`xclip` (copying pictures), `tesseract-ocr` (OCR).
+`xclip` (copying pictures). apt installs them with it. Text recognition and spelling come with
+Glyphbind: `packaging/tesseract/build.sh` makes the Tesseract that goes into every package, and
+`packaging/ocr-check.sh` checks an installed Glyphbind.
 
 For Flathub, generate the crate list first (Flatpak builds have no network):
 

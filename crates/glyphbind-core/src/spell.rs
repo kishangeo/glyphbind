@@ -1,6 +1,6 @@
 //! Spelling check with the spell checker built into Windows (the one Word, Edge and
-//! Windows' own text boxes use, with the user's added words), or Hunspell on macOS and
-//! Linux: comments, form fields and, on request, the page text.
+//! Windows' own text boxes use, with the user's added words), and elsewhere with Glyphbind's
+//! own checker and dictionaries: comments, form fields and, on request, the page text.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 use std::collections::HashMap;
@@ -205,117 +205,104 @@ mod win {
     }
 }
 
-/// macOS and Linux: the `hunspell` program (installed with most Linux desktops; on macOS
-/// `brew install hunspell` plus dictionaries). Same calls as the Windows checker.
+/// macOS, Linux and Android: a checker written in Rust (the `spellbook` crate) that reads Hunspell
+/// dictionaries. English comes with Glyphbind; dictionaries installed on the system are used too.
+/// Same calls as the Windows checker.
 #[cfg_attr(windows, allow(dead_code))]
-mod hun {
-    use std::cell::RefCell;
-    use std::collections::HashMap;
+mod own {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::path::PathBuf;
 
     use super::{GlyphbindError, Result};
 
-    /// Parses Hunspell's `-a` (ispell pipe) output: each rejected word with its suggestions.
-    pub fn parse_pipe(out: &str) -> Vec<(String, Vec<String>)> {
-        out.lines()
-            .filter_map(|l| {
-                if let Some(rest) = l.strip_prefix("& ") {
-                    let (head, sugg) = rest.split_once(": ")?;
-                    let word = head.split(' ').next()?.to_string();
-                    Some((word, sugg.split(", ").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()))
-                } else {
-                    l.strip_prefix("# ").and_then(|r| r.split(' ').next()).map(|w| (w.to_string(), Vec::new()))
-                }
-            })
-            .collect()
+    const ENGLISH: &[(&str, &str, &str)] = &[
+        ("en-GB", include_str!("../assets/spell/en_GB.aff"), include_str!("../assets/spell/en_GB.dic")),
+        ("en-US", include_str!("../assets/spell/en_US.aff"), include_str!("../assets/spell/en_US.dic")),
+    ];
+
+    /// Where Linux packages, Homebrew and macOS keep dictionaries.
+    fn folders() -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = ["/usr/share/hunspell", "/usr/share/myspell", "/usr/share/myspell/dicts", "/usr/local/share/hunspell", "/opt/homebrew/share/hunspell", "/Library/Spelling"].iter().map(PathBuf::from).collect();
+        v.extend(std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Spelling")));
+        v
     }
 
-    fn run(dict: Option<&str>, args: &[&str], input: &str) -> Option<String> {
-        let mut cmd = Command::new("hunspell");
-        if let Some(d) = dict {
-            cmd.args(["-d", d]);
-        }
-        let mut child = cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
-        let mut stdin = child.stdin.take()?;
-        let text = input.to_string();
-        let writer = std::thread::spawn(move || {
-            let _ = stdin.write_all(text.as_bytes());
-        });
-        let out = child.wait_with_output().ok()?;
-        let _ = writer.join();
-        Some(String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr))
-    }
-
-    /// Installed dictionaries, as "en-US" style names.
+    /// Languages, as "en-US" style names.
     pub fn languages() -> Vec<String> {
-        let Some(out) = run(None, &["-D"], "") else { return Vec::new() };
-        let mut v: Vec<String> = out
-            .lines()
-            .map(str::trim)
-            .filter(|l| l.starts_with('/') || l.contains(":\\"))
-            .filter_map(|l| std::path::Path::new(l).file_name().map(|f| f.to_string_lossy().replace('_', "-")))
-            .filter(|n| n.len() >= 2 && n.len() <= 12 && !n.contains("hyph"))
-            .collect();
+        let mut v: Vec<String> = ENGLISH.iter().map(|e| e.0.to_string()).collect();
+        for e in folders().iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten() {
+            let f = e.path();
+            if f.extension().is_some_and(|x| x == "dic") && f.with_extension("aff").is_file() {
+                v.extend(f.file_stem().map(|s| s.to_string_lossy().replace('_', "-")));
+            }
+        }
         v.sort();
         v.dedup();
         v
     }
 
+    /// A dictionary file as text: UTF-8, or Western European as its .aff says.
+    fn text(bytes: Vec<u8>, aff: &[u8]) -> Option<String> {
+        String::from_utf8(bytes).or_else(|e| {
+            let latin = String::from_utf8_lossy(aff).lines().any(|l| l.starts_with("SET") && (l.trim_end().ends_with("8859-1") || l.trim_end().ends_with("8859-15")));
+            latin.then(|| e.into_bytes().iter().map(|b| *b as char).collect()).ok_or(())
+        }).ok()
+    }
+
+    /// The user's own words, one a line. (The first is where the hunspell program kept them.)
+    fn word_files(lang: &str) -> [Option<PathBuf>; 2] {
+        let name = lang.replace('-', "_");
+        [std::env::var_os("HOME").map(|h| PathBuf::from(h).join(format!(".hunspell_{name}"))), Some(crate::data_dir().join(format!("words_{name}.txt")))]
+    }
+
     pub struct Checker {
-        dict: String,
-        known: RefCell<HashMap<String, Option<Vec<String>>>>,
+        dict: spellbook::Dictionary,
+        lang: String,
     }
 
     impl Checker {
         pub fn new(lang: &str) -> Result<Checker> {
-            if run(None, &["-v"], "").is_none() {
-                return Err(GlyphbindError::InvalidArgument("Spelling check needs Hunspell: install the hunspell package (Linux) or `brew install hunspell` with a dictionary (macOS)".into()));
+            let bad = |e: String| GlyphbindError::InvalidArgument(format!("The spelling dictionary for {lang} cannot be used{e}"));
+            let mut dict = if let Some((_, aff, dic)) = ENGLISH.iter().find(|e| e.0 == lang) {
+                spellbook::Dictionary::new(aff, dic)
+            } else {
+                let name = lang.replace('-', "_");
+                let read = |d: PathBuf| {
+                    let raw = std::fs::read(d.join(format!("{name}.aff"))).ok()?;
+                    Some((text(raw.clone(), &raw)?, text(std::fs::read(d.join(format!("{name}.dic"))).ok()?, &raw)?))
+                };
+                let (aff, dic) = folders().into_iter().find_map(read).ok_or_else(|| bad(String::new()))?;
+                spellbook::Dictionary::new(&aff, &dic)
             }
-            Ok(Checker { dict: lang.replace('-', "_"), known: RefCell::new(HashMap::new()) })
-        }
-
-        /// Checks many words in one run of Hunspell and remembers the verdicts.
-        pub fn prefetch(&self, words: &[String]) {
-            let todo: Vec<&String> = words.iter().filter(|w| !self.known.borrow().contains_key(*w)).collect();
-            if todo.is_empty() {
-                return;
+            .map_err(|e| bad(format!(": {e}")))?;
+            for w in word_files(lang).into_iter().flatten().filter_map(|f| std::fs::read_to_string(f).ok()) {
+                w.lines().map(str::trim).filter(|w| !w.is_empty()).for_each(|w| drop(dict.add(w)));
             }
-            let input: String = todo.iter().map(|w| format!("^{w}\n")).collect();
-            let bad: HashMap<String, Vec<String>> = run(Some(&self.dict), &["-a"], &input).map(|o| parse_pipe(&o).into_iter().collect()).unwrap_or_default();
-            let mut k = self.known.borrow_mut();
-            for w in todo {
-                k.insert(w.clone(), bad.get(w).cloned());
-            }
+            Ok(Checker { dict, lang: lang.to_string() })
         }
 
         /// Rejected words of `text` as (start, length) in UTF-16 units, like Windows'.
         pub fn check(&self, text: &str) -> Vec<(usize, usize)> {
-            let re = regex::Regex::new(r"\p{L}+(?:['’]\p{L}+)*").expect("word pattern");
-            let words: Vec<(usize, &str)> = re.find_iter(text).map(|m| (m.start(), m.as_str())).collect();
-            self.prefetch(&words.iter().map(|(_, w)| w.to_string()).collect::<Vec<_>>());
-            let k = self.known.borrow();
-            words
-                .into_iter()
-                .filter(|(_, w)| matches!(k.get(*w), Some(Some(_))))
-                .map(|(s, w)| (text[..s].encode_utf16().count(), w.encode_utf16().count()))
+            let re = regex::Regex::new(r"\p{L}+(?:['’-]\p{L}+)*").expect("word pattern");
+            re.find_iter(text)
+                // Not symbols (µ, α) or units and formulas (GPa, MgSiO).
+                .filter(|m| m.as_str().chars().count() > 1 && !m.as_str().chars().skip(1).any(char::is_uppercase))
+                .filter(|m| !self.dict.check(&m.as_str().replace('’', "'")))
+                .map(|m| (text[..m.start()].encode_utf16().count(), m.as_str().encode_utf16().count()))
                 .collect()
         }
 
         pub fn suggest(&self, word: &str) -> Vec<String> {
-            self.prefetch(&[word.to_string()]);
-            self.known.borrow().get(word).cloned().flatten().unwrap_or_default()
+            let mut v = Vec::new();
+            self.dict.suggest(word, &mut v);
+            v
         }
 
-        /// Adds the word to Hunspell's personal dictionary for this language.
+        /// Adds the word to the user's own words for this language.
         pub fn add(&self, word: &str) -> bool {
-            let Some(home) = std::env::var_os("HOME") else { return false };
-            let path = std::path::PathBuf::from(home).join(format!(".hunspell_{}", self.dict));
-            let ok = std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| writeln!(f, "{word}")).is_ok();
-            if ok {
-                self.known.borrow_mut().insert(word.to_string(), None);
-            }
-            ok
+            let Some(path) = word_files(&self.lang).into_iter().flatten().last() else { return false };
+            let _ = std::fs::create_dir_all(crate::data_dir());
+            std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| writeln!(f, "{word}")).is_ok()
         }
     }
 }
@@ -323,14 +310,14 @@ mod hun {
 #[cfg(windows)]
 use win as sys;
 #[cfg(not(windows))]
-use hun as sys;
+use own as sys;
 
-/// Spelling languages installed (e.g. "en-US", "en-GB", "de-DE").
+/// Spelling languages there are (e.g. "en-US", "en-GB", "de-DE").
 pub fn languages() -> Vec<String> {
     sys::languages()
 }
 
-/// Adds `word` to the user's Windows dictionary.
+/// Adds `word` to the user's dictionary (on Windows the one shared with Word, Edge…).
 pub fn add_to_dictionary(lang: &str, word: &str) -> Result<()> {
     if sys::Checker::new(lang)?.add(word) {
         return Ok(());
@@ -493,8 +480,6 @@ pub fn check_document(doc: &Document, lang: &str, pages: PageCheck) -> Result<Ve
             for page in 1..=doc.get_pages().len() as u32 {
                 let Ok(glyphs) = crate::text::page_glyphs(doc, page) else { continue };
                 let words = page_words(&glyphs, pages.capitalised);
-                #[cfg(not(windows))]
-                c.prefetch(&words.iter().flat_map(|(w, _, s)| [Some(w.clone()), s.map(|i| format!("{}-{}", &w[..i], &w[i..]))]).flatten().collect::<Vec<_>>());
                 for (word, rects, split) in words {
                     let wrong = |w: &str| !c.check(w).is_empty();
                     let bad = *verdict.entry(word.clone()).or_insert_with(|| wrong(&word) && split.is_none_or(|i| wrong(&format!("{}-{}", &word[..i], &word[i..]))));
@@ -527,16 +512,22 @@ pub fn correct(doc: &mut Document, place: &Place, word: &str, with: &str) -> Res
 }
 
 #[cfg(test)]
-mod hunspell_tests {
+mod own_tests {
+    /// The checker used where the system has none, with the dictionaries that come with Glyphbind.
     #[test]
-    fn pipe_output_is_parsed() {
-        let out = "@(#) International Ispell Version 3.2.06 (but really Hunspell 1.7.2)\n*\n& ringwodite 2 0: ringwoodite, ringworm\n\n# Xqzt 0\n+ shock\n";
-        let v = super::hun::parse_pipe(out);
-        assert_eq!(v, vec![("ringwodite".to_string(), vec!["ringwoodite".to_string(), "ringworm".to_string()]), ("Xqzt".to_string(), vec![])]);
+    fn own_checker_knows_english() {
+        assert!(super::own::languages().contains(&"en-GB".to_string()));
+        for (lang, good, bad) in [("en-GB", "The colour of shock-induced veins, the author’s crystals", "color"), ("en-US", "The color of shock-induced veins", "colour")] {
+            let c = super::own::Checker::new(lang).unwrap();
+            assert_eq!(c.check(good), vec![], "{lang}");
+            assert_eq!(c.check(&format!("µ é {bad} transfromed")), vec![(4, bad.len()), (5 + bad.len(), 11)], "{lang}");
+            assert!(c.suggest("transfromed").contains(&"transformed".to_string()), "{:?}", c.suggest("transfromed"));
+        }
+        assert!(super::own::Checker::new("xx-XX").is_err());
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

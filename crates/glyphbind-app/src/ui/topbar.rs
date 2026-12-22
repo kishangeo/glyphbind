@@ -9,7 +9,7 @@ use crate::theme;
 
 fn item(ui: &mut Ui, enabled: bool, text: &str, shortcut: &str) -> bool {
     // (No keyboard to press them on a phone, where they only made the menus wider.)
-    let b = egui::Button::new(text).shortcut_text(if super::touch() { "" } else { shortcut });
+    let b = egui::Button::new(text).shortcut_text(if super::touch() { "".into() } else { super::keys(shortcut) });
     let resp = ui.add_enabled(enabled, b);
     // Right-click a menu entry → "Add to toolbar".
     if let Some(cmd) = super::commands::by_menu_text(text) {
@@ -85,7 +85,8 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if desktop && item(ui, true, "🌐  Create PDF from web page…", "") {
             app.web_url = Some("https://".into());
         }
-        if desktop && item(ui, true, "📠  Scan from scanner…", "") {
+        // Scanners are driven through Windows (WIA).
+        if cfg!(windows) && item(ui, true, "📠  Scan from scanner…", "") {
             actions::scan(app, ctx, false);
         }
         super::more::file_menu(ui, app);
@@ -335,7 +336,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     app.settings.save();
                 }
                 ui.horizontal(|ui| {
-                    ui.label("Ctrl+click opens the source in").on_hover_text("SyncTeX inverse search; %f = file, %l = line. Forward search: glyphbind-app paper.pdf --forward paper.tex:LINE");
+                    ui.label(super::keys("Ctrl+click opens the source in")).on_hover_text("SyncTeX inverse search; %f = file, %l = line. Forward search: glyphbind-app paper.pdf --forward paper.tex:LINE");
                     let mut cmd = app.settings.synctex_editor.clone().unwrap_or_else(|| crate::texsync::DEFAULT_EDITOR.into());
                     if ui.add(egui::TextEdit::singleline(&mut cmd).desired_width(170.0)).changed() {
                         app.settings.synctex_editor = Some(cmd);
@@ -431,7 +432,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 fn icon(ui: &mut Ui, enabled: bool, glyph: &str, tip: &str) -> bool {
     let size = if super::compact(ui.ctx()) { egui::vec2(36.0, 36.0) } else { egui::vec2(30.0, 28.0) };
     ui.add_enabled(enabled, egui::Button::new(RichText::new(glyph).size(16.0)).frame(false).min_size(size))
-        .on_hover_text(tip)
+        .on_hover_text(super::keys(tip))
         .clicked()
 }
 
@@ -560,7 +561,7 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let resp = ui.add(
             egui::TextEdit::singleline(&mut app.search_query)
-                .hint_text(if super::touch() { "🔍  Find in document" } else { "🔍  Find in document (Ctrl+F)" })
+                .hint_text(if super::touch() { "🔍  Find in document".to_string() } else { super::keys("🔍  Find in document (Ctrl+F)").into_owned() })
                 .desired_width(240.0),
         );
         if app.focus_search {

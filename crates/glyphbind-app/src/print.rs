@@ -157,7 +157,7 @@ pub fn print(doc: &lopdf::Document, current: u32, title: &str) -> Result<String,
         let _ = current;
         let path = std::env::temp_dir().join(format!("glyphbind-print-{}.pdf", std::process::id()));
         doc.clone().save(&path).map_err(|e| e.to_string())?;
-        let out = std::process::Command::new("lp").args(lp_args(title, &path)).output().map_err(|e| format!("The print service (lp) is not available: {e}"))?;
+        let out = std::process::Command::new("lp").args(lp_args(title, &path)).output().map_err(|e| if cfg!(target_os = "linux") { "Printing needs CUPS: install cups-client with your package manager".to_string() } else { format!("The print service (lp) is not available: {e}") })?;
         if out.status.success() {
             Ok(format!("Sent {} page(s) to the default printer", doc.get_pages().len()))
         } else {

@@ -42,7 +42,7 @@ swipe 200 600 200 250; shot after-scroll
 at 41 863 4; shot pages
 adb shell input keyevent 4; sleep 2
 tool ocr 188 670
-at 205 750 5; shot ocr-running
+at 205 799 5; shot ocr-running
 sleep 75; shot ocr-done
 adb shell input keyevent 4; sleep 2
 at 335 118 4; shot search-keyboard
@@ -53,6 +53,11 @@ at 390 845 4; shot search-results
 adb shell input keyevent 4; sleep 2; adb shell input keyevent 4; sleep 2; shot after-two-backs
 at 62 118 8; shot saved
 adb pull /sdcard/Download/scan.pdf "$OUT/scan-saved.pdf"
+# Recognised text makes the file longer.
+if [ "$(wc -c < "$OUT/scan-saved.pdf")" -le "$(wc -c < packaging/android/scan.pdf)" ]; then
+  echo "The scan was not recognised" | tee -a "$OUT/problems.txt"
+  exit 1
+fi
 at 18 70 3; shot menu
 at 54 217 4; shot menu-view
 swipe 250 600 250 300; swipe 250 600 250 300; shot menu-view-end

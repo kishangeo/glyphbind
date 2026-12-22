@@ -39,6 +39,7 @@ openjp2 = { workspace = true }
 moxcms = { workspace = true }
 ttf-parser = { workspace = true }
 crc32fast = { workspace = true }
+spellbook = { workspace = true }
 flate2 = { workspace = true }
 rsa = { workspace = true }
 sha2 = { workspace = true }

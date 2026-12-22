@@ -1570,8 +1570,8 @@ fn run(cli: Cli) -> Res {
             println!("Recognised {} page(s).", pages.len());
         }
         Commands::Languages { command } => {
-            use glyphbind_core::ocr::{download_language, language_name, remove_language, tesseract_languages, LANGUAGES};
-            let tess = glyphbind_core::ocr::find_tesseract().ok_or("Tesseract OCR is not installed")?;
+            use glyphbind_core::ocr::{download_language, language_name, remove_language, tesseract_languages, BUILT_IN_LANGUAGES, LANGUAGES};
+            let tess = glyphbind_core::ocr::find_tesseract().ok_or("Tesseract is missing from this copy of Glyphbind: install Glyphbind again")?;
             match command {
                 Some(LangCmd::Add { codes }) => {
                     for c in codes {
@@ -1587,9 +1587,10 @@ fn run(cli: Cli) -> Res {
                 }
                 None => {
                     let have = tesseract_languages(&tess);
-                    println!("Installed: {}", have.iter().map(|c| format!("{} ({c})", language_name(c))).collect::<Vec<_>>().join(", "));
-                    let more: Vec<String> = LANGUAGES.iter().filter(|(c, _)| !have.iter().any(|h| h == c)).map(|(c, n)| format!("{n} ({c})")).collect();
-                    println!("Can be added with `glyphbind languages add <code>`: {}", more.join(", "));
+                    println!("Read by Tesseract, which comes with Glyphbind: {}", have.iter().map(|c| format!("{} ({c})", language_name(c))).collect::<Vec<_>>().join(", "));
+                    let own: Vec<&str> = LANGUAGES.iter().filter(|(c, _)| BUILT_IN_LANGUAGES.contains(c)).map(|(_, n)| *n).collect();
+                    println!("Read by the built-in reader, no choice needed: {}", own.join(", "));
+                    println!("Any other Tesseract language can be added with `glyphbind languages add <code>`.");
                 }
             }
         }
@@ -2239,9 +2240,8 @@ fn run(cli: Cli) -> Res {
             println!("Removed {} blank page(s): {:?}", gone.len(), gone);
         }
         Commands::AutoRotate { input, output } => {
-            let tess = glyphbind_core::ocr::built_in();
             let mut s = open(&input)?;
-            let r = glyphbind_core::pagetools::auto_rotate(&mut s.document, &tess)?;
+            let r = glyphbind_core::pagetools::auto_rotate(&mut s.document)?;
             s.save_as(&output)?;
             for (p, d) in &r {
                 println!("page {p}: turned {d}°");

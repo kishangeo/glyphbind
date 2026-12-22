@@ -17,6 +17,7 @@ adb wait-for-device
 adb install -r "$APK"
 adb shell mkdir -p /sdcard/Download
 adb push packaging/android/scan.pdf "/sdcard/Download/$SAMPLE"
+adb push crates/glyphbind-core/assets/ocr/test/rus.pdf /sdcard/Download/russian.pdf
 adb shell wm size > "$OUT/screen-size.txt"
 adb shell wm density >> "$OUT/screen-size.txt"
 shot() {
@@ -108,6 +109,28 @@ fi
 adb shell cmd package query-activities --brief -a android.intent.action.VIEW -t application/pdf > "$OUT/pdf-handlers.txt" 2>&1 || true
 # The walk through every tool, on the phone.
 case "$(adb shell wm size)" in *1080x2400*) sh packaging/android/walk.sh "$OUT" || exit 1 ;; esac
+# Text recognition by the Tesseract in the APK: a Russian page.
+case "$(adb shell wm size)" in *1080x2400*)
+  adb shell am force-stop "$PKG"; adb shell am start -n "$PKG/.MainActivity" >/dev/null; sleep 15
+  tap "$OPEN_AT"; sleep 8
+  tap_text russian.pdf || echo "russian.pdf not found in the picker" >> "$OUT/problems.txt"
+  sleep 12; shot 70-russian
+  D=$(adb shell wm density | tail -1 | grep -o '[0-9]*' | tail -1)
+  at() { adb shell input tap $(($1 * D / 160)) $(($2 * D / 160)); sleep "${3:-3}"; }
+  at 371 863; at 188 670 4; shot 71-ocr-panel
+  # Open the list of scripts, tick Russian, close the list, Recognize text, save.
+  at 100 701; shot 72-other-scripts
+  at 235 799; shot 73-russian-ticked
+  at 100 701; at 205 799 30; shot 74-russian-read
+  adb shell input keyevent 4; sleep 2
+  at 62 118 8; shot 75-russian-saved
+  adb pull /sdcard/Download/russian.pdf "$OUT/russian-saved.pdf"
+  # Recognised text makes the file longer.
+  if [ "$(wc -c < "$OUT/russian-saved.pdf")" -le "$(wc -c < crates/glyphbind-core/assets/ocr/test/rus.pdf)" ]; then
+    echo "Russian was not recognised" | tee -a "$OUT/problems.txt"
+    exit 1
+  fi ;;
+esac
 PID=$(adb shell pidof "$PKG" | tr -d '\r')
 adb logcat -d --pid="$PID" > "$OUT/log.txt" 2>/dev/null || true
 adb logcat -d -s AndroidRuntime:E ActivityManager:W > "$OUT/system-log.txt" 2>/dev/null || true

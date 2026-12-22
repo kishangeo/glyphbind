@@ -101,6 +101,12 @@ pub fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerRespons
     if compact(ui.ctx()) { ui.horizontal_wrapped(add) } else { ui.horizontal(add) }
 }
 
+/// Shortcuts as this system writes them: "Ctrl+S" is ⌘S on a Mac. (Tabs change with Ctrl+Tab there
+/// too: ⌘Tab belongs to the system.)
+pub fn keys(text: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(target_os = "macos") && text.contains("Ctrl+") { text.replace("Ctrl+", "⌘").replace("⌘Tab", "Ctrl+Tab").replace("⌘Shift+Tab", "Ctrl+Shift+Tab").into() } else { text.into() }
+}
+
 /// A full-width secondary button.
 /// A narrow screen (phones, narrow windows): no tool rail or page sidebar, tool panels take the
 /// whole width, the start screen is one column.
@@ -204,7 +210,7 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
     if pressed(ctx, cmd, Key::L) {
         present::enter(ctx, app);
     }
-    if app.tabs.len() > 1 && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Tab)) {
+    if app.tabs.len() > 1 && ctx.input(|i| (i.modifiers.command || i.modifiers.ctrl) && i.key_pressed(Key::Tab)) {
         let n = app.tabs.len();
         let back = ctx.input(|i| i.modifiers.shift);
         app.switch_tab(if back { (app.active_tab + n - 1) % n } else { (app.active_tab + 1) % n });

@@ -48,7 +48,7 @@ Protect and redact
 - Remove scripts, hidden data and metadata
 
 Scan, OCR and measure
-- Built-in OCR that works offline (Latin scripts, Greek letters, Chinese, Japanese)
+- Built-in OCR that works offline (Latin scripts, Greek, Chinese, Japanese, Korean, Russian, Ukrainian, Hindi, Bengali, Arabic, Persian)
 - Straighten and clean scans, with a before and after preview
 - Find scale bars on micrographs and measure lengths and areas
 
@@ -66,11 +66,16 @@ Automate
 - Compare two versions of a document line by line
 
 Private by design
-Glyphbind has no account, no sign-in and no telemetry. It only connects to the internet when you use a feature that needs it (a reference look-up, a signature time stamp, a certificate check, an OCR language download or saving a web page as PDF), and offline mode turns even those off.
+Glyphbind has no account, no sign-in and no telemetry. It only connects to the internet when you use a feature that needs it (a reference look-up, a signature time stamp, a certificate check or saving a web page as PDF), and offline mode turns even those off.
 
 The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
+
+Version 0.3.16:
+- OCR of Russian, Ukrainian, Greek, Hindi, Bengali, Arabic, Persian and Korean is built in: nothing to install or download
+- More accurate OCR: 95.5 % of the words on 30 scanned pages (94 % before)
+- Saving keeps the undo steps
 
 Version 0.3.15:
 - Text recognition (OCR) is built in and works offline: nothing to install.

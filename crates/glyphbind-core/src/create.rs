@@ -59,10 +59,48 @@ fn absolute(p: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()))
 }
 
-/// Converts a Word, Excel or PowerPoint file to PDF with Microsoft Office.
+/// A program in one of these places, or on PATH under one of these names.
+fn find_program(places: &[&str], names: &[&str]) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    places.iter().map(PathBuf::from).chain(std::env::split_paths(&path).flat_map(|d| names.iter().map(move |n| d.join(n)))).find(|p| p.is_file())
+}
+
+/// LibreOffice, if installed.
+pub fn find_libreoffice() -> Option<PathBuf> {
+    find_program(
+        &["C:\\Program Files\\LibreOffice\\program\\soffice.exe", "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe", "/Applications/LibreOffice.app/Contents/MacOS/soffice"],
+        &["soffice", "libreoffice"],
+    )
+}
+
+/// LibreOffice writes the PDF under the document's own name into a folder: a folder of our own,
+/// from which it is moved to `output`.
+fn libreoffice_to_pdf(soffice: &Path, input: &Path, output: &Path) -> Result<()> {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!("glyphbind-office-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir)?;
+    let mut cmd = Command::new(soffice);
+    // A profile of its own: with a LibreOffice window open, a second one with the same profile does nothing.
+    let profile = dir.join("profile").to_string_lossy().replace('\\', "/").replace(' ', "%20");
+    cmd.arg(format!("-env:UserInstallation=file:///{}", profile.trim_start_matches('/')));
+    cmd.args(["--headless", "--convert-to", "pdf", "--outdir"]).arg(&dir).arg(input);
+    let done = run(cmd, Duration::from_secs(180));
+    let made = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "pdf"));
+    let result = match (done, made) {
+        (_, Some(pdf)) => std::fs::copy(pdf, output).map(|_| ()).map_err(Into::into),
+        (Err(e), None) => Err(e),
+        (Ok(_), None) => Err(bad("LibreOffice did not produce a PDF")),
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// Converts a Word, Excel or PowerPoint file to PDF with Microsoft Office, or with LibreOffice
+/// where Office is not installed.
 pub fn office_to_pdf(input: &Path, output: &Path) -> Result<()> {
-    if !cfg!(windows) {
-        return Err(bad("Office conversion needs Microsoft Office on Windows"));
+    if office_app(input).is_some_and(|app| !crate::doctor::com_registered(&format!("{app}.Application"))) {
+        let soffice = find_libreoffice().ok_or_else(|| bad(if cfg!(windows) { "Converting Office files needs Microsoft Office or LibreOffice" } else { "Converting Office files needs LibreOffice (libreoffice.org)" }))?;
+        return libreoffice_to_pdf(&soffice, &absolute(input)?, output);
     }
     let app = office_app(input).ok_or_else(|| bad("Not an Office document"))?;
     let input = absolute(input)?;
@@ -94,7 +132,10 @@ pub fn find_browser() -> Option<PathBuf> {
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         candidates.push(Path::new(&local).join("Google\\Chrome\\Application\\chrome.exe"));
     }
-    for name in ["microsoft-edge", "google-chrome", "chromium"] {
+    for app in ["Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser"] {
+        candidates.push(Path::new("/Applications").join(format!("{app}.app/Contents/MacOS/{app}")));
+    }
+    for name in ["microsoft-edge", "microsoft-edge-stable", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave-browser"] {
         if let Some(p) = std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())) {
             candidates.push(p);
         }
@@ -349,6 +390,19 @@ mod capture_tests {
 
 #[cfg(test)]
 mod tests {
+    /// Where LibreOffice is installed: a document becomes a PDF with its text.
+    #[test]
+    fn libreoffice_converts_a_document() {
+        let Some(soffice) = super::find_libreoffice() else { return };
+        let dir = std::env::temp_dir().join(format!("glyphbind lo {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a note.txt"), "Ringwoodite in Tenham").unwrap();
+        super::libreoffice_to_pdf(&soffice, &dir.join("a note.txt"), &dir.join("out.pdf")).unwrap();
+        let doc = lopdf::Document::load(dir.join("out.pdf")).unwrap();
+        assert!(crate::text::page_text(&doc, 1).contains("Ringwoodite"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     use super::*;
 
     #[test]
