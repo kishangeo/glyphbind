@@ -1,0 +1,22 @@
+# The Tesseract program and languages that go into Glyphbind's packages (packaging/tesseract/
+# build.sh), kept between runs until the script or the versions in it change.
+# Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+name: tesseract
+description: Builds the Tesseract that goes into the packages
+inputs:
+  target:
+    description: "windows-x64, windows-arm64, macos, linux, android-arm64 or android-x86_64"
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache@v4
+      with:
+        path: dist/tesseract-${{ inputs.target }}
+        key: tesseract-${{ inputs.target }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/tesseract/*') }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+        TESSERACT_WORK="$RUNNER_TEMP/tesseract" sh packaging/tesseract/build.sh ${{ inputs.target }} dist/tesseract-${{ inputs.target }}

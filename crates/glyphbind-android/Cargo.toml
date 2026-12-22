@@ -20,6 +20,7 @@ path = "src/lib.rs"
 glyphbind-app = { path = "../glyphbind-app" }
 eframe = { workspace = true, features = ["android-native-activity"] }
 winit = { version = "0.30", features = ["android-native-activity"] }
+ndk = { version = "0.9", default-features = false }
 
 [package.metadata.android]
 package = "in.kishantiwari.glyphbind"
@@ -37,6 +38,8 @@ icon = "@mipmap/ic_launcher"
 theme = "@android:style/Theme.DeviceDefault.NoActionBar"
 # MainActivity (java/): NativeActivity plus the system's document picker and "save to" screen.
 has_code = true
+# Programs can only be started from the folder where Android unpacks the libraries (Tesseract).
+extract_native_libs = true
 
 [package.metadata.android.application.activity]
 name = "in.kishantiwari.glyphbind.MainActivity"

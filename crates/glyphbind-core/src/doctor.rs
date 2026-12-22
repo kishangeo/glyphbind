@@ -39,14 +39,20 @@ pub(crate) fn com_registered(prog_id: &str) -> bool {
 /// Runs every check. Takes a second or two (it asks Tesseract for its languages).
 pub fn run() -> Vec<Check> {
     let mut out = vec![check("Glyphbind", true, format!("version {}", env!("CARGO_PKG_VERSION")), "")];
-    out.push(check("Text recognition (OCR)", true, "built in", "searchable scans, scale bars"));
+    match crate::reader::model_names() {
+        Ok([pages, labels]) => {
+            out.push(check("Text recognition (OCR)", true, format!("built in: {pages}"), "searchable scans"));
+            out.push(check("Label recognition", true, format!("built in: {labels}"), "scale bars"));
+        }
+        Err(e) => out.push(check("Text recognition (OCR)", false, e.to_string(), "searchable scans, scale bars")),
+    }
     match crate::ocr::find_tesseract() {
         Some(t) => {
             let langs = crate::ocr::tesseract_languages(&t);
-            out.push(check("Tesseract OCR", true, t.display().to_string(), "OCR in more scripts (optional)"));
+            out.push(check("Tesseract OCR", true, t.display().to_string(), "OCR in more scripts, such as Russian or Hindi"));
             out.push(check("OCR languages", !langs.is_empty(), if langs.is_empty() { "none installed".to_string() } else { langs.join(", ") }, "OCR in those languages"));
         }
-        None => out.push(check("Tesseract OCR", false, if cfg!(windows) { "not installed (winget install UB-Mannheim.TesseractOCR)" } else if cfg!(target_os = "macos") { "not installed (brew install tesseract)" } else { "not installed (package tesseract-ocr)" }, "OCR in more scripts, such as Russian or Hindi (optional)")),
+        None => out.push(check("Tesseract OCR", false, "missing: install Glyphbind again", "OCR in more scripts, such as Russian or Hindi")),
     }
     let dicts = crate::spell::languages();
     out.push(check("Spelling dictionaries", !dicts.is_empty(), if dicts.is_empty() { "none found".to_string() } else { dicts.join(", ") }, "Check spelling"));

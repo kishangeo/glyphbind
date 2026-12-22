@@ -5,7 +5,7 @@
 #   dist/Glyphbind-<version>-<arch>.AppImage         any distribution (needs appimagetool on PATH,
 #                                                   or APPIMAGETOOL=/path/to/appimagetool)
 # Run from the project folder:   sh packaging/linux/build-linux.sh
-# Build needs: Rust, a C compiler, pkg-config. Run time needs: libxkbcommon, libGL or Vulkan,
+# Build needs: Rust, a C++ compiler, cmake, git, curl, pkg-config. Run time needs: libxkbcommon, libGL or Vulkan,
 # Wayland or X11 (all present on desktop systems).
 # Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 set -eu
@@ -17,12 +17,16 @@ OUT=dist
 mkdir -p "$OUT"
 
 cargo build --release --locked -p glyphbind-app -p glyphbind-cli
+[ -f "$OUT/tesseract-linux/tesseract" ] || sh packaging/tesseract/build.sh linux "$OUT/tesseract-linux"
 
 # A /usr-style tree shared by every package.
 ROOT="$OUT/linux-root"
 rm -rf "$ROOT"
 install -Dm755 target/release/glyphbind-app "$ROOT/usr/bin/glyphbind-app"
 install -Dm755 target/release/glyphbind "$ROOT/usr/bin/glyphbind"
+mkdir -p "$ROOT/usr/lib/glyphbind" "$ROOT/usr/share/doc/glyphbind"
+cp -R "$OUT/tesseract-linux" "$ROOT/usr/lib/glyphbind/tesseract"
+mv "$ROOT/usr/lib/glyphbind/tesseract/LICENSES.txt" "$ROOT/usr/share/doc/glyphbind/LICENSES-tesseract.txt"
 install -Dm644 packaging/linux/glyphbind.desktop "$ROOT/usr/share/applications/glyphbind.desktop"
 install -Dm644 packaging/linux/in.kishantiwari.glyphbind.metainfo.xml "$ROOT/usr/share/metainfo/in.kishantiwari.glyphbind.metainfo.xml"
 for d in packaging/linux/icons/hicolor/*; do
@@ -45,6 +49,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 dest="${XDG_DATA_HOME:-$HOME/.local/share}"
 mkdir -p "$HOME/.local/bin" "$dest"
 cp "$here/usr/bin/glyphbind-app" "$here/usr/bin/glyphbind" "$HOME/.local/bin/"
+mkdir -p "$HOME/.local/lib"
+cp -R "$here/usr/lib/glyphbind" "$HOME/.local/lib/"
 cp -R "$here/usr/share/icons" "$here/usr/share/applications" "$dest/"
 sed -i "s|^Exec=glyphbind-app|Exec=$HOME/.local/bin/glyphbind-app|" "$dest/applications/glyphbind.desktop"
 update-desktop-database "$dest/applications" 2>/dev/null || true
@@ -76,8 +82,8 @@ Maintainer: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Installed-Size: $SIZE
 Depends: libc6, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrender1, libwayland-client0, libwayland-egl1
 Homepage: https://glyphbind.vercel.app
-Recommends: xdg-desktop-portal | zenity, hunspell, espeak-ng, cups-client, xdg-utils, wl-clipboard | xclip
-Suggests: libreoffice, tesseract-ocr
+Recommends: xdg-desktop-portal | zenity, espeak-ng, cups-client, xdg-utils, wl-clipboard | xclip
+Suggests: libreoffice
 Description: PDF editor for research documents
  Read, edit, annotate, sign, redact, OCR and check PDF files. Everything runs locally.
 EOF

@@ -31,6 +31,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: android-tests
+      - uses: ./.github/actions/tesseract
+        with:
+          target: android-x86_64
       - name: Build the tests for Android
         run: |
           B="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -43,6 +46,7 @@ jobs:
             f=$(grep '"profile":{[^}]*"test":true' build.json | grep -o "\"executable\":\"[^\"]*/$t-[^\"]*\"" | head -1 | cut -d'"' -f4)
             "$B/llvm-strip" "$f" -o "tests-bin/$t"
           done
+          cp -R dist/tesseract-android-x86_64 tests-bin/tesseract
           ls -l tests-bin
       - name: KVM for the emulator
         run: |

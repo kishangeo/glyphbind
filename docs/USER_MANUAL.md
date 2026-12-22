@@ -427,6 +427,8 @@ web and e-mail addresses, formula-like words (MgSiO3), capitalised words (names,
 you include them, and words broken by ligatures the font does not decode. Click a word to see
 it on the page. A suggestion button corrects a comment or field. **Add** puts the word in your
 Windows dictionary, and **Ignore** hides it. On a 13-page paper the check takes about 3 seconds.
+On macOS, Linux and Android the checker and British and American English come with Glyphbind, and
+**Add** keeps your words in Glyphbind's own folder.
 
 Sticky notes, text boxes, callouts, highlight / underline / strike-out, freehand drawing,
 rectangles, ellipses, lines, arrows, polygons, clouds, insert marks, stamps (standard or
@@ -507,16 +509,18 @@ The built-in reader needs no language setting. It reads English, German, French,
 Italian, Portuguese, Dutch, Polish, Czech, Swedish, Turkish, Latin, Chinese and Japanese, and
 Greek letters and symbols in formulas (α, Δ, µ, ±).
 
-Other scripts, on a computer: open **Russian, Hindi, Arabic and other scripts** in the panel.
-They are read by Tesseract, a free program you install once
-(`winget install UB-Mannheim.TesseractOCR`).
+Other scripts: open **Russian, Hindi, Arabic and other scripts** in the panel and tick the
+language of the page: Russian, Ukrainian, Greek, Korean, Hindi, Bengali, Arabic or Persian.
 
+- These are read by Tesseract, which comes with Glyphbind: there is nothing to install or
+  download, on computers and phones alike.
 - Tick a language only for pages written in it: Tesseract then reads them instead of the
   built-in reader.
-- **⬇ Add a language…** downloads one (1–5 MB) from the Tesseract project: Russian, Ukrainian,
-  Greek, Korean, Hindi, Bengali, Arabic, Persian. **×** removes a downloaded language.
+- On a computer, `glyphbind languages add mar` downloads a further Tesseract language (here
+  Marathi) from the Tesseract project; it is then listed in the panel as well.
 
-The built-in reader uses the PP-OCRv6 models of PaddleOCR (PaddlePaddle Authors, Apache License
+The built-in reader uses the PP-OCRv6 models of PaddleOCR, a larger one on computers and a small,
+fast one on phones (PaddlePaddle Authors, Apache License
 2.0: <https://github.com/PaddlePaddle/PaddleOCR>).
 
 ## 7. Forms, signatures and security
@@ -984,7 +988,7 @@ Deleting `settings.json` restores the default settings.
 slightly soft instead of being re-drawn sharper; use the Loupe for fine detail.
 
 **Help → Diagnostics** (or `glyphbind doctor`) lists what Glyphbind found for the features
-that use other programs: Tesseract and its OCR languages, spelling dictionaries, Edge or
+that need them: the text recognition models and languages, spelling dictionaries, Edge or
 Chrome, Microsoft Office, installed fonts, and whether offline mode is on. It also runs quick
 self-tests of the page renderer and the JavaScript engine. **Copy report** puts it all on the
 clipboard, for a bug report.
@@ -992,7 +996,7 @@ clipboard, for a bug report.
 | Problem | What to do |
 |---|---|
 | Text cannot be selected or found | The page is a scan: run OCR (section 6) |
-| Russian, Hindi or Arabic text is wrong after OCR | Add and tick the document's language (6.1) |
+| Russian, Hindi or Arabic text is wrong after OCR | Tick the document's language (6.1) |
 | A citation is not clickable | It may be split across two lines, or the paper has no recognisable reference list |
 | The DOI lookup fails | It needs internet (and **View → Offline mode** off); check the DOI, or use **Search by title** |
 | A very large PDF keeps fewer undo steps | By design: undo copies stay under about 1.5 GB of memory (at least 3 steps) |
@@ -1229,7 +1233,7 @@ for your files.
 - **Back** closes the menu, field, search or tool that is open; with nothing open it leaves the
   app. Pinch with two fingers to zoom.
 - **OCR** and **Read page aloud** work as on a computer (the phone's own voice reads).
-- Not on Android: e-mail, OCR of Russian, Hindi, Arabic and similar scripts, spelling, scanner input, Office and
+- Not on Android: e-mail, scanner input, Office and
   web-page conversion, the Library (it indexes folders, which Android does not let apps read)
   and the system certificate store.
 
@@ -1240,7 +1244,7 @@ The editor itself is the same everywhere. A few features use helpers from the sy
 | Feature | Windows | macOS | Linux |
 |---|---|---|---|
 | Printing | print dialog | default printer (CUPS) | default printer (`lp`, CUPS) |
-| Spelling | Windows spell checker | Hunspell (`brew install hunspell` and a dictionary) | Hunspell (`hunspell` and a dictionary package) |
+| Spelling | Windows spell checker | built in (English), and Hunspell dictionaries you have | built in (English), and Hunspell dictionaries you have |
 | Read aloud | Windows voices | the system voice (`say`) | `espeak-ng` |
 | Send by e-mail | your mail program | Mail | your mail program (`xdg-email`) |
 | Copy an area as a picture, PDF from clipboard | built in | built in | `wl-clipboard` (Wayland) or `xclip` (X11) |
@@ -1248,7 +1252,7 @@ The editor itself is the same everywhere. A few features use helpers from the sy
 | PDF from Office files | Microsoft Office, else LibreOffice | LibreOffice | LibreOffice |
 | Scanner | yes | no | no |
 | Shortcuts | Ctrl | ⌘ (Ctrl+Tab changes tabs) | Ctrl |
-| OCR of Russian, Hindi, Arabic… | Tesseract | Tesseract (`brew install tesseract`) | `tesseract-ocr` |
+| OCR, all scripts | built in | built in | built in |
 
 Settings, plugins and profiles are kept in `%APPDATA%\Glyphbind` (Windows),
 `~/Library/Application Support/Glyphbind` (macOS) or `~/.config/Glyphbind` (Linux).

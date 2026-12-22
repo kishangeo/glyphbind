@@ -2,7 +2,8 @@
 # Needs the Windows SDK (makeappx.exe, signtool.exe); GitHub's windows-latest runners have it.
 #
 #   .\packaging\msix\build-msix.ps1 -Exe target\x86_64-pc-windows-msvc\release\glyphbind-app.exe `
-#       -Cli target\x86_64-pc-windows-msvc\release\glyphbind.exe -Arch x64
+#       -Cli target\x86_64-pc-windows-msvc\release\glyphbind.exe `
+#       -Tesseract dist\tesseract-windows-x64 -Arch x64
 #
 # For the Store: pass -IdentityName, -Publisher ("CN=..." exactly as Partner Center shows) and
 # -PublisherDisplayName; upload the .msix (or the .msixbundle from -Bundle) unsigned: the Store
@@ -11,6 +12,8 @@
 param(
     [Parameter(Mandatory)] [string] $Exe,
     [Parameter(Mandatory)] [string] $Cli,
+    # The folder made by packaging/tesseract/build.sh for this processor.
+    [Parameter(Mandatory)] [string] $Tesseract,
     [ValidateSet("x64", "arm64")] [string] $Arch = "x64",
     [string] $IdentityName = "KishanTiwari.Glyphbind",
     [string] $Publisher = "CN=Kishan Tiwari",
@@ -44,6 +47,7 @@ if (Test-Path $layout) { Remove-Item -Recurse -Force $layout }
 New-Item -ItemType Directory -Force $layout | Out-Null
 Copy-Item $Exe (Join-Path $layout "glyphbind-app.exe")
 Copy-Item $Cli (Join-Path $layout "glyphbind.exe")
+Copy-Item -Recurse $Tesseract (Join-Path $layout "tesseract")
 Copy-Item -Recurse packaging\msix\Assets (Join-Path $layout "Assets")
 Copy-Item assets\fonts\LICENSE-Inter.txt $layout
 # (No separate copy of the manual: it is built into the app; Help → Save the user manual as PDF.)

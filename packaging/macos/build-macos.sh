@@ -17,8 +17,13 @@ for t in aarch64-apple-darwin x86_64-apple-darwin; do
   cargo build --release --locked --target "$t" -p glyphbind-app -p glyphbind-cli
 done
 
+[ -f "$OUT/tesseract-macos/tesseract" ] || sh packaging/tesseract/build.sh macos "$OUT/tesseract-macos"
+
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin" "$APP/Contents/Helpers"
+cp "$OUT/tesseract-macos/tesseract" "$APP/Contents/Helpers/tesseract"
+cp -R "$OUT/tesseract-macos/tessdata" "$APP/Contents/Resources/tessdata"
+cp "$OUT/tesseract-macos/LICENSES.txt" "$APP/Contents/Resources/LICENSES-tesseract.txt"
 lipo -create -output "$APP/Contents/MacOS/glyphbind-app" \
   target/aarch64-apple-darwin/release/glyphbind-app target/x86_64-apple-darwin/release/glyphbind-app
 # The command-line tool lives in Resources/bin: "glyphbind" and "Glyphbind" would be the same
@@ -31,7 +36,7 @@ cp docs/*.pdf "$APP/Contents/Resources/" 2>/dev/null || true
 cp assets/fonts/LICENSE-Inter.txt "$APP/Contents/Resources/"
 
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
-  codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP/Contents/Resources/bin/glyphbind"
+  codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP/Contents/Resources/bin/glyphbind" "$APP/Contents/Helpers/tesseract"
   codesign --force --options runtime --timestamp --entitlements packaging/macos/entitlements.plist --sign "$MACOS_SIGN_IDENTITY" "$APP"
 else
   codesign --force --deep --sign - "$APP"

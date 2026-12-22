@@ -34,7 +34,7 @@ pub fn organize(ui: &mut Ui, app: &mut GlyphbindApp) {
             app.edit(|d| glyphbind_core::pagetools::remove_blank_pages(d, 0.002).map(|g| if g.is_empty() { "No blank pages".to_string() } else { format!("Removed blank page(s) {g:?}") }));
         }
         if ui.button("Turn sideways and upside-down pages").on_hover_text("Reads a few lines of each page to see which way the text runs").clicked() {
-            app.edit(|d| glyphbind_core::pagetools::auto_rotate(d, &glyphbind_core::ocr::built_in()).map(|r| if r.is_empty() { "All pages already read upright".to_string() } else { format!("Turned {} page(s)", r.len()) }));
+            app.edit(|d| glyphbind_core::pagetools::auto_rotate(d).map(|r| if r.is_empty() { "All pages already read upright".to_string() } else { format!("Turned {} page(s)", r.len()) }));
         }
         crate::ui::row(ui, |ui| {
             if ui.button("Split at separator sheets…").on_hover_text("Pages with a QR code saying \"split\", or blank pages, divide the documents").clicked() {

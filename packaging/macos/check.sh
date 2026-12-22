@@ -15,6 +15,8 @@ hdiutil detach /tmp/glyphbind-dmg -quiet
 grep -q "  0 font files" "$OUT/doctor.txt" && problem "no installed fonts found"
 G=/Applications/Glyphbind.app/Contents/Resources/bin/glyphbind
 "$G" ocr "$SCAN" /tmp/ocr.pdf && "$G" text /tmp/ocr.pdf | grep -qi ringwoodite || problem "OCR did not read the scan"
+sh packaging/ocr-check.sh "$G" | tee "$OUT/ocr.txt"
+grep -q "^all read" "$OUT/ocr.txt" || problem "OCR models or languages"
 "$G" scale-bars "$SCAN" | tee "$OUT/scale-bars.txt"
 LOG="$PWD/$OUT/app.log"; : > "$LOG"
 shot() { screencapture -x "$OUT/$1.png"; pgrep -x glyphbind-app >/dev/null || { problem "stopped before $1"; tail -20 "$LOG"; exit 1; }; }

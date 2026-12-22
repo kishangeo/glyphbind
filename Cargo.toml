@@ -41,6 +41,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 moxcms = "*"
 ttf-parser = "0.25"
 crc32fast = "1"
+spellbook = "0.4.2"
 flate2 = "1"
 rsa = { version = "0.9", features = ["sha2"] }
 sha2 = { version = "0.10", features = ["oid"] }

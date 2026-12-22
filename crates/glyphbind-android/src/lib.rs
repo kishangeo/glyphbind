@@ -5,6 +5,26 @@
 //! On other systems this crate is empty.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
+/// Copies the files of an asset folder that are not in `to` yet, or have another size there.
+#[cfg(target_os = "android")]
+fn unpack(assets: &ndk::asset::AssetManager, from: &str, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    let folder = std::ffi::CString::new(from)?;
+    for name in assets.open_dir(&folder).into_iter().flatten() {
+        let name = name.to_string_lossy().into_owned();
+        let path = std::ffi::CString::new(format!("{from}/{name}"))?;
+        let Some(mut asset) = assets.open(&path) else { continue };
+        let dest = to.join(&name);
+        if std::fs::metadata(&dest).is_ok_and(|m| m.len() == asset.length() as u64) {
+            continue;
+        }
+        let part = to.join(format!("{name}.part"));
+        std::io::copy(&mut asset, &mut std::fs::File::create(&part)?)?;
+        std::fs::rename(part, dest)?;
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
@@ -25,6 +45,16 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
             }
             before(info);
         }));
+    }
+    // Tesseract reads its languages from files: they are unpacked on the first start.
+    if let Some(dir) = app.internal_data_path().map(|d| d.join("tessdata")) {
+        std::env::set_var("GLYPHBIND_TESSDATA", &dir);
+        let assets = app.asset_manager();
+        std::thread::spawn(move || {
+            if let Err(e) = unpack(&assets, "tessdata", &dir).and_then(|_| unpack(&assets, "tessdata/configs", &dir.join("configs"))) {
+                eprintln!("Tesseract's languages could not be unpacked: {e}");
+            }
+        });
     }
     // The status bar at the top and the navigation bar or taskbar at the bottom: the window's
     // content rectangle says what they leave free.

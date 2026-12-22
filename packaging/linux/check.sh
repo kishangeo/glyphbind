@@ -14,6 +14,8 @@ apt-get install -y -qq --no-install-recommends xvfb openbox xdotool imagemagick 
 glyphbind --version
 glyphbind doctor | tee "$OUT/doctor.txt"
 if grep -q "  0 font files" "$OUT/doctor.txt"; then echo "PROBLEM: no installed fonts found" | tee -a "$OUT/problems.txt"; fi
+sh "$(dirname "$0")/../ocr-check.sh" glyphbind | tee "$OUT/ocr.txt"
+grep -q "^all read" "$OUT/ocr.txt" || { echo "PROBLEM: OCR models or languages" | tee -a "$OUT/problems.txt"; exit 1; }
 Xvfb :9 -screen 0 1360x860x24 >/dev/null 2>&1 &
 export DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1 GLYPHBIND_STARTUP_LOG=1
 sleep 2
@@ -45,6 +47,7 @@ glyphbind text /tmp/scan.pdf 2>/dev/null | grep -qi ringwoodite || problem "the 
 # The AppImage, unpacked (containers have no FUSE), without the library the package brought.
 apt-get remove -y -qq libxkbcommon-x11-0 >/dev/null 2>&1 || true
 cp "$APPIMAGE" /tmp/g.AppImage; chmod +x /tmp/g.AppImage; (cd /tmp && ./g.AppImage --appimage-extract >/dev/null)
+sh "$(dirname "$0")/../ocr-check.sh" /tmp/squashfs-root/usr/bin/glyphbind | grep -q "^all read" || problem "OCR in the AppImage"
 /tmp/squashfs-root/AppRun /tmp/scan.pdf > "$OUT/appimage.log" 2>&1 &
 APP=$!
 drawn "$OUT/appimage.log" || { problem "the AppImage drew nothing"; tail -5 "$OUT/appimage.log"; }

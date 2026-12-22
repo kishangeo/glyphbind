@@ -88,9 +88,9 @@ Partner Center → the app → **Start your submission**, then each page:
 > To test: open any PDF with Open (Ctrl+O) or the start screen; try Comment (highlight, note),
 > Organize (page grid), Protect → Redact, and Ctrl+K (command palette). F1 opens the built-in
 > user manual. Text recognition (OCR) is built in and works offline; the free Tesseract
-> program, installed separately, is only used for scripts such as Russian or Hindi.
+> program in the package is used for scripts such as Russian or Hindi.
 > The internetClient capability is used only when the user asks for: a DOI look-up (Crossref),
-> a signature time stamp, a certificate revocation check, an OCR language download, or saving a
+> a signature time stamp, a certificate revocation check, or saving a
 > web page as PDF. Offline mode (start screen) disables all network access.
 > Process launches (reported by the optional "Blocked executables" test): PowerShell runs the
 > built-in Windows voices for Read aloud (System.Speech); cmd starts the user's own text editor
@@ -103,7 +103,7 @@ Partner Center → the app → **Start your submission**, then each page:
 > Glyphbind is a classic Win32 desktop application packaged with the Desktop Bridge. It needs
 > full trust to read and write the PDF files the user opens and saves anywhere on their PC, to
 > print through the Windows print dialog, to sign with certificates in the user's Windows
-> certificate store and smart cards, and to run the user's own OCR engine (Tesseract) when they
+> certificate store and smart cards, and to run the packaged OCR engine (Tesseract) when they
 > ask for text recognition. It has no services, drivers or background tasks.
 
 Then **Submit to the Store**. Certification usually takes from a few hours to a few days;

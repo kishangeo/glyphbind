@@ -508,8 +508,6 @@ pub enum JobResult {
     Validation(Result<(PathBuf, glyphbind_core::sign::LtvReport), String>),
     /// Folder search hits and number of files searched.
     Folder(Vec<glyphbind_core::inspect::FolderHit>, usize),
-    /// OCR languages were added or removed (message).
-    Languages(String),
     /// The reference list found for document `serial`.
     Citations(u64, glyphbind_core::citations::References),
     /// A built or loaded library index.
@@ -695,8 +693,8 @@ pub struct GlyphbindApp {
     pub label_new: glyphbind_core::outline::LabelRange,
     pub compare_with: String,
     pub compare_result: Option<Vec<glyphbind_core::convert::PageDiff>>,
-    /// Detected Tesseract (path, languages); None = not looked yet.
-    pub tesseract: Option<Option<(PathBuf, Vec<String>)>>,
+    /// Tesseract's languages; None = not looked yet.
+    pub tesseract: Option<Option<Vec<String>>>,
     pub ocr_lang: String,
     /// Saved between sessions (theme, author, recent files, positions).
     pub settings: crate::settings::Settings,
@@ -2390,10 +2388,6 @@ impl GlyphbindApp {
                         self.cites = Some(Arc::new(refs));
                         self.cite_spots.clear();
                     }
-                }
-                JobResult::Languages(msg) => {
-                    self.status_message = msg;
-                    self.tesseract = None; // list the languages again
                 }
                 JobResult::Folder(hits, searched) => {
                     self.status_message = format!("{} match(es) in {searched} PDF file(s)", hits.len());

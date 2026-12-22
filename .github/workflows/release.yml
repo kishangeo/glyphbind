@@ -1,5 +1,6 @@
 # Release builds for every platform, attached to a draft GitHub release.
-# Start it by pushing a tag (git tag v0.1.0 && git push origin v0.1.0) or from the Actions tab.
+# Start it by pushing a tag (git tag v0.1.0 && git push origin v0.1.0); from the Actions tab it
+# builds and checks everything without making a release.
 #
 # Optional secrets (each step is skipped without them):
 #   WINDOWS_PFX_BASE64, WINDOWS_PFX_PASSWORD   code-signing certificate for the installer, the
@@ -45,9 +46,18 @@ jobs:
       - name: Build
         # glyphbind.exe is the small launcher: the command line runs inside glyphbind-app.exe.
         run: cargo build --release --locked --target $env:TARGET -p glyphbind-app -p glyphbind-cli --features glyphbind-cli/launcher
+      - uses: ./.github/actions/tesseract
+        with:
+          target: windows-${{ matrix.arch }}
       - name: Test (x64)
         if: matrix.arch == 'x64'
-        run: cargo test --release --locked --target $env:TARGET --workspace --features glyphbind-cli/launcher
+        env:
+          GLYPHBIND_NEED_TESSERACT: 1
+        run: |
+          # The tests look for Tesseract beside themselves.
+          New-Item -ItemType Directory -Force target/$env:TARGET/release/deps | Out-Null
+          Copy-Item -Recurse -Force dist/tesseract-windows-x64 target/$env:TARGET/release/deps/tesseract
+          cargo test --release --locked --target $env:TARGET --workspace --features glyphbind-cli/launcher
       - name: Stage
         shell: pwsh
         run: |
@@ -55,13 +65,22 @@ jobs:
           New-Item -ItemType Directory -Force $stage | Out-Null
           Copy-Item target/$env:TARGET/release/glyphbind-app.exe, target/$env:TARGET/release/glyphbind.exe $stage/
           Copy-Item docs/*.pdf, assets/fonts/LICENSE-Inter.txt, README.md, LICENSE $stage/
+          Copy-Item -Recurse dist/tesseract-${{ matrix.arch == 'x64' && 'windows-x64' || 'windows-arm64' }} $stage/tesseract
+      - name: Every text recognition model, used from the package (x64)
+        # In a folder with letters of other scripts, as a user's name can put it.
+        if: matrix.arch == 'x64'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/Café Жук हि"
+          cp -R dist/stage-x64 "$RUNNER_TEMP/Café Жук हि/stage"
+          sh packaging/ocr-check.sh "$RUNNER_TEMP/Café Жук हि/stage/glyphbind.exe"
       - name: Sign the programs
         if: env.PFX != ''
         shell: pwsh
         run: |
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/sign.pfx", [Convert]::FromBase64String($env:PFX))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          & $signtool sign /fd SHA256 /f "$env:RUNNER_TEMP/sign.pfx" /p "${{ secrets.WINDOWS_PFX_PASSWORD }}" /tr http://timestamp.digicert.com /td SHA256 dist/stage-${{ matrix.arch }}/*.exe
+          & $signtool sign /fd SHA256 /f "$env:RUNNER_TEMP/sign.pfx" /p "${{ secrets.WINDOWS_PFX_PASSWORD }}" /tr http://timestamp.digicert.com /td SHA256 dist/stage-${{ matrix.arch }}/*.exe dist/stage-${{ matrix.arch }}/tesseract/tesseract.exe
       - name: Portable zip
         shell: pwsh
         run: |
@@ -87,7 +106,7 @@ jobs:
           PUB: ${{ secrets.MSIX_PUBLISHER }}
           PUBD: ${{ secrets.MSIX_PUBLISHER_DISPLAY }}
         run: |
-          $a = @{ Exe = "dist/stage-${{ matrix.arch }}/glyphbind-app.exe"; Cli = "dist/stage-${{ matrix.arch }}/glyphbind.exe"; Arch = "${{ matrix.arch }}" }
+          $a = @{ Exe = "dist/stage-${{ matrix.arch }}/glyphbind-app.exe"; Cli = "dist/stage-${{ matrix.arch }}/glyphbind.exe"; Tesseract = "dist/stage-${{ matrix.arch }}/tesseract"; Arch = "${{ matrix.arch }}" }
           if ($env:IDN) { $a.IdentityName = $env:IDN; $a.Publisher = $env:PUB; $a.PublisherDisplayName = $env:PUBD }
           elseif ($env:PFX) { $a.Pfx = "$env:RUNNER_TEMP/sign.pfx"; $a.PfxPassword = "${{ secrets.WINDOWS_PFX_PASSWORD }}" }
           ./packaging/msix/build-msix.ps1 @a
@@ -143,8 +162,13 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/tesseract
+        with:
+          target: macos
       - name: Test
-        run: cargo test --release --locked --workspace
+        run: |
+          mkdir -p target/release/deps && cp -R dist/tesseract-macos target/release/deps/tesseract
+          GLYPHBIND_NEED_TESSERACT=1 cargo test --release --locked --workspace
       - name: Import the signing certificate
         if: env.P12 != ''
         run: |
@@ -188,8 +212,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-0 libgl1-mesa-dev libegl1-mesa-dev libwayland-dev libx11-dev libfuse2 file
+      - uses: ./.github/actions/tesseract
+        with:
+          target: linux
       - name: Test
-        run: cargo test --release --locked --workspace
+        run: |
+          mkdir -p target/release/deps && cp -R dist/tesseract-linux target/release/deps/tesseract
+          GLYPHBIND_NEED_TESSERACT=1 cargo test --release --locked --workspace
       - name: appimagetool
         run: |
           arch=$(uname -m)
@@ -221,6 +250,8 @@ jobs:
     uses: ./.github/workflows/desktop-checks.yml
 
   release:
+    # Only for a tag: a run from the Actions tab is a rehearsal.
+    if: startsWith(github.ref, 'refs/tags/')
     needs: [windows, msix-bundle, macos, linux, android, android-starts, desktop-checks]
     runs-on: ubuntu-latest
     steps:
