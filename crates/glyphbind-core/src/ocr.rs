@@ -129,6 +129,11 @@ fn words_tsv(words: &[crate::reader::Word]) -> String {
 
 /// The Tesseract that came with Glyphbind.
 fn bundled_tesseract() -> Option<PathBuf> {
+    // The tests are told its folder where it must be tested.
+    #[cfg(test)]
+    if let Some(d) = std::env::var_os("GLYPHBIND_NEED_TESSERACT") {
+        return Some(Path::new(&d).join(if cfg!(windows) { "tesseract.exe" } else { "tesseract" }));
+    }
     if cfg!(target_os = "android") {
         // Programs run only from the folder of the app's libraries, under a library's name.
         let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
@@ -646,9 +651,7 @@ mod tests {
     /// Every script that the built-in reader does not know, by the Tesseract that comes with Glyphbind.
     #[test]
     fn other_scripts_are_read_by_the_bundled_tesseract() {
-        // GLYPHBIND_NEED_TESSERACT: its folder, where it must be tested.
-        let told = std::env::var_os("GLYPHBIND_NEED_TESSERACT").map(|d| Path::new(&d).join(if cfg!(windows) { "tesseract.exe" } else { "tesseract" }));
-        let Some(tess) = told.or_else(bundled_tesseract) else {
+        let Some(tess) = bundled_tesseract() else {
             return eprintln!("no Tesseract beside the test program (packaging/tesseract/build.sh); skipped");
         };
         let samples: &[(&str, &[u8], &[&str])] = &[
