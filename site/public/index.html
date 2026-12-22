@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.13",
+    "softwareVersion": "0.3.14",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.3.13</a>
+        <a href="#new">New in 0.3.14</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.13, 21 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.3.14, 22 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -178,14 +178,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.3.13</h2>
-      <p class="section-lead reveal">Safe redaction on scanned pages, reference lists found in many more papers, and surer scale bars, on top of 0.3.12's steady scrolling.</p>
+      <h2 class="reveal">New in 0.3.14</h2>
+      <p class="section-lead reveal">Glyphbind for Android works by touch, and updates install over it from now on, on top of 0.3.13's safe redaction on scans.</p>
       <ul class="news reveal">
-        <li><strong>Redaction on scans</strong><span>Redacting or replacing a word on a scanned page removes only that word; the rest of the page stays.</span></li>
+        <li><strong>Android, by touch</strong><span>A finger scrolls the page, taps select pages in Organize, and buttons are finger-sized.</span></li>
+        <li><strong>Android updates</strong><span>The app now has a permanent signing key. Uninstall an older Glyphbind once; later versions install over this one.</span></li>
+        <li><strong>Redaction on scans</strong><span>New in 0.3.13: redacting or replacing a word on a scanned page removes only that word; the rest of the page stays.</span></li>
         <li><strong>More reference lists</strong><span>Nature, PNAS and Science lists, abstracts and old scans: citations link to their entries in many more papers.</span></li>
-        <li><strong>Surer scale bars</strong><span>Each label is paired with its own bar, and frames and box edges are no longer taken for bars.</span></li>
-        <li><strong>Steady scrolling</strong><span>New in 0.3.12: the view glides from one page to the next, and Page Down moves by a screen, so no text is skipped.</span></li>
-        <li><strong>Back to the same spot</strong><span>New in 0.3.12: tabs and reopened files return to where you were reading on the page.</span></li>
+        <li><strong>Surer scale bars</strong><span>New in 0.3.13: each label is paired with its own bar, and frames and box edges are no longer taken for bars.</span></li>
       </ul>
     </section>
 
@@ -514,7 +514,18 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.13 <span class="tag">Latest</span></h3><time datetime="2026-12-21">21 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.13">Downloads for 0.3.13</a></header>
+        <header><h3>0.3.14 <span class="tag">Latest</span></h3><time datetime="2026-12-22">22 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.14">Downloads for 0.3.14</a></header>
+        <ul>
+          <li>Android: from this version the app is signed with Glyphbind's permanent key, so later versions install over it as updates. Earlier Android versions each had a different test key: uninstall the old Glyphbind once before installing 0.3.14.</li>
+          <li>Android: a finger drawn over the page scrolls it. (Only the scroll bar moved the page before.) The page thumbnails scroll the same way; reorder pages with Move to start / Move to end, or Cut and Paste when you hold a page.</li>
+          <li>Android: in Organize, tap pages to select several. A tap can no longer rotate or delete a page by accident.</li>
+          <li>Android: small buttons are high enough for a finger, instructions say "tap" and no longer ask for keys, and menus no longer list keyboard shortcuts.</li>
+          <li>Phones and narrow windows: the hint above the page grid wraps, and the grid's last column is no longer cut off.</li>
+          <li>The title found for a conference abstract no longer runs on into its authors.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.13</h3><time datetime="2026-12-21">21 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.13">Downloads for 0.3.13</a></header>
         <ul>
           <li>A scale bar typed or printed as "1,000 nm" is read as 1000 nm. (It was read as 1 nm, so lengths came out 1000 times too small.) Numbers can be typed as 0.5, 0,5 or 1,000.</li>
           <li>Very small values are shown and exported in full: values under 0.000001 read off a plot were saved as 0.</li>
@@ -815,9 +826,9 @@
           </article>
           <article class="platform reveal" data-os="android">
             <h3>Android</h3>
-            <p class="sub">Android 8 or newer. First version, best on tablets</p>
+            <p class="sub">Android 8 or newer, phones and tablets</p>
             <a class="btn btn-primary" data-asset="Glyphbind-android.apk">APK</a>
-            <span class="small">Install it from your browser's downloads; Android asks once to allow installing from it.</span>
+            <span class="small">Install it from your browser's downloads; Android asks once to allow installing from it. Had a version before 0.3.14? Uninstall it first, once.</span>
           </article>
         </div>
         <div class="install">

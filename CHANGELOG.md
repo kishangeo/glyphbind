@@ -5,7 +5,8 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.3.14 - 2026-12-22
+- Android: from this version the app is signed with Glyphbind's permanent key, so later versions install over it as updates. Earlier Android versions each had a different test key: uninstall the old Glyphbind once before installing 0.3.14.
 - Android: a finger drawn over the page scrolls it. (Only the scroll bar moved the page before.) The page thumbnails scroll the same way; reorder pages with Move to start / Move to end, or Cut and Paste when you hold a page.
 - Android: in Organize, tap pages to select several. A tap can no longer rotate or delete a page by accident.
 - Android: small buttons are high enough for a finger, instructions say "tap" and no longer ask for keys, and menus no longer list keyboard shortcuts.
