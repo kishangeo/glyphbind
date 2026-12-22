@@ -2506,6 +2506,9 @@ fn the_view_rests_after_zooming_and_jumping() {
         h.frames(10);
         assert!((offset(&h) - at).abs() < 2.0, "{mode:?}: slid from {at} to {} after zooming in", offset(&h));
         h.app.select_page(2);
+        if mode == crate::state::ViewMode::Rendered {
+            h.settle(); // a page chosen is shown from its top once its picture is there
+        }
         h.frames(20);
         let at = offset(&h);
         h.frames(10);
