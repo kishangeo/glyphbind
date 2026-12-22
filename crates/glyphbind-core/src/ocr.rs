@@ -428,11 +428,10 @@ pub fn recognize_png(tesseract: &Path, png: &[u8], lang: &str) -> Result<Vec<u8>
     let mut cmd = Command::new(tesseract);
     cmd.arg(&img).arg(&out);
     tell_tesseract(&mut cmd, tesseract, lang);
-    cmd.args(["--dpi", &format!("{OCR_DPI}"), "--psm", page_mode(lang), "pdf"]);
+    cmd.args(["--dpi", &format!("{OCR_DPI}"), "--psm", page_mode(lang)]);
+    // Options go before "pdf": after it, Linux and macOS take them for file names.
     let korean = page_mode(lang) == "4";
-    if korean {
-        cmd.args(["-c", "tessedit_create_txt=1", "-c", "tessedit_create_tsv=1"]);
-    }
+    cmd.args(if korean { &["-c", "tessedit_create_txt=1", "-c", "tessedit_create_tsv=1"][..] } else { &["pdf"] });
     // Pages run in parallel; one thread per Tesseract keeps them from competing.
     cmd.env("OMP_THREAD_LIMIT", "1");
     hide_window(&mut cmd);
