@@ -22,9 +22,23 @@ fn item(ui: &mut Ui, enabled: bool, text: &str, shortcut: &str) -> bool {
     clicked
 }
 
+/// A menu of the menu bar. On a phone the long ones scroll: their last commands lay below the
+/// bottom of the screen.
+fn menu(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) {
+    let compact = super::compact(ui.ctx());
+    let room = ui.ctx().content_rect().height() - 130.0;
+    ui.menu_button(name, |ui| {
+        if compact {
+            egui::ScrollArea::vertical().id_salt(name).max_height(room).show(ui, add);
+        } else {
+            add(ui);
+        }
+    });
+}
+
 fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let has = app.session.is_some();
-    ui.menu_button("File", |ui| {
+    menu(ui, "File", |ui| {
         if item(ui, true, "📄  New blank PDF", "Ctrl+N") {
             actions::request(app, ctx, Pending::New);
         }
@@ -121,7 +135,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             actions::request(app, ctx, Pending::Quit);
         }
     });
-    ui.menu_button("Edit", |ui| {
+    menu(ui, "Edit", |ui| {
         let undo = app.undo.last().map(|(_, l)| format!("⟲  Undo {l}"));
         let redo = app.redo.last().map(|(_, l)| format!("⟳  Redo {l}"));
         if item(ui, undo.is_some(), undo.as_deref().unwrap_or("⟲  Undo"), "Ctrl+Z") {
@@ -177,7 +191,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             app.tool = Tool::Measure;
         }
     });
-    ui.menu_button("View", |ui| {
+    menu(ui, "View", |ui| {
         if item(ui, true, "⌨  Command palette…", "Ctrl+K") {
             app.palette = Some((String::new(), 0));
         }
@@ -361,14 +375,14 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             app.dark = !app.dark;
         }
     });
-    ui.menu_button("Tools", |ui| {
+    menu(ui, "Tools", |ui| {
         for t in Tool::ALL.into_iter().filter(|t| t.here()) {
             if item(ui, has, &format!("{}  {}", t.icon(), t.label()), "") {
                 app.tool = t;
             }
         }
     });
-    ui.menu_button("Help", |ui| {
+    menu(ui, "Help", |ui| {
         if item(ui, true, "📖  User manual", "F1") {
             actions::open_manual(app);
         }

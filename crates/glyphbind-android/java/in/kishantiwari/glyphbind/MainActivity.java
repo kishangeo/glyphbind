@@ -56,7 +56,7 @@ public class MainActivity extends NativeActivity {
     protected void onCreate(Bundle saved) {
         current = this;
         // The keyboard takes its room from the window instead of covering the field typed in.
-        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         super.onCreate(saved);
         typing = new Typing(this);
         addContentView(typing, new android.view.ViewGroup.LayoutParams(1, 1));
@@ -178,6 +178,7 @@ public class MainActivity extends NativeActivity {
                     m.showSoftInput(a.typing, 0);
                 } else {
                     m.hideSoftInputFromWindow(a.typing.getWindowToken(), 0);
+                    a.typing.clearFocus();
                 }
             }
         });

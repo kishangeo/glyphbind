@@ -122,6 +122,44 @@ pub fn read(pic: &Picture) -> Result<Vec<Word>> {
     Ok(out)
 }
 
+/// The box drawn in to the letters themselves: a scale bar just under its label must not lie
+/// inside the label's box. Unchanged where the background is too uneven to tell.
+pub fn to_the_ink(pic: &Picture, b: [f32; 4]) -> [f32; 4] {
+    let (x0, y0) = (b[0].max(0.0) as usize, b[1].max(0.0) as usize);
+    let (x1, y1) = ((b[2].max(0.0).ceil() as usize).min(pic.w), (b[3].max(0.0).ceil() as usize).min(pic.h));
+    if x1 < x0 + 4 || y1 < y0 + 6 {
+        return b;
+    }
+    let v = |x: usize, y: usize| pic.rgb[(y * pic.w + x) * 3..][..3].iter().map(|c| *c as i32).sum::<i32>() / 3;
+    // The background: the commonest shade in the box.
+    let mut shades = [0u32; 16];
+    (y0..y1).for_each(|y| (x0..x1).for_each(|x| shades[(v(x, y) / 16) as usize] += 1));
+    let paper = (0..16).max_by_key(|i| shades[*i]).unwrap_or(0) as i32 * 16 + 8;
+    let ink = |x: usize, y: usize| (v(x, y) - paper).abs() > 80;
+    let rows: Vec<bool> = (y0..y1).map(|y| (x0..x1).any(|x| ink(x, y))).collect();
+    // From the middle row to the first clear gap above and below (the dot of an i is nearer).
+    let (gap, mid) = ((rows.len() / 12).max(1), rows.len() / 2);
+    let reach = |step: isize| {
+        let (mut at, mut last, mut clear) = (mid as isize, mid as isize, 0);
+        while at >= 0 && at < rows.len() as isize && clear <= gap {
+            if rows[at as usize] {
+                (last, clear) = (at, 0);
+            } else {
+                clear += 1;
+            }
+            at += step;
+        }
+        last as usize
+    };
+    let (top, bottom) = (reach(-1), reach(1));
+    if bottom < top + 4 {
+        return b;
+    }
+    let col = |x: &usize| (y0 + top..=y0 + bottom).any(|y| ink(*x, y));
+    let (left, right) = ((x0..x1).find(col).unwrap_or(x0), (x0..x1).rev().find(col).unwrap_or(x1 - 1));
+    [left as f32, (y0 + top) as f32, right as f32 + 1.0, (y0 + bottom) as f32 + 1.0]
+}
+
 /// Degrees the page must turn clockwise to read upright (0, 90, 180 or 270), from its longest
 /// lines read both ways; None when there is too little text to tell.
 pub fn orientation(pic: &Picture) -> Result<Option<i64>> {

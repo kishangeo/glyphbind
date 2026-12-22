@@ -56,6 +56,11 @@ fn round_value(v: f64) -> bool {
 
 /// Scale-bar labels read by OCR often have µ read as u, p, j or y, and 0 as O.
 fn parse_ocr_length(text: &str) -> Option<(f64, String)> {
+    // ".2mm": a digit was lost before the point (0.2 mm), or the point is a speck (2 mm).
+    // Ten times too long or too short is worse than no reading.
+    if text.trim_start().strip_prefix(['.', ',']).is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit())) {
+        return None;
+    }
     // Stray marks next to the label ("$10 um", "50 µm.") are dropped.
     let text = text.trim_matches(|c: char| !(c.is_alphanumeric() || c == 'µ' || c == 'μ'));
     // Microscope data bars (JEOL, Hitachi) print a slashed zero, which OCR reads as
@@ -460,8 +465,13 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
             let mut located: Vec<(Bar, Option<[f64; 4]>)> = Vec::new();
             for (l, b) in &found {
                 let inside = (b.x0 as f64) >= r[0] && (b.x1 as f64) <= r[2] && (b.y0 as f64) >= r[1] && (b.y1 as f64) <= r[3];
-                if l.from_image && inside && !located.iter().any(|(o, _)| same(o, b)) {
-                    located.push((*b, Some(l.bbox)));
+                if l.from_image && inside {
+                    // Of several readings of a label, the widest: "2 mm" was the end of "0.2 mm".
+                    match located.iter_mut().find(|(o, _)| same(o, b)) {
+                        Some((_, Some(lb))) if l.bbox[0] <= lb[0] && l.bbox[2] >= lb[2] => *lb = l.bbox,
+                        Some(_) => {}
+                        None => located.push((*b, Some(l.bbox))),
+                    }
                 }
             }
             jobs.extend(located.into_iter().chain(cands.into_iter().map(|b| (b, None))).take(12).map(|(b, l)| (*r, b, l)));
@@ -515,6 +525,12 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
                     // label is within a few label heights of the bar.
                     for l in ocr_labels(&img, crop, t, zoom, Some((ink, smooth)), thick) {
                         let lh = (l.bbox[3] - l.bbox[1]).max(6.0);
+                        // A label running to the crop's edge may have lost a digit there: "0.2 mm" was
+                        // read as "2 mm". (At the picture's own edge nothing is cut.)
+                        let cut = |at: f64, edge: f64, end: f64| (at - edge).abs() < 0.2 * lh && (edge - end).abs() > 1.0;
+                        if cut(l.bbox[0], crop[0], r[0]) || cut(l.bbox[2], crop[2], r[2]) {
+                            continue;
+                        }
                         let gap_y = (l.bbox[1] - b.y1 as f64).max(b.y0 as f64 - l.bbox[3]).max(0.0);
                         let gap_x = (l.bbox[0] - b.x1 as f64).max(b.x0 as f64 - l.bbox[2]).max(0.0);
                         if gap_y < 3.0 * lh && gap_x < 3.0 * lh && (b.x1 - b.x0) as f64 >= 0.5 * (l.bbox[2] - l.bbox[0]) {
@@ -703,6 +719,7 @@ mod tests {
 
     #[test]
     fn ocr_misreadings_of_units() {
+        assert!(parse_ocr_length(".2mm").is_none() && parse_ocr_length("0.2mm").is_some_and(|(v, u)| v == 0.2 && u == "mm"));
         assert_eq!(parse_ocr_length("50 pm"), Some((50.0, "µm".into())));
         assert_eq!(parse_ocr_length("5O um"), Some((50.0, "µm".into())));
         assert_eq!(parse_ocr_length("200nm"), Some((200.0, "nm".into())));

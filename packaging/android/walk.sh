@@ -42,7 +42,8 @@ swipe 200 600 200 250; shot after-scroll
 at 41 863 4; shot pages
 adb shell input keyevent 4; sleep 2
 tool ocr 188 670
-at 205 612 60; shot ocr-done
+at 205 750 5; shot ocr-running
+sleep 75; shot ocr-done
 adb shell input keyevent 4; sleep 2
 at 335 118 4; shot search-keyboard
 # "ring" on the on-screen keyboard's own keys, then its Enter key.
@@ -54,7 +55,10 @@ at 62 118 8; shot saved
 adb pull /sdcard/Download/scan.pdf "$OUT/scan-saved.pdf"
 at 18 70 3; shot menu
 at 54 217 4; shot menu-view
+swipe 300 700 300 200; swipe 300 700 300 200; shot menu-view-end
 adb shell input keyevent 4; sleep 2
+# The scale bar is on page 1.
+at 145 118 3; at 145 118 3
 tool measure 188 486
 at 190 707 45; shot scale-bar-found
 adb shell input keyevent 4; sleep 2; adb shell input keyevent 4; sleep 2
