@@ -95,6 +95,12 @@ pub fn primary(ui: &mut Ui, app: &GlyphbindApp, text: &str) -> egui::Response {
     .on_hover_text(hover_name(text))
 }
 
+/// Things side by side in a tool panel; on a narrow screen what does not fit goes on the next line
+/// (it ran off the screen, where it cannot be tapped).
+pub fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    if compact(ui.ctx()) { ui.horizontal_wrapped(add) } else { ui.horizontal(add) }
+}
+
 /// A full-width secondary button.
 /// A narrow screen (phones, narrow windows): no tool rail or page sidebar, tool panels take the
 /// whole width, the start screen is one column.
@@ -364,8 +370,34 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
     }
 }
 
+/// Back on a phone: closes the topmost thing open. False when there was nothing to close.
+pub fn back(ctx: &Context, app: &mut GlyphbindApp) -> bool {
+    use crate::state::ClickTool;
+    if egui::Popup::is_any_open(ctx) {
+        egui::Popup::close_all(ctx);
+    } else if app.palette.take().is_some() || app.pending.take().is_some() || app.web_url.take().is_some() || app.presenting.take().is_some() {
+    } else if app.show_about || app.show_shortcuts || app.show_customize {
+        (app.show_about, app.show_shortcuts, app.show_customize) = (false, false, false);
+    } else if let Some(field) = ctx.memory(|m| m.focused()) {
+        ctx.memory_mut(|m| m.surrender_focus(field));
+    } else if topbar::close_phone_search(ctx) {
+    } else if app.click_tool != ClickTool::None {
+        app.click_tool = ClickTool::None;
+    } else if sidebar::phone_pages(ctx) {
+        sidebar::set_phone_pages(ctx, false);
+    } else if app.tool != Tool::View {
+        app.tool = Tool::View;
+    } else {
+        return false;
+    }
+    true
+}
+
 pub fn statusbar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     egui::Panel::bottom("status_bar").exact_size(26.0).show(root, |ui| {
+        // One line of text: a finger-high button ("1 running") pushed it out of its row.
+        ui.spacing_mut().interact_size.y = 20.0;
+        ui.spacing_mut().button_padding.y = 1.0;
         ui.horizontal_centered(|ui| {
             // The details on the right first, so a long message is shortened instead of drawn
             // over them.

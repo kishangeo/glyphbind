@@ -9,6 +9,7 @@ import android.app.NativeActivity;
 import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
@@ -24,6 +25,15 @@ import android.print.PrintDocumentInfo;
 import android.print.PrintManager;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.speech.tts.TextToSpeech;
+import android.text.InputType;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -38,17 +48,25 @@ public class MainActivity extends NativeActivity {
     // "open" (another app handed over a document), "pick", "create", "tree", "cancel".
     private static final ConcurrentLinkedQueue<String> EVENTS = new ConcurrentLinkedQueue<>();
     private static volatile MainActivity current;
+    // Takes what the on-screen keyboard types (NativeActivity has no text field of its own).
+    private View typing;
+    private static TextToSpeech voice;
 
     @Override
     protected void onCreate(Bundle saved) {
         current = this;
+        // The keyboard takes its room from the window instead of covering the field typed in.
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         super.onCreate(saved);
+        typing = new Typing(this);
+        addContentView(typing, new android.view.ViewGroup.LayoutParams(1, 1));
         if (saved == null) handOver(getIntent());
     }
 
     @Override
     protected void onDestroy() {
         if (current == this) current = null;
+        stopSpeaking();
         super.onDestroy();
     }
 
@@ -68,6 +86,152 @@ public class MainActivity extends NativeActivity {
         Uri u = i.getData();
         if (u == null && Intent.ACTION_SEND.equals(i.getAction())) u = i.getParcelableExtra(Intent.EXTRA_STREAM);
         if (u != null) EVENTS.add("open\n" + u);
+    }
+
+    /** An invisible view the keyboard writes to; every change goes to the app as an event. */
+    private static class Typing extends View {
+        Typing(Context c) {
+            super(c);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return true;
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo info) {
+            info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
+            info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE;
+            return new BaseInputConnection(this, false) {
+                // The word being composed, already shown in the app's field: replaced as it changes.
+                private String word = "";
+
+                private void replace(CharSequence with) {
+                    int same = 0;
+                    while (same < word.length() && same < with.length() && word.charAt(same) == with.charAt(same)) same++;
+                    // Never half of an emoji.
+                    if (same > 0 && Character.isHighSurrogate(word.charAt(same - 1))) same--;
+                    int gone = word.codePointCount(same, word.length());
+                    if (gone > 0) EVENTS.add("erase\n" + gone);
+                    if (same < with.length()) EVENTS.add("text\n" + with.subSequence(same, with.length()));
+                }
+
+                @Override
+                public boolean setComposingText(CharSequence t, int cursor) {
+                    replace(t);
+                    word = t.toString();
+                    return true;
+                }
+
+                @Override
+                public boolean commitText(CharSequence t, int cursor) {
+                    replace(t);
+                    word = "";
+                    return true;
+                }
+
+                @Override
+                public boolean finishComposingText() {
+                    word = "";
+                    return true;
+                }
+
+                @Override
+                public boolean deleteSurroundingText(int before, int after) {
+                    if (before > 0) EVENTS.add("erase\n" + before);
+                    return true;
+                }
+
+                @Override
+                public boolean performEditorAction(int action) {
+                    EVENTS.add("enter");
+                    return true;
+                }
+
+                @Override
+                public boolean sendKeyEvent(KeyEvent e) {
+                    if (e.getAction() != KeyEvent.ACTION_DOWN) return true;
+                    int c = e.getUnicodeChar();
+                    if (e.getKeyCode() == KeyEvent.KEYCODE_DEL) EVENTS.add("erase\n1");
+                    else if (e.getKeyCode() == KeyEvent.KEYCODE_ENTER) EVENTS.add("enter");
+                    else if (c > 0) EVENTS.add("text\n" + new String(Character.toChars(c)));
+                    return true;
+                }
+            };
+        }
+    }
+
+    /** Shows or hides the on-screen keyboard. */
+    public static void keyboard(final boolean show) {
+        final MainActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                final InputMethodManager m = (InputMethodManager) a.getSystemService(INPUT_METHOD_SERVICE);
+                if (m == null) return;
+                if (show) {
+                    a.typing.requestFocus();
+                    m.restartInput(a.typing);
+                    m.showSoftInput(a.typing, 0);
+                } else {
+                    m.hideSoftInputFromWindow(a.typing.getWindowToken(), 0);
+                    a.typing.clearFocus();
+                }
+            }
+        });
+    }
+
+    /** Puts the app in the background, as Back does on a start screen. */
+    public static void leave() {
+        final MainActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                a.moveTaskToBack(true);
+            }
+        });
+    }
+
+    /** Reads text aloud with the phone's voice. */
+    public static void speak(final String text) {
+        final MainActivity a = current;
+        if (a == null) return;
+        stopSpeaking();
+        voice = new TextToSpeech(a.getApplicationContext(), new TextToSpeech.OnInitListener() {
+            public void onInit(int status) {
+                TextToSpeech v = voice;
+                if (status != TextToSpeech.SUCCESS || v == null) {
+                    EVENTS.add("novoice");
+                    return;
+                }
+                // In pieces: a voice refuses very long texts. Each ends at a space.
+                int max = Math.min(3000, TextToSpeech.getMaxSpeechInputLength() - 1);
+                for (int i = 0; i < text.length(); ) {
+                    int end = Math.min(text.length(), i + max);
+                    if (end < text.length()) {
+                        int space = text.lastIndexOf(' ', end);
+                        if (space > i) end = space;
+                    }
+                    v.speak(text.substring(i, end), TextToSpeech.QUEUE_ADD, null, "page" + i);
+                    i = end;
+                }
+                EVENTS.add("speaking");
+            }
+        });
+    }
+
+    public static void stopSpeaking() {
+        TextToSpeech v = voice;
+        voice = null;
+        if (v != null) v.shutdown();
+    }
+
+    public static boolean speaking() {
+        TextToSpeech v = voice;
+        return v != null && v.isSpeaking();
     }
 
     /** The next event, or null. */

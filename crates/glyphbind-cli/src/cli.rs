@@ -88,7 +88,7 @@ enum Commands {
         /// Only this page (default: every page)
         #[arg(long)]
         page: Option<u32>,
-        /// Do not read labels inside images with Tesseract (page text only)
+        /// Do not read labels inside images (page text only)
         #[arg(long)]
         no_ocr: bool,
     },
@@ -176,7 +176,7 @@ enum Commands {
         /// Leave out this many rows at the bottom (default: the data bar is found)
         #[arg(long)]
         bottom: Option<usize>,
-        /// Do not read scale bars with Tesseract
+        /// Do not read scale bars in the images
         #[arg(long)]
         no_ocr: bool,
         /// Also write every grain to this CSV file
@@ -419,7 +419,7 @@ enum Commands {
         #[arg(long)]
         fast_web_view: bool,
     },
-    /// Recognise text in pages without a text layer (needs Tesseract)
+    /// Recognise text in pages without a text layer (built in; Tesseract only for languages such as rus or hin)
     Ocr {
         input: PathBuf,
         output: PathBuf,
@@ -534,7 +534,7 @@ enum Commands {
         #[arg(long, default_value_t = 0.002)]
         ink: f64,
     },
-    /// Turn pages whose text is sideways or upside down (Tesseract orientation detection)
+    /// Turn pages whose text is sideways or upside down (the built-in reader tells which way)
     AutoRotate { input: PathBuf, output: PathBuf },
     /// Split at separator sheets: pages with a QR code containing --marker (default
     /// "split"), and with --blank also blank pages; separators are left out
@@ -958,7 +958,7 @@ enum Commands {
     },
     /// Print spot colours with process inks, through each spot's own tint transform
     SpotsToProcess { input: PathBuf, output: PathBuf },
-    /// Words OCR is unsure of (re-read at 300 dpi with Tesseract), as page, confidence, word
+    /// Words OCR is unsure of (re-read at 300 dpi), as page, confidence, word
     OcrSuspects {
         input: PathBuf,
         #[arg(long, default_value_t = 70.0)]
@@ -1136,7 +1136,7 @@ fn run(cli: Cli) -> Res {
         Commands::ScaleBars { input, page, no_ocr } => {
             let s = open(&input)?;
             let snap = glyphbind_core::render::RenderSnapshot::from_document(&s.document)?;
-            let tess = if no_ocr { None } else { glyphbind_core::ocr::find_tesseract() };
+            let tess = (!no_ocr).then(glyphbind_core::ocr::label_reader);
             let pages: Vec<u32> = match page {
                 Some(p) => vec![p],
                 None => (1..=s.document.get_pages().len() as u32).collect(),
@@ -1233,7 +1233,7 @@ fn run(cli: Cli) -> Res {
             for i in &inputs {
                 if i.is_dir() { files.extend(grains::list_images(i)?) } else { files.push(i.clone()) }
             }
-            let tesseract = if no_ocr { None } else { glyphbind_core::ocr::find_tesseract() };
+            let tesseract = (!no_ocr).then(glyphbind_core::ocr::label_reader);
             let o = grains::Options { threshold, bright: lighter, min_px, um_per_px, bottom_rows: bottom, tesseract };
             let mut results = Vec::new();
             for f in &files {
@@ -1557,7 +1557,7 @@ fn run(cli: Cli) -> Res {
             println!("{} → {} bytes{}", before, std::fs::metadata(&output)?.len(), if fast_web_view { " (Fast Web View)" } else { "" });
         }
         Commands::Ocr { input, output, lang } => {
-            let tess = glyphbind_core::ocr::find_tesseract().ok_or("Tesseract OCR is not installed")?;
+            let tess = glyphbind_core::ocr::engine_for(&lang)?;
             let mut s = open(&input)?;
             let pages: Vec<u32> = (1..=s.document.get_pages().len() as u32).filter(|p| glyphbind_core::ocr::needs_ocr(&s.document, *p)).collect();
             if !pages.is_empty() {
@@ -2239,7 +2239,7 @@ fn run(cli: Cli) -> Res {
             println!("Removed {} blank page(s): {:?}", gone.len(), gone);
         }
         Commands::AutoRotate { input, output } => {
-            let tess = glyphbind_core::ocr::find_tesseract().ok_or("Tesseract OCR is not installed")?;
+            let tess = glyphbind_core::ocr::built_in();
             let mut s = open(&input)?;
             let r = glyphbind_core::pagetools::auto_rotate(&mut s.document, &tess)?;
             s.save_as(&output)?;
@@ -2496,7 +2496,7 @@ fn run(cli: Cli) -> Res {
             println!("{}", serde_json::to_string_pretty(&glyphbind_core::colour::spot_inks(&s.document))?);
         }
         Commands::OcrSuspects { input, below, lang, pages } => {
-            let tess = glyphbind_core::ocr::find_tesseract().ok_or("Tesseract OCR is not installed")?;
+            let tess = glyphbind_core::ocr::engine_for(&lang)?;
             let s = open(&input)?;
             let total = s.document.get_pages().len() as u32;
             let list = match &pages {

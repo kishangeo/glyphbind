@@ -151,7 +151,7 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
     let n = app.page_count();
     let what = if app.selection.is_empty() { format!("Page {}", app.selected_page) } else { format!("{} selected pages", targets.len()) };
     ui.label(RichText::new(what).strong());
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if crate::ui::small(ui, "Select all").on_hover_text("Select all").clicked() {
             app.selection = (1..=n).collect();
         }
@@ -192,7 +192,7 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
     }
 
     section(ui, "Insert");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Blank page");
         egui::ComboBox::from_id_salt("blank").selected_text(PAPER[app.blank_size].0).show_ui(ui, |ui| {
             for (i, p) in PAPER.iter().enumerate() {
@@ -240,12 +240,12 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
             }
         }
     }
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.selectable_value(&mut app.split_mode, 0, "By pages");
         ui.selectable_value(&mut app.split_mode, 1, "By size");
         ui.selectable_value(&mut app.split_mode, 2, "By bookmarks");
     });
-    ui.horizontal(|ui| match app.split_mode {
+    crate::ui::row(ui, |ui| match app.split_mode {
         0 => {
             ui.label("Split every");
             ui.add(egui::DragValue::new(&mut app.split_every).range(1..=n.max(1)));
@@ -267,7 +267,7 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
     hint(ui, app, "Number front matter i, ii, iii and the body 1, 2, 3 — shown in thumbnails and readers.");
     let mut remove = None;
     for (i, r) in app.label_ranges.iter().enumerate() {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label(format!("From page {}: {}{} (start {})", r.first_page, r.prefix, r.style.label(), r.start));
             if crate::ui::small(ui, "×").on_hover_text("Remove this page-label range").clicked() {
                 remove = Some(i);
@@ -334,16 +334,16 @@ fn field_look(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
         let p = &mut app.look;
         ui.add(egui::TextEdit::singleline(&mut p.tooltip).hint_text("Tooltip (also read by screen readers)").desired_width(f32::INFINITY));
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.checkbox(&mut p.read_only, "Read only");
             ui.checkbox(&mut p.required, "Required");
         });
         if field.kind == FieldKind::Text {
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 ui.checkbox(&mut p.multiline, "Multi-line");
                 ui.add(egui::DragValue::new(&mut p.max_len).range(0..=10_000).prefix("Limit ").suffix(" chars"));
             });
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 for (i, n) in ["Left", "Centre", "Right"].iter().enumerate() {
                     ui.selectable_value(&mut p.align, i as u8, *n);
                 }
@@ -351,7 +351,7 @@ fn field_look(ui: &mut Ui, app: &mut GlyphbindApp) {
             });
             ui.add(egui::TextEdit::singleline(&mut p.default).hint_text("Default value").desired_width(f32::INFINITY));
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             for (label, slot, fallback) in [("Border", &mut p.border, [0.0, 0.0, 0.0]), ("Fill", &mut p.fill, [1.0, 1.0, 0.85])] {
                 let mut on = slot.is_some();
                 if ui.checkbox(&mut on, label).changed() {
@@ -412,7 +412,7 @@ fn field_properties(ui: &mut Ui, app: &mut GlyphbindApp) {
                 app.fp_kvf[i] = fc::custom_script(doc, id, k).unwrap_or_default();
             }
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label("Format");
             egui::ComboBox::from_id_salt("fp_format").selected_text(["None", "Number", "Percentage", "Date"][app.fp_format]).show_ui(ui, |ui| {
                 for (i, n) in ["None", "Number", "Percentage", "Date"].iter().enumerate() {
@@ -422,7 +422,7 @@ fn field_properties(ui: &mut Ui, app: &mut GlyphbindApp) {
         });
         match app.fp_format {
             1 | 2 => {
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     ui.add(egui::DragValue::new(&mut app.fp_decimals).range(0..=10).suffix(" decimals"));
                     if app.fp_format == 1 {
                         ui.add(egui::TextEdit::singleline(&mut app.fp_currency).hint_text("Currency, e.g. ₹").desired_width(70.0));
@@ -430,7 +430,7 @@ fn field_properties(ui: &mut Ui, app: &mut GlyphbindApp) {
                 });
             }
             3 => {
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     egui::ComboBox::from_id_salt("fp_date").selected_text(app.fp_date.clone()).show_ui(ui, |ui| {
                         for p in fc::DATE_PATTERNS {
                             ui.selectable_value(&mut app.fp_date, p.to_string(), p);
@@ -441,7 +441,7 @@ fn field_properties(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
             _ => {}
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label("Calculate");
             let names = ["None", "Sum", "Product", "Average", "Minimum", "Maximum", "Expression", "Custom script"];
             egui::ComboBox::from_id_salt("fp_calc").selected_text(names[app.fp_calc]).show_ui(ui, |ui| {
@@ -510,7 +510,7 @@ fn field_properties(ui: &mut Ui, app: &mut GlyphbindApp) {
             hint(ui, app, "Fields are worked out top to bottom; put a field after those it uses.");
             let mut swap = None;
             for (i, n) in order.iter().enumerate() {
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     if ui.add_enabled(i > 0, egui::Button::new("▲").small()).clicked() {
                         swap = Some(i - 1);
                     }
@@ -546,7 +546,7 @@ fn javascript_section(ui: &mut Ui, app: &mut GlyphbindApp) {
         let mut edit = None;
         let mut remove = None;
         for (name, src) in &scripts {
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if crate::ui::small(ui, "✏").on_hover_text("Edit").clicked() {
                     edit = Some((name.clone(), src.clone()));
                 }
@@ -614,7 +614,7 @@ fn javascript_section(ui: &mut Ui, app: &mut GlyphbindApp) {
         ui.label(RichText::new("Console").strong());
         hint(ui, app, "this.getField(\"name\").value, numPages, info, app.alert, console.println, util.printf…; field changes are kept.");
         ui.add(egui::TextEdit::multiline(&mut app.js_console).code_editor().desired_rows(3).desired_width(f32::INFINITY));
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("▶ Run").clicked() {
                 let src = app.js_console.clone();
                 let mut out = Vec::new();
@@ -655,14 +655,14 @@ fn javascript_section(ui: &mut Ui, app: &mut GlyphbindApp) {
 fn print_layouts(ui: &mut Ui, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new(RichText::new("Print layouts").strong()).id_salt("print_layouts").show(ui, |ui| {
         hint(ui, app, "Makes a new PDF laid out for printing; comments and filled fields are drawn in.");
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.selectable_value(&mut app.layout_mode, 0, "Pages per sheet");
             ui.selectable_value(&mut app.layout_mode, 1, "Booklet");
             ui.selectable_value(&mut app.layout_mode, 2, "Poster");
         });
         match app.layout_mode {
             0 => {
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     ui.add(egui::DragValue::new(&mut app.nup.0).range(1..=8).prefix("Across "));
                     ui.add(egui::DragValue::new(&mut app.nup.1).range(1..=8).prefix("Down "));
                     ui.checkbox(&mut app.nup_border, "Frame");
@@ -672,11 +672,11 @@ fn print_layouts(ui: &mut Ui, app: &mut GlyphbindApp) {
                 hint(ui, app, "Print double-sided, flipping on the short edge, then fold the stack in the middle.");
             }
             _ => {
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     ui.add(egui::DragValue::new(&mut app.poster_scale).range(10.0..=2000.0).suffix(" %").prefix("Size "));
                     ui.add(egui::DragValue::new(&mut app.poster_overlap).range(0.0..=144.0).suffix(" pt").prefix("Overlap "));
                 });
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     ui.label("Tiles");
                     ui.selectable_value(&mut app.poster_a4, true, "A4");
                     ui.selectable_value(&mut app.poster_a4, false, "Letter");
@@ -712,7 +712,7 @@ fn transitions_section(ui: &mut Ui, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new(RichText::new("Page transitions").strong()).id_salt("transitions").show(ui, |ui| {
         hint(ui, app, "How the selected pages (or this one) appear in full-screen mode, here and in Acrobat.");
         let t = &mut app.trans;
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             egui::ComboBox::from_id_salt("trans_style").selected_text(TRANSITIONS.iter().find(|(c, _)| *c == t.style).map(|(_, n)| *n).unwrap_or("None")).show_ui(ui, |ui| {
                 for (code, name) in TRANSITIONS {
                     ui.selectable_value(&mut t.style, code.to_string(), name);
@@ -733,7 +733,7 @@ fn transitions_section(ui: &mut Ui, app: &mut GlyphbindApp) {
         if matches!(t.style.as_str(), "Split" | "Box") {
             ui.checkbox(&mut t.inward, "Inward");
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             let mut on = t.advance.is_some();
             if ui.checkbox(&mut on, "Next page after").changed() {
                 t.advance = on.then_some(5.0);
@@ -743,7 +743,7 @@ fn transitions_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         });
         let pages = app.target_pages();
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("Apply").clicked() {
                 let t = app.trans.clone();
                 app.edit(|d| set_transition(d, &pages, Some(&t)).map(|n| format!("Transition set on {n} page(s)")));
@@ -811,7 +811,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
         egui::CollapsingHeader::new(format!("Web links ({})", web.len())).show(ui, |ui| {
             let mut go = None;
             for (p, url) in web.iter().take(300) {
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     if ui.link(format!("p.{p}")).clicked() {
                         go = Some(*p);
                     }
@@ -867,7 +867,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
 
     section(ui, "Add an image");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if ui.button("🖼 Choose image…").on_hover_text("Choose image").clicked() {
             crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]), move |app, path| {
                 match std::fs::read(&path) {
@@ -885,7 +885,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
     });
     if app.image_data.is_some() {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label("Opacity");
             ui.add(egui::Slider::new(&mut app.image_opacity, 0.1..=1.0).show_value(true)).on_hover_text("Below 1 the image is see-through: lay a map (EBSD, EDS) over the micrograph of the same area, then move and resize it with Select image until they line up");
         });
@@ -897,7 +897,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
 
     section(ui, "Video & sound");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if ui.button("🎬 Choose video or sound…").on_hover_text("Choose video or sound").clicked() {
             crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Video and sound", &["mp4", "m4v", "mov", "avi", "wmv", "webm", "mp3", "m4a", "wav"]), move |app, path| {
                 match std::fs::read(&path) {
@@ -919,7 +919,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
 
     section(ui, "Link");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.selectable_value(&mut app.link_to_page, false, "Web address");
         ui.selectable_value(&mut app.link_to_page, true, "Page");
     });
@@ -938,7 +938,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
 
     section(ui, "Watermark");
     ui.add(egui::TextEdit::singleline(&mut app.watermark.text).desired_width(f32::INFINITY));
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Position");
         anchor_combo(ui, "wm_anchor", &mut app.watermark.anchor);
     });
@@ -968,7 +968,7 @@ fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.end_row();
         }
     });
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if crate::ui::small(ui, "Page numbers").on_hover_text("Footer: Page 1 of N").clicked() {
             app.header_footer.slots[4] = "Page {page} of {total}".into();
         }
@@ -1194,7 +1194,10 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
     let r = egui::CollapsingHeader::new(RichText::new("✉ Response to reviewers").strong()).id_salt("response_letter").open(asked(app, "response_letter")).show(ui, |ui| response_letter(ui, app));
     reached(app, "response_letter", &r.header_response);
     let open = std::mem::take(&mut app.spell_open).then_some(true);
-    egui::CollapsingHeader::new(RichText::new("✓ Spelling").strong()).open(open).show(ui, |ui| spelling(ui, app));
+    // (Android gives apps no dictionary to check whole texts with.)
+    if !cfg!(target_os = "android") {
+        egui::CollapsingHeader::new(RichText::new("✓ Spelling").strong()).open(open).show(ui, |ui| spelling(ui, app));
+    }
     section(ui, "Text");
     ui.columns(2, |c| {
         click_tool_button(&mut c[0], app, ClickTool::Highlight, "🖊 Highlight");
@@ -1218,7 +1221,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         });
     }
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Text box size");
         ui.add(egui::Slider::new(&mut app.free_text_size, 6.0..=36.0).suffix(" pt"));
     });
@@ -1236,12 +1239,12 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
         click_tool_button(&mut c[0], app, ClickTool::Cloud, "☁ Cloud");
         click_tool_button(&mut c[1], app, ClickTool::Callout, "↗ Callout");
     });
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Line width");
         ui.add(egui::Slider::new(&mut app.ink_width, 0.5..=8.0).suffix(" pt"));
     });
     section(ui, "Stamp");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         egui::ComboBox::from_id_salt("stamp").selected_text(glyphbind_core::annotations::STAMPS[app.stamp_label]).show_ui(ui, |ui| {
             for (i, s) in glyphbind_core::annotations::STAMPS.iter().enumerate() {
                 ui.selectable_value(&mut app.stamp_label, i, *s);
@@ -1250,7 +1253,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
     });
     ui.checkbox(&mut app.stamp_dynamic, "Add my name, date and time").on_hover_text("A dynamic stamp: the name set as comment author, and the time of stamping");
     click_tool_button(ui, app, ClickTool::Stamp, "✚ Click to stamp");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if ui.button("Custom stamp image…").on_hover_text("Custom stamp image").clicked() {
             crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("Images", &["png", "jpg", "jpeg"]), move |app, path| {
                 match std::fs::read(&path) {
@@ -1267,7 +1270,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
     });
     section(ui, "Style");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Colour");
         color_edit(ui, &mut app.markup_color);
         for (c, name) in [([1.0, 0.85, 0.0], "Yellow"), ([0.3, 0.85, 0.4], "Green"), ([0.35, 0.6, 1.0], "Blue"), ([0.95, 0.25, 0.25], "Red")] {
@@ -1279,7 +1282,7 @@ fn comment(ui: &mut Ui, app: &mut GlyphbindApp) {
     });
     ui.label("Comment text");
     ui.add(egui::TextEdit::multiline(&mut app.note_text).desired_rows(3).desired_width(f32::INFINITY).hint_text("Shown in the note's pop-up"));
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Author");
         ui.text_edit_singleline(&mut app.author);
     });
@@ -1328,7 +1331,7 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
     hint(ui, app, "Draw your signature on the page (a visual signature, not a certificate-based one).");
     click_tool_button(ui, app, ClickTool::Sign, "✒ Sign here");
     click_tool_button(ui, app, ClickTool::AddText, "T Add text (name, date…)");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         egui::ComboBox::from_id_salt("mark_kind").selected_text(glyphbind_core::annotations::Mark::ALL[app.mark_kind].label()).show_ui(ui, |ui| {
             for (i, m) in glyphbind_core::annotations::Mark::ALL.iter().enumerate() {
                 ui.selectable_value(&mut app.mark_kind, i, m.label());
@@ -1357,17 +1360,17 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
         click_tool_button(&mut c[1], app, ClickTool::ImageField, "🖼 Image field");
     });
     click_tool_button(ui, app, ClickTool::SignatureField, "✏ Signature field (to sign later)");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.add(egui::TextEdit::singleline(&mut app.choice_options).hint_text("Options, comma separated").desired_width(170.0));
     });
     click_tool_button(ui, app, ClickTool::Choice, "⏷ Drop-down list");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.add(egui::TextEdit::singleline(&mut app.radio_group).hint_text("Group").desired_width(80.0));
         ui.add(egui::TextEdit::singleline(&mut app.radio_value).hint_text("Value").desired_width(80.0));
     });
     click_tool_button(ui, app, ClickTool::Radio, "● Radio button");
     ui.add(egui::TextEdit::singleline(&mut app.barcode_text).hint_text("Barcode text (empty = the form's data)").desired_width(f32::INFINITY));
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         egui::ComboBox::from_id_salt("barcode_kind").selected_text(glyphbind_core::barcode::Symbology::ALL[app.barcode_kind].label()).show_ui(ui, |ui| {
             for (i, s) in glyphbind_core::barcode::Symbology::ALL.iter().enumerate() {
                 ui.selectable_value(&mut app.barcode_kind, i, s.label());
@@ -1385,7 +1388,7 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
     field_properties(ui, app);
     field_look(ui, app);
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Tab order");
         for (code, name) in glyphbind_core::forms::TAB_ORDERS {
             if crate::ui::small(ui, name).on_hover_text("The order Tab moves through the fields, on every page").clicked() {
@@ -1409,7 +1412,7 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
         app.arrange_sel.retain(|n| names.contains(n));
         use glyphbind_core::forms::Arrange;
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             egui::ComboBox::from_id_salt("arrange_how").selected_text(Arrange::ALL[app.arrange_how].label()).show_ui(ui, |ui| {
                 for (i, a) in Arrange::ALL.iter().enumerate() {
                     ui.selectable_value(&mut app.arrange_how, i, a.label());
@@ -1429,7 +1432,7 @@ fn forms(ui: &mut Ui, app: &mut GlyphbindApp) {
                 ui.selectable_value(&mut app.dup_field, n.clone(), n);
             }
         });
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.add(egui::TextEdit::singleline(&mut app.dup_pages).hint_text("Pages, e.g. 2-5 (empty = all)").desired_width(150.0));
             if ui.add_enabled(!app.dup_field.is_empty(), egui::Button::new("Duplicate")).clicked() {
                 let total = app.page_count();
@@ -1636,7 +1639,7 @@ fn protect(ui: &mut Ui, app: &mut GlyphbindApp) {
     hint(ui, app, "Instead of a password: only the people whose certificates you add can open the file, each with their own digital ID (AES-256, as Acrobat's certificate security). The permissions above apply to them. Add your own ID too, or you cannot open the saved file yourself.");
     let mut remove = None;
     for (i, der) in app.cert_recipients.iter().enumerate() {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label(RichText::new(glyphbind_core::certsec::certificate_name(der)).small());
             if crate::ui::small(ui, "×").on_hover_text("Remove this recipient").clicked() {
                 remove = Some(i);
@@ -1646,7 +1649,7 @@ fn protect(ui: &mut Ui, app: &mut GlyphbindApp) {
     if let Some(i) = remove {
         app.cert_recipients.remove(i);
     }
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if let Some(id) = app.digital_id.clone() {
             let mine = id.certificate_der();
             if !app.cert_recipients.contains(&mine) && ui.button("Add my ID").clicked() {
@@ -1790,7 +1793,7 @@ fn optimize(ui: &mut Ui, app: &mut GlyphbindApp) {
 
 fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     section(ui, "Images (PNG)");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Resolution");
         ui.add(egui::Slider::new(&mut app.export_dpi, 36.0..=600.0).suffix(" dpi"));
     });
@@ -1920,7 +1923,7 @@ fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     if wide(ui, "🖼 Create a PDF from images…").clicked() {
         actions::images_to_pdf(app);
     }
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Pages");
         ui.add(egui::TextEdit::singleline(&mut app.extract_range).hint_text("e.g. 2-5, 9").desired_width(f32::INFINITY));
     });
@@ -2104,7 +2107,7 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
     {
         use glyphbind_core::patterns::{find_custom, find_pattern, Pattern};
         let custom = Pattern::ALL.len();
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             let label = Pattern::ALL.get(app.redact_pattern).map_or("Regular expression", |p| p.label());
             egui::ComboBox::from_id_salt("redact_pattern").selected_text(label).width(170.0).show_ui(ui, |ui| {
                 for (i, p) in Pattern::ALL.iter().enumerate() {
@@ -2138,7 +2141,7 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
     section(ui, &format!("Marked areas ({})", app.redaction_marks.len()));
     let mut remove = None;
     for (i, (p, _)) in app.redaction_marks.iter().enumerate() {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.link(format!("Area {} · page {p}", i + 1)).clicked() {
                 remove = Some((i, false));
             }
@@ -2157,11 +2160,11 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
         None => {}
     }
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Box colour");
         color_edit(ui, &mut app.redact_fill);
     });
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Text on boxes");
         ui.add(egui::TextEdit::singleline(&mut app.redact_label).hint_text("none, or e.g. (b)(6)").desired_width(110.0));
         egui::ComboBox::from_id_salt("redact_codes").selected_text("Codes").width(70.0).show_ui(ui, |ui| {
@@ -2256,7 +2259,7 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         section(ui, &format!("Visual differences vs {}", app.compare_with));
         let mut show = None;
         for (i, (p, share, _)) in app.visual.iter().enumerate() {
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 let txt = if *share == 0.0 { format!("Page {p}: identical") } else { format!("Page {p}: {:.2}% changed", share * 100.0) };
                 ui.colored_label(if *share == 0.0 { theme::ok(ui) } else { theme::warn(ui) }, txt);
                 if *share > 0.0 && crate::ui::small(ui, "Show").on_hover_text("Show").clicked() {
@@ -2338,6 +2341,7 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 }
 
 fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    recognize(ui, ctx, app);
     ocr_suspects_section(ui, ctx, app);
     egui::CollapsingHeader::new(RichText::new("Straighten a photographed page").strong()).show(ui, |ui| {
         hint(ui, app, "For a page photographed at an angle: the sheet is found against a darker background and flattened into a rectangle. Or click its four corners yourself.");
@@ -2370,7 +2374,7 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     section(ui, "Clean up");
     ui.add(egui::Slider::new(&mut app.clean_whiten, 150..=250).text("Whiten above"));
     ui.checkbox(&mut app.clean_despeckle, "Remove specks");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.selectable_value(&mut app.clean_all, false, "Current page");
         ui.selectable_value(&mut app.clean_all, true, "All pages");
     });
@@ -2406,85 +2410,21 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             glyphbind_core::pixels::rotate_page_content(d, page, -a)
         });
     }
+}
+
+/// Makes scanned pages searchable: what most people open this panel for, so it comes first.
+fn recognize(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     section(ui, "Recognize text (OCR)");
-    if app.tesseract.is_none() {
-        app.tesseract = Some(glyphbind_core::ocr::find_tesseract().map(|p| {
-            let langs = glyphbind_core::ocr::tesseract_languages(&p);
-            (p, langs)
-        }));
-    }
-    let Some(Some((path, langs))) = app.tesseract.clone() else {
-        section(ui, "Tesseract not found");
-        hint(ui, app, "Text recognition uses the free Tesseract OCR engine. Install it (Windows builds by UB Mannheim), then press Look again.");
-        ui.hyperlink_to("Tesseract for Windows", "https://github.com/UB-Mannheim/tesseract/wiki");
-        if wide(ui, "Look again").clicked() {
-            app.tesseract = None;
-        }
-        return;
-    };
-    hint(ui, app, &format!("Using {}", path.display()));
+    hint(ui, app, "Built in, nothing to install, and nothing leaves this device. Reads English and other Latin scripts, Greek letters and symbols such as µ, Chinese and Japanese.");
     let needing: Vec<u32> = match &app.session {
         Some(s) => (1..=app.page_count()).filter(|p| glyphbind_core::ocr::needs_ocr(&s.document, *p)).collect(),
         None => vec![],
     };
     ui.label(format!("{} of {} page(s) have no text layer.", needing.len(), app.page_count()));
-    // Languages: tick the ones the pages use; more can be downloaded.
-    use glyphbind_core::ocr::{language_name, LANGUAGES};
-    ui.label(RichText::new("Languages on the pages").strong());
-    let mut chosen: Vec<String> = app.ocr_lang.split('+').map(str::to_string).filter(|l| langs.contains(l)).collect();
-    if chosen.is_empty() {
-        chosen.push(langs.first().cloned().unwrap_or_else(|| "eng".into()));
+    if !cfg!(target_os = "android") {
+        ocr_languages(ui, ctx, app);
     }
-    let mut remove = None;
-    ui.horizontal_wrapped(|ui| {
-        for l in &langs {
-            let mut on = chosen.contains(l);
-            if ui.checkbox(&mut on, language_name(l)).on_hover_text(format!("Tesseract language \"{l}\"")).changed() {
-                if on {
-                    chosen.push(l.clone());
-                } else if chosen.len() > 1 {
-                    chosen.retain(|c| c != l);
-                }
-            }
-            let downloaded = glyphbind_core::ocr::user_tessdata().join(format!("{l}.traineddata")).is_file();
-            if l != "eng" && downloaded && crate::ui::small(ui, "×").on_hover_text(format!("Remove {}", language_name(l))).clicked() {
-                remove = Some(l.clone());
-            }
-        }
-    });
-    // Tesseract leans on the first language: put the others before English.
-    chosen.sort_by_key(|l| (l == "eng", langs.iter().position(|x| x == l)));
-    app.ocr_lang = chosen.join("+");
-    if let Some(l) = remove {
-        app.status_message = match glyphbind_core::ocr::remove_language(&l) {
-            Ok(()) => format!("Removed {}", language_name(&l)),
-            Err(e) => format!("⚠ {e}"),
-        };
-        app.ocr_lang = app.ocr_lang.split('+').filter(|c| *c != l).collect::<Vec<_>>().join("+");
-        app.tesseract = None;
-    }
-    let missing: Vec<(&str, &str)> = LANGUAGES.iter().copied().filter(|(c, _)| !langs.iter().any(|l| l == c)).collect();
-    if !missing.is_empty() {
-        let mut pick = None;
-        egui::ComboBox::from_id_salt("ocr_add_lang").selected_text("⬇ Add a language…").width(ui.available_width() - 10.0).show_ui(ui, |ui| {
-            for (code, name) in &missing {
-                if ui.selectable_label(false, *name).on_hover_text("Downloads 1–5 MB from the Tesseract project (github.com/tesseract-ocr)").clicked() {
-                    pick = Some(code.to_string());
-                }
-            }
-        });
-        if let Some(code) = pick {
-            let tess = path.clone();
-            app.spawn_job(ctx, &format!("Downloading {}", language_name(&code)), move || {
-                JobResult::Languages(match glyphbind_core::ocr::download_language(&tess, &code) {
-                    Ok(()) => format!("Added {} for text recognition", language_name(&code)),
-                    Err(e) => format!("⚠ {e}"),
-                })
-            });
-        }
-    }
-    hint(ui, app, "Tick every language the pages use; papers with German or Russian text need that language for letters such as ä, ß or и.");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.selectable_value(&mut app.ocr_all, true, "Pages without text");
         ui.selectable_value(&mut app.ocr_all, false, "Current page");
     });
@@ -2499,7 +2439,7 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         progress.total.store(pages.len(), std::sync::atomic::Ordering::Relaxed);
         app.ocr_progress = Some(progress.clone());
         app.spawn_job(ctx, "Recognizing text", move || {
-            JobResult::Ocr(glyphbind_core::ocr::recognize_pages(&path, &snapshot, &pages, &lang, &progress.done).map_err(|e| e.to_string()))
+            JobResult::Ocr(glyphbind_core::ocr::engine_for(&lang).and_then(|engine| glyphbind_core::ocr::recognize_pages(&engine, &snapshot, &pages, &lang, &progress.done)).map_err(|e| e.to_string()))
         });
     }
     if let Some(p) = &app.ocr_progress {
@@ -2509,13 +2449,84 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     }
 }
 
+/// Other scripts (Russian, Hindi, Arabic…): read by Tesseract, a separate program, when installed.
+fn ocr_languages(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    use glyphbind_core::ocr::{language_name, BUILT_IN_LANGUAGES, LANGUAGES};
+    egui::CollapsingHeader::new("Russian, Hindi, Arabic and other scripts").id_salt("ocr_languages").show(ui, |ui| {
+        if app.tesseract.is_none() {
+            app.tesseract = Some(glyphbind_core::ocr::find_tesseract().map(|p| {
+                let langs = glyphbind_core::ocr::tesseract_languages(&p);
+                (p, langs)
+            }));
+        }
+        let Some(Some((path, langs))) = app.tesseract.clone() else {
+            hint(ui, app, "These are read by the free Tesseract OCR engine. Install it, then press Look again.");
+            ui.hyperlink_to("Tesseract for Windows", "https://github.com/UB-Mannheim/tesseract/wiki");
+            if wide(ui, "Look again").clicked() {
+                app.tesseract = None;
+            }
+            return;
+        };
+        let extra = |l: &str| !BUILT_IN_LANGUAGES.contains(&l);
+        let mut chosen: Vec<String> = app.ocr_lang.split('+').filter(|l| extra(l) && langs.iter().any(|x| x == l)).map(str::to_string).collect();
+        let mut remove = None;
+        ui.horizontal_wrapped(|ui| {
+            for l in langs.iter().filter(|l| extra(l)) {
+                let mut on = chosen.contains(l);
+                if ui.checkbox(&mut on, language_name(l)).on_hover_text(format!("Tesseract language \"{l}\"")).changed() {
+                    if on {
+                        chosen.push(l.clone());
+                    } else {
+                        chosen.retain(|c| c != l);
+                    }
+                }
+                let downloaded = glyphbind_core::ocr::user_tessdata().join(format!("{l}.traineddata")).is_file();
+                if downloaded && crate::ui::small(ui, "×").on_hover_text(format!("Remove {}", language_name(l))).clicked() {
+                    remove = Some(l.clone());
+                }
+            }
+        });
+        if let Some(l) = remove {
+            app.status_message = match glyphbind_core::ocr::remove_language(&l) {
+                Ok(()) => format!("Removed {}", language_name(&l)),
+                Err(e) => format!("⚠ {e}"),
+            };
+            chosen.retain(|c| *c != l);
+            app.tesseract = None;
+        }
+        // English last: Tesseract leans on the first language.
+        chosen.push("eng".into());
+        app.ocr_lang = chosen.join("+");
+        let missing: Vec<(&str, &str)> = LANGUAGES.iter().copied().filter(|(c, _)| extra(c) && !langs.iter().any(|l| l == c)).collect();
+        if !missing.is_empty() {
+            let mut pick = None;
+            egui::ComboBox::from_id_salt("ocr_add_lang").selected_text("⬇ Add a language…").width(ui.available_width() - 10.0).show_ui(ui, |ui| {
+                for (code, name) in &missing {
+                    if ui.selectable_label(false, *name).on_hover_text("Downloads 1–5 MB from the Tesseract project (github.com/tesseract-ocr)").clicked() {
+                        pick = Some(code.to_string());
+                    }
+                }
+            });
+            if let Some(code) = pick {
+                app.spawn_job(ctx, &format!("Downloading {}", language_name(&code)), move || {
+                    JobResult::Languages(match glyphbind_core::ocr::download_language(&path, &code) {
+                        Ok(()) => format!("Added {} for text recognition", language_name(&code)),
+                        Err(e) => format!("⚠ {e}"),
+                    })
+                });
+            }
+        }
+        hint(ui, app, "Tick a language only for pages written in it: Tesseract then reads them instead of the built-in reader.");
+    });
+}
+
 /// Measuring lengths and areas, calibrated from a scale bar (SEM / BSE images, maps).
 /// The paper behind the PDF: DOI → Crossref → citation, BibTeX, RIS, file name, properties.
 fn reference_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     use glyphbind_core::reference;
     let open = asked(app, "reference");
     let r = egui::CollapsingHeader::new(RichText::new("Reference (DOI)").strong()).default_open(true).open(open).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label("DOI");
             ui.add(egui::TextEdit::singleline(&mut app.ref_doi).hint_text("10.xxxx/…").desired_width(170.0));
             let doi = app.ref_doi.trim().trim_start_matches("https://doi.org/").to_string();
@@ -2783,7 +2794,7 @@ fn library_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         for (gi, g) in groups.iter().enumerate() {
             egui::CollapsingHeader::new(format!("{} — {}", g.reason, actions::display_name(&g.files[0]))).id_salt(("dup", gi)).show(ui, |ui| {
                 for f in &g.files {
-                    ui.horizontal(|ui| {
+                    crate::ui::row(ui, |ui| {
                         if crate::ui::small(ui, "📂").on_hover_text("Show in folder").clicked() {
                             let _ = actions::show_in_folder(f);
                         }
@@ -2814,17 +2825,17 @@ fn grains_section(ui: &mut Ui, app: &mut GlyphbindApp) {
     let open = asked(app, "grains");
     let r = egui::CollapsingHeader::new(RichText::new("🔬 Count grains").strong()).id_salt("grains").open(open).show(ui, |ui| {
         hint(ui, app, "Grains darker (or lighter) than the threshold are counted in the area you drag; each becomes an area measurement with its equivalent diameter. Calibrate the scale first for real units.");
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label("Threshold");
             ui.add(egui::Slider::new(&mut app.grain_threshold, 1..=254));
         });
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.checkbox(&mut app.grain_bright, "Grains are lighter");
             ui.label("Smallest");
             ui.add(egui::DragValue::new(&mut app.grain_min).range(1..=100_000).suffix(" px"));
         });
         click_tool_button(ui, app, ClickTool::Grains, "🔬 Drag over the micrograph");
-        if ui.button("📁 Grain sizes of a folder…").on_hover_text("Every micrograph in a folder, with the scale from the microscope's metadata or scale bar").clicked() {
+        if !cfg!(target_os = "android") && ui.button("📁 Grain sizes of a folder…").on_hover_text("Every micrograph in a folder, with the scale from the microscope's metadata or scale bar").clicked() {
             app.grain_batch.open = true;
         }
     });
@@ -2876,14 +2887,14 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
             for s in &app.plot_series {
                 let [r, g, b] = s.colour.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     ui.label(RichText::new("■").color(egui::Color32::from_rgb(r, g, b)));
                     ui.label(RichText::new(format!("{} · {} points", s.name(), s.points.len())).small());
                 });
             }
             if let Some((x, y)) = axes {
                 let csv = glyphbind_core::plotdata::series_csv(&app.plot_series, &x, &y);
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     if ui.button("📋 Copy curves CSV").on_hover_text("series, x, y for every point of every curve").clicked() {
                         ui.ctx().copy_text(csv.clone());
                         app.status_message = "Copied the curves as CSV".into();
@@ -2902,7 +2913,7 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             Err(e) => ui.label(e),
             Ok(_) => ui.label(format!("4 ticks, {} data point(s)", n - 4)),
         };
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             let copy = ui.add_enabled(n > 4 && clicked.is_ok(), egui::Button::new("📋 Copy CSV")).on_hover_text("x,y for every data point").clicked();
             if let (true, Ok((x, y))) = (copy, &clicked) {
                 ui.ctx().copy_text(glyphbind_core::measure::digitize_csv(x, y, &app.digitize_pts[4..], ("x", "y")));
@@ -2923,7 +2934,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     use glyphbind_core::measure::{fmt, parse_length, stats};
     section(ui, "Measure");
     hint(ui, app, "For a micrograph: type its scale bar's length, press Calibrate and drag along the bar. Zoom in first for accuracy; hold Shift for a straight line.");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Scale bar");
         let ok = parse_length(&app.calib_text).is_some();
         ui.add(egui::TextEdit::singleline(&mut app.calib_text).desired_width(80.0).text_color_opt((!ok).then_some(theme::danger(ui)))).on_hover_text("Length written on the scale bar, e.g. 50 µm, 0.5 mm, 200 nm");
@@ -2939,7 +2950,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         // Reading the pictures takes a while (a quarter of a minute on a page of micrographs).
         use std::sync::atomic::Ordering::Relaxed;
         let (done, total) = (p.done.load(Relaxed), p.total.load(Relaxed));
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             let stopping = app.jobs[i].cancel.as_ref().is_some_and(|c| c.load(Relaxed));
             if ui.add_enabled(!stopping, egui::Button::new(if stopping { "Stopping…" } else { "Stop" })).on_hover_text("Stops after the pictures being read now; what was found so far is kept").clicked() {
                 if let Some(c) = &app.jobs[i].cancel {
@@ -2953,7 +2964,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     }
     if ui
         .add_enabled(searching.is_none(), egui::Button::new("🔍 Find scale bar").min_size(egui::vec2(ui.available_width(), 0.0)))
-        .on_hover_text("Looks for a label such as \"50 µm\" (in the page text, or read from the image with Tesseract) and the bar next to it")
+        .on_hover_text("Looks for a label such as \"50 µm\" (in the page text, or read from the image) and the bar next to it")
         .clicked()
     {
         if let Some(s) = &app.session {
@@ -2962,12 +2973,12 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             let progress = std::sync::Arc::new(glyphbind_core::library::Progress::default());
             app.scale_progress = Some(progress.clone());
             app.spawn_cancellable(ctx, SEARCH, move |stop| {
-                let tess = glyphbind_core::ocr::find_tesseract();
+                let reader = glyphbind_core::ocr::label_reader();
                 let result = match snapshot {
                     Some(s) => Ok(s),
                     None => glyphbind_core::render::RenderSnapshot::from_document(&doc).map(std::sync::Arc::new).map_err(|e| e.to_string()),
                 }
-                .and_then(|snap| glyphbind_core::scalebar::find_scale_bars_watched(&doc, &snap, page, tess.as_deref(), stop, &progress).map_err(|e| e.to_string()));
+                .and_then(|snap| glyphbind_core::scalebar::find_scale_bars_watched(&doc, &snap, page, Some(&reader), stop, &progress).map_err(|e| e.to_string()));
                 JobResult::ScaleBars(page, result)
             });
         }
@@ -2975,7 +2986,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let mut use_bar = None;
     for (i, (p, b, text)) in app.scale_bars.iter_mut().enumerate().filter(|(_, (p, _, _))| *p == page) {
         let _ = p;
-        let row = ui.horizontal(|ui| {
+        let row = crate::ui::row(ui, |ui| {
             let ok = parse_length(text).is_some();
             ui.add(egui::TextEdit::singleline(text).desired_width(70.0).text_color_opt((!ok).then_some(theme::danger(ui))))
                 .on_hover_text(if b.from_image { "Read from the image: check it against the figure" } else { "From the page's text" });
@@ -3008,7 +3019,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         Some(s) => {
             let whose = if s.within.is_some() { " (the bar's picture only)" } else { "" };
             ui.label(RichText::new(format!("Page {page}{whose}: 1 pt = {} {}", fmt(s.units_per_pt), s.unit)).color(theme::ok(ui)));
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if crate::ui::small(ui, "Use on all pages").on_hover_text("When every image has the same magnification").clicked() {
                     let s = glyphbind_core::measure::Scale { within: None, ..s.clone() };
                     app.picture_scales.clear();
@@ -3146,7 +3157,7 @@ fn geospatial_section(ui: &mut Ui, app: &mut GlyphbindApp) {
         for m in &maps {
             ui.label(RichText::new(format!("p.{} {}{}", m.page, if m.name.is_empty() { "Map" } else { &m.name }, if m.gcs.is_empty() { String::new() } else { format!(" · {}", m.gcs.split(',').next().unwrap_or("").trim_start_matches("GEOGCS[").trim_start_matches("PROJCS[")) })).small());
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.add(egui::TextEdit::singleline(&mut app.geo_find).hint_text("lat, lon").desired_width(140.0));
             if ui.button("Find location").clicked() {
                 match geo::parse_lat_lon(&app.geo_find) {
@@ -3262,7 +3273,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 hint(ui, app, "Self-signed: the certificate is not issued by a certificate authority, so confirm the signer's identity another way.");
             }
             if !s.covers_whole_file && s.signed_end > 0 {
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     if crate::ui::small(ui, "View signed version").on_hover_text("Opens the document exactly as it was signed, in a new tab").clicked() {
                         view = Some((si, false));
                     }
@@ -3354,7 +3365,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             actions::add_validation_data(app, ctx);
         }
     }
-    if ui.checkbox(&mut app.use_windows_roots, "Also trust certificate authorities trusted by Windows").changed() {
+    if cfg!(windows) && ui.checkbox(&mut app.use_windows_roots, "Also trust certificate authorities trusted by Windows").changed() {
         actions::recheck_signatures(app);
     }
     section(ui, &format!("Trusted certificates ({})", app.trusted.len()));
@@ -3362,7 +3373,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let mut remove = None;
     for der in &app.trusted {
         if let Some(subject) = glyphbind_core::sign::certificate_subject(der) {
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 ui.label(RichText::new(subject).small());
                 if crate::ui::small(ui, "×").on_hover_text("Remove from trusted certificates").clicked() {
                     remove = Some(der.clone());
@@ -3388,7 +3399,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         Some(id) => {
             ui.label(RichText::new(id.name()).strong());
             hint(ui, app, &format!("Fingerprint {}", id.fingerprint()));
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if crate::ui::small(ui, "Use another ID").on_hover_text("Use another ID").clicked() {
                     app.digital_id = None;
                 }
@@ -3408,7 +3419,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 }
             });
             ui.add(egui::TextEdit::singleline(&mut app.id_password).password(true).hint_text("Password for export"));
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if crate::ui::small(ui, "Export certificate…").on_hover_text("Public certificate only, for others to add to their trusted list").clicked() {
                     if let Some(path) = crate::dialog::FileDialog::new().add_filter("Certificate", &["cer"]).set_file_name("certificate.cer").save_file() {
                         let der = id.certificate_der();
@@ -3422,7 +3433,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     actions::trust(app, id.certificate_der());
                 }
             });
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 ui.add(egui::TextEdit::singleline(&mut app.issue_name).hint_text("Colleague's name").desired_width(130.0));
                 if crate::ui::small(ui, "Issue an ID…").on_hover_text("Creates an ID certified by yours (saved as .pfx with the password above); people who trust your certificate will trust theirs").clicked() {
                     let issued = id.issue(&app.issue_name, None).and_then(|child| child.to_pkcs12(&app.id_password).map(|p| (child, p)));
@@ -3501,7 +3512,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         app.certify = certify.then_some(2);
     }
     if let Some(p) = &mut app.certify {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label("Allow after certifying");
             egui::ComboBox::from_id_salt("certify_level").selected_text(glyphbind_core::sign::certify_level_label(*p)).show_ui(ui, |ui| {
                 for level in 1..=3u8 {
@@ -3533,7 +3544,7 @@ fn certificates(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 fn profile_picker(ui: &mut Ui, app: &mut GlyphbindApp, id: &str) -> Vec<(String, std::path::PathBuf)> {
     let profiles = app.profiles.get_or_insert_with(glyphbind_core::standards::system_profiles).clone();
     if profiles.is_empty() {
-        hint(ui, app, "No CMYK profiles found in Windows' colour folder; choose an .icc file.");
+        hint(ui, app, "No CMYK profiles found on this device; choose an .icc file.");
     } else {
         app.profile_index = app.profile_index.min(profiles.len() - 1);
         if let Some(i) = profiles.iter().position(|p| p.0.contains("FOGRA39")) {
@@ -3574,12 +3585,12 @@ fn production(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new(RichText::new("Set page boxes").strong()).id_salt("page_boxes").show(ui, |ui| {
         hint(ui, app, "Trim (finished size), bleed (artwork beyond the trim), art and crop boxes, as margins inside the media box. All zero removes the box.");
         ui.checkbox(&mut app.show_boxes, "Show page boxes on the page").on_hover_text("Trim green, bleed blue, art red, crop black");
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             for b in glyphbind_core::production::PAGE_BOXES {
                 ui.selectable_value(&mut app.box_name, b.to_string(), b.trim_end_matches("Box"));
             }
         });
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             for (i, l) in ["Left", "Bottom", "Right", "Top"].iter().enumerate() {
                 ui.add(egui::DragValue::new(&mut app.box_margins[i]).range(0.0..=2000.0).speed(0.5).prefix(format!("{l} ")).suffix(" pt"));
             }
@@ -3611,7 +3622,7 @@ fn production(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if missing.is_empty() {
             hint(ui, app, "All fonts are embedded.");
         } else {
-            hint(ui, app, &format!("Not embedded: {}. Matching Windows fonts are embedded (Helvetica → Arial, Times → Times New Roman, Courier → Courier New).", missing.join(", ")));
+            hint(ui, app, &format!("Not embedded: {}. Matching fonts of this device are embedded (on Windows Helvetica → Arial, Times → Times New Roman, Courier → Courier New).", missing.join(", ")));
             if wide(ui, "🔤 Embed missing fonts").clicked() {
                 app.edit(|d| {
                     let r = glyphbind_core::fonts::embed_missing_fonts(d);
@@ -3724,7 +3735,7 @@ fn batch(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     use glyphbind_core::batch::Step;
     hint(ui, app, "Pick files and steps; each file is saved as <name>_processed.pdf in the output folder. Originals are not changed.");
     section(ui, &format!("Files ({})", app.batch_files.len()));
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if ui.button("➕ Add PDFs…").on_hover_text("Add PDFs").clicked() {
             crate::dialog::pick_files(app, crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]), move |app, paths| {
                 app.batch_files.extend(paths);
@@ -3755,7 +3766,7 @@ fn batch(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     });
     let mut remove = None;
     for (i, s) in app.batch_steps.iter().enumerate() {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label(format!("{}. {}", i + 1, s.label()));
             if crate::ui::small(ui, "×").on_hover_text("Remove this step").clicked() {
                 remove = Some(i);
@@ -3765,7 +3776,7 @@ fn batch(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     if let Some(i) = remove {
         app.batch_steps.remove(i);
     }
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.add(egui::TextEdit::singleline(&mut app.batch_watermark).desired_width(90.0));
         ui.add(egui::TextEdit::singleline(&mut app.batch_password).password(true).hint_text("password").desired_width(90.0));
     });
@@ -3809,7 +3820,7 @@ fn batch(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             }
         }
     });
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if ui.add_enabled(!app.batch_steps.is_empty(), egui::Button::new("💾 Save recipe…")).on_hover_text("Save these steps to reuse them here or with `glyphbind batch --recipe` (passwords are not saved)").clicked() {
             if let Some(p) = crate::dialog::FileDialog::new().add_filter("Glyphbind recipe", &["txt"]).set_file_name("recipe.txt").save_file() {
                 app.status_message = match std::fs::write(&p, glyphbind_core::batch::write_recipe(&app.batch_steps)) {
@@ -3934,7 +3945,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
             hint(ui, app, "This document contains no video, sound or 3D models.");
         }
         for item in items {
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if ui.link(format!("p.{}", item.page)).clicked() {
                     app.select_page(item.page);
                 }
@@ -3992,7 +4003,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
     });
     egui::CollapsingHeader::new(RichText::new("Make accessible (tags)").strong()).show(ui, |ui| {
         hint(ui, app, "Adds a structure tree (headings, paragraphs, lists, tables, figures) so screen readers can follow the document.");
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label("Language");
             ui.add(egui::TextEdit::singleline(&mut app.tag_lang).desired_width(70.0));
             if ui.button("Auto-tag").on_hover_text("Auto-tag").clicked() {
@@ -4007,7 +4018,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.label(RichText::new("Alternative text for figures").strong());
             let mut save = None;
             for (i, (id, page, alt)) in app.figures.iter().enumerate() {
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     if ui.link(format!("p.{page}")).clicked() {
                         save = Some((usize::MAX, *page as usize, *id));
                     }
@@ -4033,7 +4044,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
         for (i, (name, code)) in app.scripts.iter().enumerate() {
             ui.label(RichText::new(name).strong());
             ui.add(egui::TextEdit::multiline(&mut app.script_edits[i]).code_editor().desired_rows(3).desired_width(f32::INFINITY));
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if app.script_edits[i] != *code && crate::ui::small(ui, "Save").on_hover_text("Save").clicked() {
                     change = Some((name.clone(), app.script_edits[i].clone()));
                 }
@@ -4042,7 +4053,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
                 }
             });
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.add(egui::TextEdit::singleline(&mut app.new_script).hint_text("New script name").desired_width(150.0));
             if crate::ui::small(ui, "➕ Add").on_hover_text("Add").clicked() && !app.new_script.trim().is_empty() {
                 change = Some((app.new_script.trim().to_string(), "// script\n".to_string()));
@@ -4113,7 +4124,7 @@ fn inspect(ui: &mut Ui, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new(RichText::new(format!("Preflight ({fails} to review)")).strong()).id_salt("preflight").show(ui, |ui| {
         preflight_profiles(ui, app);
         for issue in &app.preflight_issues {
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 badge(ui, issue.severity);
                 ui.label(RichText::new(format!("{} — {}", issue.code, issue.title)).strong());
             });
@@ -4226,7 +4237,7 @@ fn spelling(ui: &mut Ui, app: &mut GlyphbindApp) {
     if app.spell_lang.is_empty() {
         app.spell_lang = spell::default_language();
     }
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         egui::ComboBox::from_id_salt("spell_lang").selected_text(app.spell_lang.clone()).show_ui(ui, |ui| {
             for l in spell::languages() {
                 ui.selectable_value(&mut app.spell_lang, l.clone(), l);
@@ -4249,7 +4260,7 @@ fn spelling(ui: &mut Ui, app: &mut GlyphbindApp) {
     for (i, m) in app.spell_results.iter().enumerate().take(200) {
         egui::Frame::group(ui.style()).corner_radius(6.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 let place = match &m.place {
                     Place::Comment { page, .. } => format!("comment, page {page}"),
                     Place::Field { name } => format!("field {name}"),
@@ -4360,16 +4371,16 @@ fn export_raster(ctx: &Context, app: &mut GlyphbindApp, ext: &'static str) {
     });
 }
 
-/// Words Tesseract was unsure of: listed for checking, corrected in the text layer.
+/// Words the reader was unsure of: listed for checking, corrected in the text layer.
 fn ocr_suspects_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new(RichText::new("Check recognised text").strong()).show(ui, |ui| {
-        hint(ui, app, "Reads the pages again and lists the words Tesseract was unsure of. Correct a word and press ✔: the hidden text layer changes, the scan stays as it is.");
+        hint(ui, app, "Reads the pages again and lists the words the reader was unsure of. Correct a word and press ✔: the hidden text layer changes, the scan stays as it is.");
         ui.add(egui::Slider::new(&mut app.suspect_below, 30.0..=95.0).suffix(" %").text("Below confidence"));
         if ui.button("Find doubtful words").clicked() {
-            match (glyphbind_core::ocr::find_tesseract(), app.render.clone(), &app.session) {
-                (None, ..) => app.status_message = "⚠ Tesseract OCR is not installed".into(),
+            match (glyphbind_core::ocr::engine_for(&app.ocr_lang), app.render.clone(), &app.session) {
+                (Err(e), ..) => app.status_message = format!("⚠ {e}"),
                 (_, None, _) | (_, _, None) => app.status_message = "Still preparing the document — try again in a moment.".into(),
-                (Some(tess), Some(snap), Some(s)) => {
+                (Ok(tess), Some(snap), Some(s)) => {
                     let (doc, lang, below) = (s.document.clone(), app.ocr_lang.clone(), app.suspect_below);
                     // ponytail: every page, about 3 s each; a page range can be added if books need it.
                     let pages: Vec<u32> = (1..=app.page_count()).collect();
@@ -4380,7 +4391,7 @@ fn ocr_suspects_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         }
         let mut act: Option<(usize, bool)> = None; // (index, true = fix / false = show)
         for (i, (s, fix)) in app.suspects.iter_mut().enumerate().take(300) {
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if ui.link(format!("p.{} {:.0}%", s.page, s.confidence)).on_hover_text("Show it").clicked() {
                     act = Some((i, false));
                 }
@@ -4456,7 +4467,7 @@ fn policies_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
             None => {}
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.add(egui::TextEdit::singleline(&mut app.policy_name).hint_text("New policy name").desired_width(150.0));
             ui.checkbox(&mut app.policy_remember, "Save passwords").on_hover_text("Encrypted by Windows for your account only; untick to type them each time");
         });
@@ -4485,7 +4496,7 @@ fn preflight_profiles(ui: &mut Ui, app: &mut GlyphbindApp) {
     use glyphbind_core::preflight::{all_profiles, remove_profile, run_profile, save_profile, Check, Severity};
     let profiles = all_profiles(&app.profiles_file);
     let mut run = false;
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         egui::ComboBox::from_id_salt("pf_profile").selected_text(app.preflight_profile.clone()).width(170.0).show_ui(ui, |ui| {
             for p in &profiles {
                 if ui.selectable_label(app.preflight_profile == p.name, &p.name).on_hover_text(&p.description).clicked() {
@@ -4518,7 +4529,7 @@ fn preflight_profiles(ui: &mut Ui, app: &mut GlyphbindApp) {
     let Some(mut edit) = app.profile_edit.take() else { return };
     let mut keep = true;
     egui::Frame::group(ui.style()).corner_radius(6.0).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label("Name");
             ui.text_edit_singleline(&mut edit.name);
         });
@@ -4526,7 +4537,7 @@ fn preflight_profiles(ui: &mut Ui, app: &mut GlyphbindApp) {
         for kind in Check::ALL {
             let pos = edit.checks.iter().position(|(c, _)| c.same_kind(&kind));
             let mut on = pos.is_some();
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if ui.checkbox(&mut on, kind.name()).changed() {
                     if on {
                         edit.checks.push((kind, Severity::Warning));
@@ -4547,7 +4558,7 @@ fn preflight_profiles(ui: &mut Ui, app: &mut GlyphbindApp) {
                 }
             });
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("Save profile").clicked() {
                 match save_profile(&app.profiles_file, &edit) {
                     Ok(()) => {
@@ -4584,7 +4595,7 @@ fn accessibility_full_check(ui: &mut Ui, app: &mut GlyphbindApp) {
     let failed = app.full_check.iter().filter(|r| r.status == Status::Failed).count();
     let title = if app.full_check.is_empty() { "Accessibility full check".to_string() } else { format!("Accessibility full check ({failed} failed)") };
     egui::CollapsingHeader::new(RichText::new(title).strong()).id_salt("full_check").show(ui, |ui| {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("Run the check").clicked() {
                 if let Some(s) = &app.session {
                     app.full_check = full_check(&s.document);
@@ -4628,7 +4639,7 @@ fn accessibility_full_check(ui: &mut Ui, app: &mut GlyphbindApp) {
                 group = r.group;
                 ui.label(RichText::new(group).strong());
             }
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 let (colour, mark) = match r.status {
                     Status::Passed => (theme::ok(ui), "✔"),
                     Status::Failed => (theme::danger(ui), "✖"),
@@ -4673,7 +4684,7 @@ fn tags_panel(ui: &mut Ui, app: &mut GlyphbindApp) {
             hint(ui, app, "Not tagged. Use Make accessible (auto-tag) above to create the tags.");
             return;
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label("Reading order:");
             egui::ComboBox::from_id_salt("ro_type").selected_text(app.ro_type.clone()).width(80.0).show_ui(ui, |ui| {
                 for t in ["P", "H1", "H2", "H3", "Figure", "Table", "Caption", "Formula", "Note", "Artifact"] {
@@ -4693,7 +4704,7 @@ fn tags_panel(ui: &mut Ui, app: &mut GlyphbindApp) {
         let mut pick = None;
         egui::ScrollArea::vertical().max_height(260.0).id_salt("tags").show(ui, |ui| {
             for t in tree.iter().take(3000) {
-                ui.horizontal(|ui| {
+                crate::ui::row(ui, |ui| {
                     ui.add_space(t.depth as f32 * 12.0);
                     let selected = app.tag_sel.as_ref().is_some_and(|s| s.0 == t.id);
                     let label = format!("<{}>{}{}", t.typ, t.page.map(|p| format!("  p.{p}")).unwrap_or_default(), if t.alt.is_some() { "  (alt)" } else { "" });
@@ -4713,7 +4724,7 @@ fn tags_panel(ui: &mut Ui, app: &mut GlyphbindApp) {
         let mut action = 0;
         egui::Grid::new("tag_edit").num_columns(2).show(ui, |ui| {
             ui.label("Type");
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 ui.add(egui::TextEdit::singleline(&mut typ).desired_width(70.0));
                 egui::ComboBox::from_id_salt("tag_types").selected_text("…").width(30.0).show_ui(ui, |ui| {
                     for t in ["P", "H1", "H2", "H3", "H4", "Figure", "Caption", "Table", "TR", "TH", "TD", "L", "LI", "Lbl", "LBody", "Note", "Reference", "Formula", "Span", "Sect", "Art"] {
@@ -4728,7 +4739,7 @@ fn tags_panel(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.add(egui::TextEdit::singleline(&mut alt).desired_width(160.0));
             ui.end_row();
         });
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("Apply").clicked() {
                 action = 1;
             }

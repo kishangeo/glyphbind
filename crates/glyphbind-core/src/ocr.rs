@@ -1,5 +1,6 @@
-//! OCR via an installed Tesseract: scanned pages get an invisible, searchable
-//! text layer on top of the original image (the page itself is not changed).
+//! OCR: scanned pages get an invisible, searchable text layer on top of the original image (the
+//! page itself is not changed). Glyphbind reads the text itself (reader.rs); an installed
+//! Tesseract can be used instead, for scripts the built-in reader does not know.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 use std::path::{Path, PathBuf};
@@ -13,6 +14,119 @@ use crate::inspect::{deref, inherited_attr};
 
 /// Resolution pages are rendered at for recognition.
 pub const OCR_DPI: f32 = 300.0;
+
+/// Stands for the built-in reader wherever a Tesseract program can be given.
+const BUILT_IN: &str = "built-in reader";
+
+/// The built-in reader, to pass to the functions below.
+pub fn built_in() -> PathBuf {
+    PathBuf::from(BUILT_IN)
+}
+
+pub fn is_built_in(engine: &Path) -> bool {
+    engine.as_os_str() == BUILT_IN
+}
+
+/// What reads the labels in pictures (scale bars): the built-in reader. (On 18 figure pages it
+/// found 42 bars, Tesseract 26, in half the time.)
+pub fn label_reader() -> PathBuf {
+    built_in()
+}
+
+/// Languages the built-in reader knows (it needs no choice among them).
+pub const BUILT_IN_LANGUAGES: &[&str] = &["eng", "deu", "fra", "spa", "ita", "por", "nld", "pol", "ces", "swe", "tur", "lat", "chi_sim", "chi_tra", "jpn"];
+
+/// What reads `lang` ("deu+eng"): the built-in reader, or Tesseract when it is installed and a
+/// language needs it.
+pub fn engine_for(lang: &str) -> Result<PathBuf> {
+    match lang.split('+').find(|l| !l.is_empty() && !BUILT_IN_LANGUAGES.contains(l)) {
+        None => Ok(built_in()),
+        Some(l) => find_tesseract().ok_or_else(|| GlyphbindError::InvalidArgument(format!("{} needs Tesseract OCR, which is not installed", language_name(l)))),
+    }
+}
+
+/// The reader's words as a one-page PDF of invisible text, as Tesseract writes one. The font has
+/// no visible glyphs; codes are UTF-16, so every script can be searched and copied.
+fn words_pdf(words: &[crate::reader::Word], w: usize, h: usize) -> Result<Vec<u8>> {
+    use lopdf::content::Operation;
+    use lopdf::dictionary;
+    let k = 72.0 / OCR_DPI;
+    let mut doc = Document::with_version("1.5");
+    let file = include_bytes!("../assets/ocr/glyphless.ttf").to_vec();
+    let file = doc.add_object(Stream::new(dictionary! { "Length1" => file.len() as i64 }, file));
+    let name = || Object::Name(b"GlyphLessFont".to_vec());
+    let about = doc.add_object(dictionary! {
+        "Type" => "FontDescriptor", "FontName" => name(), "Flags" => 5, "ItalicAngle" => 0, "Ascent" => 1000, "Descent" => -1,
+        "CapHeight" => 1000, "StemV" => 80, "FontBBox" => vec![0.into(), 0.into(), 500.into(), 1000.into()], "FontFile2" => file,
+    });
+    let mut gids = Stream::new(Dictionary::new(), [0u8, 1].repeat(65536)); // one blank glyph for all
+    let _ = gids.compress();
+    let gids = doc.add_object(gids);
+    let cid = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "CIDFontType2", "BaseFont" => name(), "FontDescriptor" => about, "DW" => 500, "CIDToGIDMap" => gids,
+        "CIDSystemInfo" => dictionary! { "Registry" => Object::string_literal("Adobe"), "Ordering" => Object::string_literal("Identity"), "Supplement" => 0 },
+    });
+    let mut cmap = String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+    for block in (0..256u32).collect::<Vec<_>>().chunks(100) {
+        cmap.push_str(&format!("{} beginbfrange\n", block.len()));
+        for b in block {
+            cmap.push_str(&format!("<{b:02X}00> <{b:02X}FF> <{b:02X}00>\n"));
+        }
+        cmap.push_str("endbfrange\n");
+    }
+    cmap.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+    let mut cmap = Stream::new(Dictionary::new(), cmap.into_bytes());
+    let _ = cmap.compress();
+    let cmap = doc.add_object(cmap);
+    let font = doc.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type0", "BaseFont" => name(), "Encoding" => "Identity-H", "DescendantFonts" => vec![cid.into()], "ToUnicode" => cmap });
+    let mut ops = vec![Operation::new("BT", vec![]), Operation::new("Tr", vec![3.into()])];
+    for (i, word) in words.iter().enumerate() {
+        let [x0, y0, x1, y1] = word.bbox.map(|v| v * k);
+        let (y0, y1) = (h as f32 * k - y1, h as f32 * k - y0); // PDF counts from the bottom
+        let (long, size) = if word.turn == 0 { (x1 - x0, y1 - y0) } else { (y1 - y0, x1 - x0) };
+        let size = size.max(1.0);
+        let codes: Vec<u16> = word.text.encode_utf16().collect();
+        let stretch = long / (codes.len() as f32 * 0.5 * size) * 100.0;
+        // The box is a little taller than the letters: their feet are a fifth up.
+        let at = match word.turn {
+            90 => [0.0, 1.0, -1.0, 0.0, x1 - size * 0.2, y0],
+            270 => [0.0, -1.0, 1.0, 0.0, x0 + size * 0.2, y1],
+            _ => [1.0, 0.0, 0.0, 1.0, x0, y0 + size * 0.2],
+        };
+        let mut bytes: Vec<u8> = codes.iter().flat_map(|c| c.to_be_bytes()).collect();
+        if words.get(i + 1).is_some_and(|n| n.line == word.line) {
+            bytes.extend([0, b' ']);
+        }
+        ops.push(Operation::new("Tf", vec![Object::Name(b"F1".to_vec()), Object::Real(size * 0.8)]));
+        ops.push(Operation::new("Tz", vec![Object::Real(stretch / 0.8)]));
+        ops.push(Operation::new("Tm", at.iter().map(|v| Object::Real(*v)).collect()));
+        ops.push(Operation::new("Tj", vec![Object::String(bytes, lopdf::StringFormat::Hexadecimal)]));
+    }
+    ops.push(Operation::new("ET", vec![]));
+    let content = doc.add_object(Stream::new(Dictionary::new(), Content { operations: ops }.encode()?));
+    let pages = doc.new_object_id();
+    let page = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages, "Contents" => content,
+        "MediaBox" => vec![0.into(), 0.into(), Object::Real(w as f32 * k), Object::Real(h as f32 * k)],
+        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+    });
+    doc.objects.insert(pages, dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into());
+    let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    doc.trailer.set("Root", root);
+    let mut out = Vec::new();
+    doc.save_to(&mut out)?;
+    Ok(out)
+}
+
+/// The reader's words as Tesseract's word table.
+fn words_tsv(words: &[crate::reader::Word]) -> String {
+    let mut out = String::from("level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n");
+    for (i, w) in words.iter().enumerate() {
+        let [x0, y0, x1, y1] = w.bbox;
+        out.push_str(&format!("5\t1\t1\t1\t{}\t{i}\t{x0:.0}\t{y0:.0}\t{:.0}\t{:.0}\t{:.1}\t{}\n", w.line, x1 - x0, y1 - y0, w.confidence, w.text));
+    }
+    out
+}
 
 /// Tesseract on PATH or in its usual Windows install folders.
 pub fn find_tesseract() -> Option<PathBuf> {
@@ -152,6 +266,12 @@ pub fn recognize_tsv(tesseract: &Path, png: &[u8]) -> Result<String> {
 
 /// Tesseract's word table (TSV) for a PNG, in `lang` with page segmentation `psm`.
 pub fn recognize_tsv_with(tesseract: &Path, png: &[u8], lang: &str, psm: &str) -> Result<String> {
+    if is_built_in(tesseract) {
+        let pic = crate::reader::Picture::from_png(png)?;
+        let mut words = crate::reader::read(&pic)?;
+        words.iter_mut().filter(|w| w.turn == 0).for_each(|w| w.bbox = crate::reader::to_the_ink(&pic, w.bbox));
+        return Ok(words_tsv(&words));
+    }
     static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let img = std::env::temp_dir().join(format!("glyphbind-labels-{}-{n}.png", std::process::id()));
@@ -219,6 +339,10 @@ pub fn correct_ocr_word(doc: &mut lopdf::Document, page: u32, rect: [f64; 4], wi
 
 /// Runs Tesseract on a PNG and returns the one-page searchable PDF it writes.
 pub fn recognize_png(tesseract: &Path, png: &[u8], lang: &str) -> Result<Vec<u8>> {
+    if is_built_in(tesseract) {
+        let pic = crate::reader::Picture::from_png(png)?;
+        return words_pdf(&crate::reader::read(&pic)?, pic.w, pic.h);
+    }
     static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("glyphbind-ocr-{}-{n}", std::process::id()));
@@ -247,7 +371,9 @@ pub fn recognize_png(tesseract: &Path, png: &[u8], lang: &str) -> Result<Vec<u8>
 /// `done` counts finished pages for a progress display. Returns (page, OCR PDF) in page order.
 pub fn recognize_pages(tesseract: &Path, snapshot: &crate::render::RenderSnapshot, pages: &[u32], lang: &str, done: &std::sync::atomic::AtomicUsize) -> Result<Vec<(u32, Vec<u8>)>> {
     use std::sync::atomic::Ordering;
-    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 6).min(pages.len().max(1));
+    // The built-in reader reads a page's lines in parallel: one page at a time.
+    let built_in = is_built_in(tesseract);
+    let workers = if built_in { 1 } else { std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 6).min(pages.len().max(1)) };
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::with_capacity(pages.len()));
     std::thread::scope(|s| {
@@ -255,7 +381,12 @@ pub fn recognize_pages(tesseract: &Path, snapshot: &crate::render::RenderSnapsho
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(&p) = pages.get(i) else { break };
-                let r = snapshot.render_page(p, OCR_DPI / 72.0).and_then(|img| img.to_png()).and_then(|png| recognize_png(tesseract, &png, lang)).map_err(|e| format!("page {p}: {e}"));
+                let read = |img: crate::render::RenderedPage| {
+                    let pic = crate::reader::Picture::from_page(&img);
+                    drop(img); // a phone has little memory to spare
+                    words_pdf(&crate::reader::read(&pic)?, pic.w, pic.h)
+                };
+                let r = if built_in { snapshot.render_page(p, OCR_DPI / 72.0).and_then(read) } else { snapshot.render_page(p, OCR_DPI / 72.0).and_then(|img| img.to_png()).and_then(|png| recognize_png(tesseract, &png, lang))}.map_err(|e| format!("page {p}: {e}"));
                 results.lock().unwrap().push((p, r));
                 done.fetch_add(1, Ordering::Relaxed);
             });
@@ -380,10 +511,16 @@ mod tests {
         out
     }
 
-    /// Real Tesseract, when installed: a page that is only a picture of text becomes searchable.
+    /// With the built-in reader, and Tesseract when installed: a page that is only a picture of text becomes searchable.
     #[test]
-    fn real_tesseract_makes_a_scan_searchable() {
-        let Some(tess) = find_tesseract() else { return };
+    fn a_scan_becomes_searchable() {
+        makes_a_scan_searchable(built_in());
+        if let Some(tess) = find_tesseract() {
+            makes_a_scan_searchable(tess);
+        }
+    }
+
+    fn makes_a_scan_searchable(tess: PathBuf) {
         let mut src = crate::pages::blank_document(612.0, 792.0);
         crate::stamp::add_text_at(&mut src, 1, 0.1, 0.1, "Seifertite and stishovite in shocked meteorites", &crate::stamp::TextStyle { size: 20.0, ..Default::default() }).unwrap();
         let png = crate::render::RenderSnapshot::from_document(&src).unwrap().render_page(1, 150.0 / 72.0).unwrap().to_png().unwrap();

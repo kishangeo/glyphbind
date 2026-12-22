@@ -388,10 +388,29 @@ fn hide_console(cmd: &mut std::process::Command) {
     let _ = cmd;
 }
 
+/// Reading aloud in progress: a speech program, or Android's voice.
+pub struct Speech(#[cfg(not(target_os = "android"))] std::process::Child);
+
+impl Speech {
+    pub fn stop(&mut self) {
+        #[cfg(target_os = "android")]
+        crate::android::stop_speaking();
+        #[cfg(not(target_os = "android"))]
+        let _ = self.0.kill();
+    }
+
+    pub fn done(&mut self) -> bool {
+        #[cfg(target_os = "android")]
+        return crate::android::speech_done();
+        #[cfg(not(target_os = "android"))]
+        !matches!(self.0.try_wait(), Ok(None))
+    }
+}
+
 /// Reads the current page aloud with the system voice; calling again stops.
 pub fn toggle_read_aloud(app: &mut GlyphbindApp) {
     if let Some(mut child) = app.speech.take() {
-        let _ = child.kill();
+        child.stop();
         app.status_message = "Stopped reading.".into();
         return;
     }
@@ -407,7 +426,7 @@ pub fn toggle_read_aloud(app: &mut GlyphbindApp) {
 /// Reads from the current page to the end of the document (Acrobat's "Read to End").
 pub fn read_to_end(app: &mut GlyphbindApp) {
     if let Some(mut child) = app.speech.take() {
-        let _ = child.kill();
+        child.stop();
     }
     let Some(doc) = app.session.as_ref().map(|s| &s.document) else { return };
     let from = app.selected_page;
@@ -422,11 +441,13 @@ pub fn read_to_end(app: &mut GlyphbindApp) {
 
 /// Pauses or resumes reading aloud (the speech process is suspended).
 pub fn pause_speech(app: &mut GlyphbindApp) {
-    #[cfg(unix)]
+    #[cfg(target_os = "android")]
+    let _ = app; // Android's voices cannot be paused
+    #[cfg(all(unix, not(target_os = "android")))]
     {
         let Some(child) = &app.speech else { return };
         let sig = if app.speech_paused { "-CONT" } else { "-STOP" };
-        if std::process::Command::new("kill").args([sig, &child.id().to_string()]).status().is_ok_and(|s| s.success()) {
+        if std::process::Command::new("kill").args([sig, &child.0.id().to_string()]).status().is_ok_and(|s| s.success()) {
             app.speech_paused = !app.speech_paused;
             app.status_message = if app.speech_paused { "Reading paused.".into() } else { "Reading resumed.".into() };
         }
@@ -445,7 +466,7 @@ pub fn pause_speech(app: &mut GlyphbindApp) {
         if let Some(f) = unsafe { GetProcAddress(ntdll, name.as_ptr().cast()) } {
             type Nt = unsafe extern "system" fn(*mut std::ffi::c_void) -> i32;
             let f: Nt = unsafe { std::mem::transmute(f) };
-            if unsafe { f(child.as_raw_handle()) } >= 0 {
+            if unsafe { f(child.0.as_raw_handle()) } >= 0 {
                 app.speech_paused = !app.speech_paused;
                 app.status_message = if app.speech_paused { "Reading paused.".into() } else { "Reading resumed.".into() };
             }
@@ -453,6 +474,17 @@ pub fn pause_speech(app: &mut GlyphbindApp) {
     }
 }
 
+#[cfg(target_os = "android")]
+fn speak(app: &mut GlyphbindApp, text: String, what: String) {
+    if crate::android::speak(&text) {
+        app.speech = Some(Speech());
+        app.status_message = what;
+    } else {
+        app.status_message = "⚠ Could not start reading aloud.".into();
+    }
+}
+
+#[cfg(not(target_os = "android"))]
 fn speak(app: &mut GlyphbindApp, text: String, what: String) {
     app.speech_paused = false;
     use std::io::Write;
@@ -481,7 +513,7 @@ fn speak(app: &mut GlyphbindApp, text: String, what: String) {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(text.as_bytes());
             }
-            app.speech = Some(child);
+            app.speech = Some(Speech(child));
             app.status_message = what;
         }
         Err(e) => app.status_message = format!("⚠ No speech engine available: {e}"),

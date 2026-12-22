@@ -149,6 +149,7 @@ impl Tool {
             Tool::Batch => "Run the same steps on many files, including OCR (Action Wizard)",
             Tool::Production => "Ink separations and coverage, convert to CMYK or grayscale, embed fonts",
             Tool::Optimize => "Reduce file size, downsample images, Fast Web View",
+            Tool::Export if cfg!(target_os = "android") => "Word, Excel, PowerPoint, HTML, text, images; PDF/A, PDF/X, PDF/E",
             Tool::Export => "Word, Excel, PowerPoint, HTML, text, images; PDF/A, PDF/X, PDF/E; PDF from Office files and web pages",
             Tool::Inspect => "Properties, metadata, preflight, accessibility tags, video, sound and 3D",
         }
@@ -700,7 +701,7 @@ pub struct GlyphbindApp {
     /// Saved between sessions (theme, author, recent files, positions).
     pub settings: crate::settings::Settings,
     pub ocr_all: bool,
-    pub speech: Option<std::process::Child>,
+    pub speech: Option<crate::actions::Speech>,
     pub speech_paused: bool,
     pub image_sel: Option<(u32, usize, [f64; 4])>,
     pub poly_points: Vec<(f64, f64)>,
@@ -1084,6 +1085,13 @@ impl GlyphbindApp {
         let mut app = Self::with_context(&cc.egui_ctx, crate::settings::Settings::load());
         if app.settings.update_check {
             crate::update::check(&mut app, &cc.egui_ctx, false);
+        }
+        // Android: why the app stopped last time (see glyphbind-android).
+        if let Some(note) = std::env::var_os("GLYPHBIND_CRASH_NOTE").map(std::path::PathBuf::from) {
+            if let Ok(why) = std::fs::read_to_string(&note) {
+                let _ = std::fs::remove_file(note);
+                app.status_message = format!("⚠ Glyphbind stopped last time: {why}. Please report it (Help).");
+            }
         }
         app
     }

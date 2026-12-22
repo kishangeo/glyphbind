@@ -44,6 +44,11 @@ struct State {
     seen: HashMap<PathBuf, SystemTime>,
     synced: HashMap<PathBuf, SystemTime>,
     last_scan: Option<Instant>,
+    /// Typed on the on-screen keyboard since the last frame.
+    typed: Vec<egui::Event>,
+    keyboard: bool,
+    /// The voice has started (it takes a moment).
+    voice_on: bool,
 }
 
 thread_local! {
@@ -57,6 +62,10 @@ fn home() -> PathBuf {
 /// Calls into MainActivity (its static methods) on this thread. On failure the reason is kept
 /// for the status bar (`last_error`).
 fn java<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Option<T> {
+    // The tests run on Android as a plain program, without the activity.
+    if cfg!(test) {
+        return failed("no activity".into());
+    }
     let ctx = ndk_context::android_context();
     // SAFETY: both pointers come from android-activity and live as long as the activity.
     let vm = match unsafe { JavaVM::from_raw(ctx.vm().cast()) } {
@@ -267,6 +276,54 @@ fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+fn call(name: &str) -> bool {
+    java(|env, class| env.call_static_method(class, name, "()V", &[]).map(|_| ())).is_some()
+}
+
+/// Puts the app in the background.
+pub fn leave() {
+    call("leave");
+}
+
+pub fn speak(text: &str) -> bool {
+    STATE.with_borrow_mut(|s| s.voice_on = false);
+    java(|env, class| {
+        let t = env.new_string(text)?;
+        env.call_static_method(class, "speak", "(Ljava/lang/String;)V", &[JValue::Object(&t)]).map(|_| ())
+    })
+    .is_some()
+}
+
+pub fn stop_speaking() {
+    call("stopSpeaking");
+}
+
+/// Reading aloud has ended (not: is still starting).
+pub fn speech_done() -> bool {
+    STATE.with_borrow(|s| s.voice_on) && java(|env, class| env.call_static_method(class, "speaking", "()Z", &[])?.z()) != Some(true)
+}
+
+/// What the on-screen keyboard typed, for the coming frame.
+pub fn typed() -> Vec<egui::Event> {
+    STATE.with_borrow_mut(|s| std::mem::take(&mut s.typed))
+}
+
+/// Shows the keyboard while a text field is edited. While it is up, its input is fetched
+/// 30 times a second. (ponytail: polling; Java could wake the window instead.)
+fn keyboard(ctx: &egui::Context) {
+    let want = ctx.output(|o| o.ime.is_some());
+    if STATE.with_borrow_mut(|s| std::mem::replace(&mut s.keyboard, want)) != want {
+        java(|env, class| env.call_static_method(class, "keyboard", "(Z)V", &[JValue::Bool(want.into())]).map(|_| ()));
+    }
+    if want {
+        ctx.request_repaint_after(Duration::from_millis(33));
+    }
+}
+
+fn key(key: egui::Key) -> [egui::Event; 2] {
+    [true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE })
+}
+
 /// Every frame: handles what the system screens returned, starts waiting exports, and writes
 /// saved copies back to where they came from.
 pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
@@ -278,7 +335,30 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
             env.call_static_method(class, "copyText", "(Ljava/lang/String;)V", &[JValue::Object(&t)]).map(|_| ())
         });
     }
+    keyboard(ctx);
     while let Some(event) = call_str("poll", "()Ljava/lang/String;", &[]) {
+        // Typing, in the order it was typed.
+        let (what, rest) = event.split_once('\n').unwrap_or((&event, ""));
+        let typed = match what {
+            "text" => vec![egui::Event::Text(rest.replace('\n', " "))],
+            "erase" => (0..rest.parse().unwrap_or(1).min(200)).flat_map(|_| key(egui::Key::Backspace)).collect(),
+            "enter" => key(egui::Key::Enter).to_vec(),
+            "speaking" => {
+                STATE.with_borrow_mut(|s| s.voice_on = true);
+                continue;
+            }
+            "novoice" => {
+                app.speech = None;
+                app.status_message = "⚠ This phone has no voice for reading aloud (Android settings, Text-to-speech).".into();
+                continue;
+            }
+            _ => vec![],
+        };
+        if !typed.is_empty() {
+            STATE.with_borrow_mut(|s| s.typed.extend(typed));
+            ctx.request_repaint();
+            continue;
+        }
         let mut lines = event.lines();
         let kind = lines.next().unwrap_or_default();
         let uris: Vec<&str> = lines.filter(|l| !l.is_empty()).collect();

@@ -19,7 +19,7 @@ pub enum Step {
     ConvertPdfa,
     Protect { user: String, owner: String },
     FastWebView,
-    /// OCR the pages that have no text layer (needs an installed Tesseract).
+    /// OCR the pages that have no text layer (Tesseract only for languages the built-in reader does not know).
     Ocr { lang: String },
     /// Protect with a saved security policy (by name).
     Policy(String),
@@ -185,7 +185,7 @@ fn apply(session: &mut DocumentSession, step: &Step) -> Result<String> {
             if r.problems.is_empty() { "PDF/A-2b".into() } else { format!("PDF/A with issues: {}", r.problems.join("; ")) }
         }
         Step::Ocr { lang } => {
-            let tess = crate::ocr::find_tesseract().ok_or_else(|| crate::error::GlyphbindError::InvalidArgument("Tesseract OCR is not installed".into()))?;
+            let tess = crate::ocr::engine_for(lang)?;
             let pages: Vec<u32> = (1..=d.get_pages().len() as u32).filter(|p| crate::ocr::needs_ocr(d, *p)).collect();
             if !pages.is_empty() {
                 let snap = crate::render::RenderSnapshot::from_document(d)?;

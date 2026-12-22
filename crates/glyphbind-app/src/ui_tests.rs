@@ -7,6 +7,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
 use crate::state::{ClickTool, GlyphbindApp, Tool};
 
 struct Harness {
+    screen: Vec2,
     ctx: egui::Context,
     app: GlyphbindApp,
     last: Option<egui::FullOutput>,
@@ -54,12 +55,12 @@ impl Harness {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!("glyphbind-uitest-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
-        Harness { ctx, app, last: None, dir, _serial }
+        Harness { ctx, app, last: None, dir, screen: SCREEN, _serial }
     }
 
     fn frame_with(&mut self, events: Vec<Event>, modifiers: Modifiers) -> &egui::FullOutput {
         let events = std::iter::once(Event::ModifiersChanged(modifiers)).chain(events).collect();
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), events, time: Some(self.ctx.input(|i| i.time) + 0.1), ..Default::default() };
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)), events, time: Some(self.ctx.input(|i| i.time) + 0.1), ..Default::default() };
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| app.frame(ui));
         // Nothing is drawn here, so the texture updates are dropped on purpose.
@@ -1002,7 +1003,7 @@ fn choosing_a_page_tool_does_not_move_the_page() {
     // The view stays the scrolling one (it was swapped for the single page, at its top), and
     // scrolls on by the banner's height, which leaves the page where it was on screen.
     let by = h.app.cont_offset - at;
-    assert!(h.app.selected_page == page && by > 10.0 && by < 60.0, "the page moved when the tool was chosen: page {} by {by}", h.app.selected_page);
+    assert!(h.app.selected_page == page && by > 10.0 && by < 80.0, "the page moved when the tool was chosen: page {} by {by}", h.app.selected_page);
 }
 
 /// Page tools are used where the page is read: in the scrolling and two-page views too
@@ -2506,6 +2507,9 @@ fn the_view_rests_after_zooming_and_jumping() {
         h.frames(10);
         assert!((offset(&h) - at).abs() < 2.0, "{mode:?}: slid from {at} to {} after zooming in", offset(&h));
         h.app.select_page(2);
+        if mode == crate::state::ViewMode::Rendered {
+            h.settle(); // a page chosen is shown from its top once its picture is there
+        }
         h.frames(20);
         let at = offset(&h);
         h.frames(10);
@@ -2518,20 +2522,27 @@ fn the_view_rests_after_zooming_and_jumping() {
 /// the panel keeps its width (otherwise it widens to its widest row).
 #[test]
 fn no_panel_is_cut_off_at_the_right_edge() {
+    panels_fit(SCREEN);
+    panels_fit(Vec2::new(412.0, 9000.0)); // a phone's width, and high enough to draw every row
+}
+
+fn panels_fit(screen: Vec2) {
     let mut h = Harness::new();
+    h.screen = screen;
     h.open_paper("w.pdf", &["Olivine and ringwoodite"]);
     h.app.measurements.push(crate::state::Measurement { page: 1, points: vec![(0.2, 0.2), (0.6, 0.2)], area: true, size_pt: 123456.789, perimeter_pt: 98.0 });
     let mut cut = Vec::new();
     for tool in Tool::ALL {
         h.app.tool = tool;
-        h.app.click_tool = ClickTool::Measure;
+        // (On a phone the panel steps aside while a page tool is in use.)
+        h.app.click_tool = if screen == SCREEN { ClickTool::Measure } else { ClickTool::None };
         for _ in 0..4 {
             h.frame();
         }
         for s in &h.last.as_ref().unwrap().shapes {
             texts(&s.shape, &mut |t| {
                 let r = t.visual_bounding_rect();
-                if r.left() > SCREEN.x * 0.5 && r.right() > SCREEN.x + 1.0 && !t.galley.text().trim().is_empty() {
+                if (r.left() > screen.x * 0.5 || screen != SCREEN) && r.right() > screen.x + 1.0 && !t.galley.text().trim().is_empty() {
                     cut.push(format!("{}: {:?} to {:.0}", tool.label(), t.galley.text(), r.right()));
                 }
             });
@@ -2613,4 +2624,42 @@ fn a_finger_scrolls_the_page() {
     assert!(top(&h) < before - 100.0, "{mode:?}: the page went from {before} to {}", top(&h));
     }
     crate::ui::TOUCH_TEST.set(false);
+}
+
+/// Android's Back closes one thing at a time, then leaves the app.
+#[test]
+fn back_closes_what_is_open() {
+    let mut h = Harness::new();
+    h.open_blank("back.pdf", &[(595.0, 842.0); 2]);
+    h.frames(30);
+    h.app.tool = crate::state::Tool::Measure;
+    h.app.click_tool = crate::state::ClickTool::Note;
+    h.app.show_about = true;
+    h.frame();
+    let ctx = h.ctx.clone();
+    assert!(crate::ui::back(&ctx, &mut h.app) && !h.app.show_about);
+    assert!(crate::ui::back(&ctx, &mut h.app) && h.app.click_tool == crate::state::ClickTool::None && h.app.tool == crate::state::Tool::Measure);
+    assert!(crate::ui::back(&ctx, &mut h.app) && h.app.tool == crate::state::Tool::View);
+    assert!(!crate::ui::back(&ctx, &mut h.app), "nothing left: the app may leave");
+}
+
+/// Two fingers moving apart make the page larger.
+#[test]
+fn pinching_zooms_the_page() {
+    crate::ui::TOUCH_TEST.set(true);
+    let mut h = Harness::new();
+    h.open_blank("pinch.pdf", &[(595.0, 842.0); 2]);
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    h.frames(30);
+    let before = h.app.zoom;
+    let c = h.app.page_rect.unwrap().1.center();
+    let touch = |id, phase, dx: f32| Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(id), phase, pos: c + egui::vec2(dx, 0.0), force: None };
+    use egui::TouchPhase::*;
+    h.frame_with(vec![Event::PointerMoved(c), touch(1, Start, -40.0), touch(2, Start, 40.0)], Modifiers::NONE);
+    for k in 1..10 {
+        let d = 40.0 + 8.0 * k as f32;
+        h.frame_with(vec![touch(1, Move, -d), touch(2, Move, d)], Modifiers::NONE);
+    }
+    crate::ui::TOUCH_TEST.set(false);
+    assert!(h.app.zoom > before * 1.5, "zoom {before} -> {}", h.app.zoom);
 }

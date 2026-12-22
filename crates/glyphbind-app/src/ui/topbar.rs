@@ -22,9 +22,23 @@ fn item(ui: &mut Ui, enabled: bool, text: &str, shortcut: &str) -> bool {
     clicked
 }
 
+/// A menu of the menu bar. On a phone the long ones scroll: their last commands lay below the
+/// bottom of the screen.
+fn menu(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) {
+    let compact = super::compact(ui.ctx());
+    let room = ui.ctx().content_rect().height() - 130.0;
+    ui.menu_button(name, |ui| {
+        if compact {
+            egui::ScrollArea::vertical().id_salt(name).max_height(room).show(ui, add);
+        } else {
+            add(ui);
+        }
+    });
+}
+
 fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let has = app.session.is_some();
-    ui.menu_button("File", |ui| {
+    menu(ui, "File", |ui| {
         if item(ui, true, "📄  New blank PDF", "Ctrl+N") {
             actions::request(app, ctx, Pending::New);
         }
@@ -121,7 +135,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             actions::request(app, ctx, Pending::Quit);
         }
     });
-    ui.menu_button("Edit", |ui| {
+    menu(ui, "Edit", |ui| {
         let undo = app.undo.last().map(|(_, l)| format!("⟲  Undo {l}"));
         let redo = app.redo.last().map(|(_, l)| format!("⟳  Redo {l}"));
         if item(ui, undo.is_some(), undo.as_deref().unwrap_or("⟲  Undo"), "Ctrl+Z") {
@@ -177,7 +191,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             app.tool = Tool::Measure;
         }
     });
-    ui.menu_button("View", |ui| {
+    menu(ui, "View", |ui| {
         if item(ui, true, "⌨  Command palette…", "Ctrl+K") {
             app.palette = Some((String::new(), 0));
         }
@@ -347,7 +361,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             actions::toggle_read_aloud(app);
         }
         if app.speech.is_some() {
-            if item(ui, has, if app.speech_paused { "▶  Resume reading" } else { "⏸  Pause reading" }, "") {
+            if !cfg!(target_os = "android") && item(ui, has, if app.speech_paused { "▶  Resume reading" } else { "⏸  Pause reading" }, "") {
                 actions::pause_speech(app);
             }
         } else if item(ui, has, "🔊  Read to end of document", "") {
@@ -361,14 +375,14 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             app.dark = !app.dark;
         }
     });
-    ui.menu_button("Tools", |ui| {
+    menu(ui, "Tools", |ui| {
         for t in Tool::ALL.into_iter().filter(|t| t.here()) {
             if item(ui, has, &format!("{}  {}", t.icon(), t.label()), "") {
                 app.tool = t;
             }
         }
     });
-    ui.menu_button("Help", |ui| {
+    menu(ui, "Help", |ui| {
         if item(ui, true, "📖  User manual", "F1") {
             actions::open_manual(app);
         }
@@ -378,7 +392,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if item(ui, true, "💾  Save the user manual as PDF…", "") {
             crate::manual::save_copy(app);
         }
-        if item(ui, true, "⌨  Keyboard shortcuts", "") {
+        if !cfg!(target_os = "android") && item(ui, true, "⌨  Keyboard shortcuts", "") {
             app.show_shortcuts = true;
         }
         if item(ui, true, "⚕  Diagnostics…", "") {
@@ -546,7 +560,7 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let resp = ui.add(
             egui::TextEdit::singleline(&mut app.search_query)
-                .hint_text("🔍  Find in document (Ctrl+F)")
+                .hint_text(if super::touch() { "🔍  Find in document" } else { "🔍  Find in document (Ctrl+F)" })
                 .desired_width(240.0),
         );
         if app.focus_search {
@@ -563,6 +577,13 @@ const PHONE_SEARCH: &str = "phone_search_row";
 
 fn phone_search(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(egui::Id::unique(PHONE_SEARCH))).unwrap_or(false)
+}
+
+/// Closes the phone's search row; false when it was not open.
+pub fn close_phone_search(ctx: &Context) -> bool {
+    let open = super::compact(ctx) && phone_search(ctx);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(PHONE_SEARCH), false));
+    open
 }
 
 /// Phones: what the desktop toolbar has that does not fit on the phone's.

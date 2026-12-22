@@ -75,7 +75,7 @@ fn banner(ui: &mut Ui, app: &mut GlyphbindApp) {
             // (it ran into the buttons in a narrow window).
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let white = |t: &str| egui::Button::new(RichText::new(t).color(Color32::WHITE)).frame(false);
-                if ui.add(white("Done (Esc)")).on_hover_text("Stop using this tool").clicked() {
+                if ui.add(white(if super::touch() { "Done" } else { "Done (Esc)" })).on_hover_text("Stop using this tool").clicked() {
                     app.click_tool = ClickTool::None;
                     app.ink_strokes.clear();
                     app.poly_points.clear();

@@ -48,7 +48,7 @@ Protect and redact
 - Remove scripts, hidden data and metadata
 
 Scan, OCR and measure
-- OCR with Tesseract (installed separately), with languages added from the app
+- Built-in OCR that works offline (Latin scripts, Greek letters, Chinese, Japanese)
 - Straighten and clean scans, with a before and after preview
 - Find scale bars on micrographs and measure lengths and areas
 
@@ -71,6 +71,10 @@ Glyphbind has no account, no sign-in and no telemetry. It only connects to the i
 The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
+
+Version 0.3.15:
+- Text recognition (OCR) is built in and works offline: nothing to install.
+- Many more scale bars are read from micrographs.
 
 Version 0.3.14:
 - Conference abstract titles no longer run on into the author names.
@@ -133,7 +137,7 @@ Earlier versions: see the release notes at https://glyphbind.vercel.app/#release
 - Redaction that removes the text underneath, with an audit report and Bates numbers
 - Certificate signatures with time stamps; smart cards and the Windows certificate store
 - Fill and design forms with formats and calculations
-- OCR with Tesseract; straighten and clean scans
+- Built-in OCR; straighten and clean scans
 - Accessibility tagging and a 32-rule check; PDF/A, PDF/X and PDF/E
 - Compare two versions of a document line by line
 - Search a whole folder of PDFs; references from DOIs
