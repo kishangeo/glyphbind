@@ -52,12 +52,8 @@ jobs:
       - name: Test (x64)
         if: matrix.arch == 'x64'
         env:
-          GLYPHBIND_NEED_TESSERACT: 1
-        run: |
-          # The tests look for Tesseract beside themselves.
-          New-Item -ItemType Directory -Force target/$env:TARGET/release/deps | Out-Null
-          Copy-Item -Recurse -Force dist/tesseract-windows-x64 target/$env:TARGET/release/deps/tesseract
-          cargo test --release --locked --target $env:TARGET --workspace --features glyphbind-cli/launcher
+          GLYPHBIND_NEED_TESSERACT: ${{ github.workspace }}/dist/tesseract-windows-x64
+        run: cargo test --release --locked --target $env:TARGET --workspace --features glyphbind-cli/launcher
       - name: Stage
         shell: pwsh
         run: |
@@ -118,6 +114,30 @@ jobs:
             dist/*-setup.exe
             dist/*.msix
 
+  windows-installed:
+    # The setup program, run on a machine of each kind; then every text recognition model.
+    needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-latest }
+          - { arch: arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist
+      - shell: pwsh
+        run: |
+          $s = Get-Item dist/*-setup.exe
+          Start-Process $s.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$env:RUNNER_TEMP\Glyphbind" -Wait
+          Get-ChildItem "$env:RUNNER_TEMP\Glyphbind" -Recurse | Select-Object Length, FullName | Format-Table -AutoSize
+      - shell: bash
+        run: sh packaging/ocr-check.sh "$RUNNER_TEMP/Glyphbind/glyphbind.exe"
+
   msix-bundle:
     # One .msixbundle (x64 + ARM64) and the .msixupload to give Partner Center.
     needs: windows
@@ -166,9 +186,7 @@ jobs:
         with:
           target: macos
       - name: Test
-        run: |
-          mkdir -p target/release/deps && cp -R dist/tesseract-macos target/release/deps/tesseract
-          GLYPHBIND_NEED_TESSERACT=1 cargo test --release --locked --workspace
+        run: GLYPHBIND_NEED_TESSERACT=$PWD/dist/tesseract-macos cargo test --release --locked --workspace
       - name: Import the signing certificate
         if: env.P12 != ''
         run: |
@@ -216,9 +234,7 @@ jobs:
         with:
           target: linux
       - name: Test
-        run: |
-          mkdir -p target/release/deps && cp -R dist/tesseract-linux target/release/deps/tesseract
-          GLYPHBIND_NEED_TESSERACT=1 cargo test --release --locked --workspace
+        run: GLYPHBIND_NEED_TESSERACT=$PWD/dist/tesseract-linux cargo test --release --locked --workspace
       - name: appimagetool
         run: |
           arch=$(uname -m)
@@ -252,7 +268,7 @@ jobs:
   release:
     # Only for a tag: a run from the Actions tab is a rehearsal.
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, msix-bundle, macos, linux, android, android-starts, desktop-checks]
+    needs: [windows, windows-installed, msix-bundle, macos, linux, android, android-starts, desktop-checks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

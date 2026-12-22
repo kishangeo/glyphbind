@@ -647,8 +647,9 @@ mod tests {
     /// Every script that the built-in reader does not know, by the Tesseract that comes with Glyphbind.
     #[test]
     fn other_scripts_are_read_by_the_bundled_tesseract() {
-        let Some(tess) = bundled_tesseract() else {
-            assert!(std::env::var_os("GLYPHBIND_NEED_TESSERACT").is_none(), "Tesseract is not beside the test program");
+        // GLYPHBIND_NEED_TESSERACT: its folder, where it must be tested.
+        let told = std::env::var_os("GLYPHBIND_NEED_TESSERACT").map(|d| Path::new(&d).join(if cfg!(windows) { "tesseract.exe" } else { "tesseract" }));
+        let Some(tess) = told.or_else(bundled_tesseract) else {
             return eprintln!("no Tesseract beside the test program (packaging/tesseract/build.sh); skipped");
         };
         let samples: &[(&str, &[u8], &[&str])] = &[
