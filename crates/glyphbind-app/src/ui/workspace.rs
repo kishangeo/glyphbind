@@ -108,7 +108,7 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.add_space(22.0);
             if narrow {
                 // One line: the label and a drop-down (wrapped chips did not line up).
-                ui.allocate_ui_with_layout(vec2(width, 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.allocate_ui_with_layout(vec2(width, ui.spacing().interact_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_width(width);
                     ui.label("Workspace");
                     let current = app.settings.workspace.clone().unwrap_or_else(|| "Everything".into());
@@ -165,7 +165,7 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                             if ui.button(RichText::new(format!("Open {ticked} ticked")).strong()).on_hover_text("Each opens in its own tab").clicked() {
                                 super::topbar::open_recent_selection(ctx, app);
                             }
-                            if ui.small_button("Clear ticks").clicked() {
+                            if crate::ui::small(ui, "Clear ticks").clicked() {
                                 super::topbar::set_recent_selection(ctx, Vec::new());
                             }
                         }
@@ -189,7 +189,7 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                         let sel = super::topbar::recent_selection(ctx);
                         for (i, r) in app.settings.recent.iter().take(8).enumerate() {
                             ui.allocate_ui_with_layout(vec2(inner, 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("×").on_hover_text("Remove from recent files").clicked() {
+                                if crate::ui::small(ui, "×").on_hover_text("Remove from recent files").clicked() {
                                     forget = Some(r.path.clone());
                                 }
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -258,17 +258,23 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 fn organize_grid(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let Some(overview) = app.overview.clone() else { return };
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 10)).show(ui, |ui| {
+        let help = if super::touch() { "Tap pages to select them · hold one for more · double-tap to open" } else { "Click to select · Ctrl/Shift-click for several · drag to reorder · double-click to open · Del deletes" };
+        let help = RichText::new(help).small().color(theme::muted(app.dark));
+        // Narrow screens: under the page count, wrapped (it ran off the side and took the grid's
+        // last column with it).
+        let narrow = super::compact(ctx);
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("{} pages", overview.page_count)).strong());
-            ui.label(
-                RichText::new("Click to select · Ctrl/Shift-click for several · drag to reorder · double-click to open · Del deletes")
-                    .small()
-                    .color(theme::muted(app.dark)),
-            );
+            if !narrow {
+                ui.label(help.clone());
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add(egui::Slider::new(&mut app.grid_scale, 0.45..=1.6).show_value(false).text("Size")).on_hover_text("Smaller thumbnails show more pages at once (Ctrl + mouse wheel also works)");
             });
         });
+        if narrow {
+            ui.add(egui::Label::new(help).wrap());
+        }
     });
     // Ctrl + wheel over the grid resizes the thumbnails.
     if ui.rect_contains_pointer(ui.max_rect()) {
@@ -349,7 +355,7 @@ fn tab_bar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     ui.set_min_width(w);
                     // As in Acrobat, × only on the current tab (and the one under the pointer),
                     // which leaves the names room.
-                    if (active || ui.rect_contains_pointer(ui.max_rect())) && ui.small_button("×").on_hover_text(format!("Close {name}")).clicked() {
+                    if (active || ui.rect_contains_pointer(ui.max_rect())) && crate::ui::small(ui, "×").on_hover_text(format!("Close {name}")).clicked() {
                         close = Some(i);
                     }
                     // Without ".pdf", as in Acrobat: more of the name fits.

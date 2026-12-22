@@ -277,7 +277,7 @@ impl ClickTool {
             ClickTool::Line => "Drag to draw a line",
             ClickTool::Arrow => "Drag to draw an arrow",
             ClickTool::Ink => "Draw freehand; press Finish when done",
-            ClickTool::Sign => "Sign with the mouse; press Finish when done",
+            ClickTool::Sign => "Sign on the page; press Finish when done",
             ClickTool::Link => "Drag over the area that should be clickable",
             ClickTool::Image => "Drag out where the image goes",
             ClickTool::TextField => "Drag out the new text field",

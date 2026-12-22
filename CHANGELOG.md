@@ -5,6 +5,14 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.3.14 - 2026-12-22
+- Android: from this version the app is signed with Glyphbind's permanent key, so later versions install over it as updates. Earlier Android versions each had a different test key: uninstall the old Glyphbind once before installing 0.3.14.
+- Android: a finger drawn over the page scrolls it. (Only the scroll bar moved the page before.) The page thumbnails scroll the same way; reorder pages with Move to start / Move to end, or Cut and Paste when you hold a page.
+- Android: in Organize, tap pages to select several. A tap can no longer rotate or delete a page by accident.
+- Android: small buttons are high enough for a finger, instructions say "tap" and no longer ask for keys, and menus no longer list keyboard shortcuts.
+- Phones and narrow windows: the hint above the page grid wraps, and the grid's last column is no longer cut off.
+- The title found for a conference abstract no longer runs on into its authors.
+
 ## 0.3.13 - 2026-12-21
 - A scale bar typed or printed as "1,000 nm" is read as 1000 nm. (It was read as 1 nm, so lengths came out 1000 times too small.) Numbers can be typed as 0.5, 0,5 or 1,000.
 - Very small values are shown and exported in full: values under 0.000001 read off a plot were saved as 0.

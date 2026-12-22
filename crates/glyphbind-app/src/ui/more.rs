@@ -89,11 +89,11 @@ pub fn organize(ui: &mut Ui, app: &mut GlyphbindApp) {
         let (mut spawn, mut remove) = (None, None);
         for t in &list {
             ui.horizontal(|ui| {
-                if ui.small_button("🗑").clicked() {
+                if crate::ui::small(ui, "🗑").clicked() {
                     remove = Some(t.clone());
                 }
                 ui.label(t);
-                if ui.small_button(format!("Add after page {page}")).clicked() {
+                if crate::ui::small(ui, format!("Add after page {page}")).clicked() {
                     spawn = Some(t.clone());
                 }
             });
@@ -327,18 +327,18 @@ pub fn split_view(ctx: &egui::Context, root: &mut egui::Ui, app: &mut GlyphbindA
     egui::Panel::right("split_view").resizable(true).default_size(420.0).max_size(max_w).show(root, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Second view").strong());
-            if ui.small_button("◀").clicked() && page > 1 {
+            if crate::ui::small(ui, "◀").clicked() && page > 1 {
                 page -= 1;
             }
             ui.add(egui::DragValue::new(&mut page).range(1..=total).prefix("page "));
-            if ui.small_button("▶").clicked() && page < total {
+            if crate::ui::small(ui, "▶").clicked() && page < total {
                 page += 1;
             }
             let mut follow = app.split_follow.is_some();
             if ui.checkbox(&mut follow, "Follow").on_hover_text("Keep this many pages from the main view as you read (synced); off = stays put").changed() {
                 app.split_follow = follow.then_some(page as i64 - app.selected_page as i64);
             }
-            if ui.small_button("✖").on_hover_text("Close the split view").clicked() {
+            if crate::ui::small(ui, "✖").on_hover_text("Close the split view").clicked() {
                 close = true;
             }
         });
@@ -431,7 +431,7 @@ pub fn comments(ui: &mut Ui, app: &mut GlyphbindApp) {
     ui.horizontal(|ui| {
         ui.label("Summary as Markdown, by");
         for (g, label) in [(GroupBy::Page, "page"), (GroupBy::Author, "author"), (GroupBy::Colour, "colour")] {
-            if ui.small_button(label).clicked() {
+            if crate::ui::small(ui, label).clicked() {
                 if let Some(d) = doc(app) {
                     let title = crate::actions::stem(app);
                     if let Some(path) = crate::dialog::FileDialog::new().add_filter("Markdown", &["md"]).set_file_name(format!("{title}_comments.md")).save_file() {
@@ -472,7 +472,7 @@ pub fn tables(ui: &mut Ui, app: &mut GlyphbindApp) {
     ui.horizontal(|ui| {
         ui.label(format!("Tables on page {}:", app.selected_page));
         for (label, latex) in [("Copy as Markdown", false), ("Copy as LaTeX (booktabs)", true)] {
-            if ui.small_button(label).clicked() {
+            if crate::ui::small(ui, label).clicked() {
                 if let Some(d) = doc(app) {
                     let t = glyphbind_core::accessibility::extract_tables(&d, app.selected_page);
                     if t.is_empty() {
@@ -497,7 +497,7 @@ pub fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
         for p in pats {
             ui.horizontal(|ui| {
                 ui.label(format!("{} ({})", p.label, p.pack));
-                if ui.small_button("Mark all").clicked() {
+                if crate::ui::small(ui, "Mark all").clicked() {
                     if let Some(d) = doc(app) {
                         match glyphbind_core::patterns::find_custom(&d, &p.regex) {
                             Ok(hits) => {
@@ -600,7 +600,7 @@ pub fn signature_vault(ui: &mut Ui, app: &mut GlyphbindApp) {
                         app.click_tool = crate::state::ClickTool::ImageStamp;
                     }
                 }
-                if ui.small_button("🗑").clicked() {
+                if crate::ui::small(ui, "🗑").clicked() {
                     remove = Some(f.clone());
                 }
             });
@@ -717,7 +717,7 @@ pub fn histogram(ui: &mut Ui, values: &[f64], unit: &str) {
 /// A before / after preview of an edit on the current page, without changing the document:
 /// shown in a window with a wipe slider.
 pub fn preview_button(ui: &mut Ui, app: &mut GlyphbindApp, what: &str, edit: impl FnOnce(&mut lopdf::Document) -> glyphbind_core::error::Result<()>) {
-    if !ui.small_button("👁 Preview").on_hover_text("Before and after on this page, nothing is changed yet").clicked() {
+    if !crate::ui::small(ui, "👁 Preview").on_hover_text("Before and after on this page, nothing is changed yet").clicked() {
         return;
     }
     let Some(before) = doc(app) else { return };
@@ -787,7 +787,7 @@ pub fn sessions_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
                     app.status_message = if missing.is_empty() { format!("Opened session \"{name}\"") } else { format!("⚠ Opened \"{name}\"; not found: {}", missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")) };
                     ui.close();
                 }
-                if ui.small_button("🗑").clicked() {
+                if crate::ui::small(ui, "🗑").clicked() {
                     remove = Some(name.clone());
                 }
             });
@@ -905,10 +905,10 @@ pub fn ai_panel(ui: &mut Ui, ctx: &egui::Context, app: &mut GlyphbindApp) {
                 }
             }
             ui.horizontal(|ui| {
-                if ui.small_button("📋 Copy").clicked() {
+                if crate::ui::small(ui, "📋 Copy").clicked() {
                     ctx.copy_text(t);
                 }
-                if ui.small_button("Clear").clicked() {
+                if crate::ui::small(ui, "Clear").clicked() {
                     app.ai_answer = None;
                 }
             });

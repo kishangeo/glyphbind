@@ -8,7 +8,8 @@ use crate::state::{ClickTool, GlyphbindApp, LeftTab, Pending, Tool, ViewMode};
 use crate::theme;
 
 fn item(ui: &mut Ui, enabled: bool, text: &str, shortcut: &str) -> bool {
-    let b = egui::Button::new(text).shortcut_text(shortcut);
+    // (No keyboard to press them on a phone, where they only made the menus wider.)
+    let b = egui::Button::new(text).shortcut_text(if super::touch() { "" } else { shortcut });
     let resp = ui.add_enabled(enabled, b);
     // Right-click a menu entry → "Add to toolbar".
     if let Some(cmd) = super::commands::by_menu_text(text) {

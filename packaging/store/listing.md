@@ -72,6 +72,9 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.3.14:
+- Conference abstract titles no longer run on into the author names.
+
 Version 0.3.13:
 - Redacting or replacing a word on a scanned page removes only that word.
 - Reference lists, paper titles and DOIs are found in many more papers.

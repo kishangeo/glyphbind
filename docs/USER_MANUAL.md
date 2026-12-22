@@ -1217,6 +1217,8 @@ for your files.
   that works on the page (a sticky note, a highlight, a measurement) moves its panel aside; the
   button at the bottom right brings it back. The toolbar's ••• menu has zoom, fit, continuous
   scroll, text selection and rotation; 🔍 opens the search box.
+- **Moving and selecting**: draw a finger over the page to scroll. In *Organize*, tap pages to
+  select them, tap again to take one out, hold a page for its menu, and double-tap to open it.
 - **Print** uses Android's print screen (printers, *Save as PDF*). Links open in your browser,
   mail or DOI app; copied text goes to Android's clipboard.
 - Not on Android: read aloud, e-mail, OCR (no Tesseract), spelling, scanner input, Office and
