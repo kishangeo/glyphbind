@@ -19,16 +19,7 @@ fn check(name: &str, ok: bool, detail: impl Into<String>, used_for: &str) -> Che
 
 /// Font files in the Windows and per-user font folders.
 fn font_count() -> usize {
-    let mut dirs = vec![std::path::PathBuf::from(std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into())).join("Fonts")];
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        dirs.push(std::path::PathBuf::from(local).join(r"Microsoft\Windows\Fonts"));
-    }
-    dirs.iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| ["ttf", "otf", "ttc"].contains(&x.to_string_lossy().to_lowercase().as_str())))
-        .count()
+    crate::fonts::font_files().len()
 }
 
 /// Whether a COM program (e.g. "Word.Application") is registered.
@@ -55,7 +46,7 @@ pub fn run() -> Vec<Check> {
             out.push(check("Tesseract OCR", true, t.display().to_string(), "OCR in more scripts (optional)"));
             out.push(check("OCR languages", !langs.is_empty(), if langs.is_empty() { "none installed".to_string() } else { langs.join(", ") }, "OCR in those languages"));
         }
-        None => out.push(check("Tesseract OCR", false, "not installed (winget install UB-Mannheim.TesseractOCR)", "OCR in more scripts, such as Russian or Hindi (optional)")),
+        None => out.push(check("Tesseract OCR", false, if cfg!(windows) { "not installed (winget install UB-Mannheim.TesseractOCR)" } else if cfg!(target_os = "macos") { "not installed (brew install tesseract)" } else { "not installed (package tesseract-ocr)" }, "OCR in more scripts, such as Russian or Hindi (optional)")),
     }
     let dicts = crate::spell::languages();
     out.push(check("Spelling dictionaries", !dicts.is_empty(), if dicts.is_empty() { "none found".to_string() } else { dicts.join(", ") }, "Check spelling"));

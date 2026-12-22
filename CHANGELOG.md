@@ -5,6 +5,15 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## Unreleased
+- Saving keeps the undo steps. (A second after each save the file was read in again as "changed on disk", and Undo was empty.)
+- macOS: a PDF opened from the Finder (double-click, Open With, dropped on the Dock icon) is shown. (Glyphbind started without it.) glyphbind:// links work too.
+- macOS and Linux: installed fonts are found, for embedding missing fonts; Liberation, Arimo and Nimbus fonts stand in for Arial, Times New Roman and Courier New.
+- Office files become PDFs with LibreOffice where Microsoft Office is not installed, on every system.
+- macOS: programs installed with Homebrew are found (Tesseract, Hunspell), and Chrome or Edge for web pages; shortcuts are shown with ⌘.
+- Linux: the .deb brings every library it needs, and the AppImage carries the one that some desktops lack. (Glyphbind stopped at its start without libxkbcommon-x11.) When no file window can be shown, or printing or reading aloud needs a package, Glyphbind says which.
+- Scanner commands are shown on Windows only, where they work.
+
 ## 0.3.15 - 2026-12-22
 - Android: the app opens again. (Since 0.3.2 every Android version closed at once.) A release now waits until the app has started and been walked through on an Android phone emulator.
 - Text recognition (OCR) is built in, on every system including Android: nothing to install, and nothing leaves the device. On one page from each of 30 papers it found more words than Tesseract (96 % against 94 %), more numbers (84 % against 75 %), and Greek letters, in less time. Tesseract is still used for Russian, Hindi, Arabic and other scripts, on computers where it is installed.

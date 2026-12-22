@@ -12,6 +12,10 @@ cp -R /tmp/glyphbind-dmg/Glyphbind.app /Applications/
 hdiutil detach /tmp/glyphbind-dmg -quiet
 /Applications/Glyphbind.app/Contents/Resources/bin/glyphbind --version
 /Applications/Glyphbind.app/Contents/Resources/bin/glyphbind doctor | tee "$OUT/doctor.txt"
+grep -q "  0 font files" "$OUT/doctor.txt" && problem "no installed fonts found"
+G=/Applications/Glyphbind.app/Contents/Resources/bin/glyphbind
+"$G" ocr "$SCAN" /tmp/ocr.pdf && "$G" text /tmp/ocr.pdf | grep -qi ringwoodite || problem "OCR did not read the scan"
+"$G" scale-bars "$SCAN" | tee "$OUT/scale-bars.txt"
 LOG="$PWD/$OUT/app.log"; : > "$LOG"
 shot() { screencapture -x "$OUT/$1.png"; pgrep -x glyphbind-app >/dev/null || { problem "stopped before $1"; tail -20 "$LOG"; exit 1; }; }
 keys() { osascript -e "tell application \"System Events\" to $1" 2>>"$OUT/osascript.txt"; sleep "${2:-2}"; }
@@ -31,6 +35,7 @@ grep -q "second.pdf" "$OUT/window2.txt" || problem "a second file is not shown (
 keys 'keystroke "f" using command down'; keys 'keystroke "redact"'; keys 'key code 36' 4; shot 03-search
 keys 'keystroke "k" using command down'; keys 'keystroke "ocr"'; shot 04-commands; keys 'key code 53'
 keys 'keystroke "o" using command down' 5; shot 05-open-window; keys 'key code 53'
+screencapture -x "$OUT/06-before-quit.png"
 keys 'keystroke "q" using command down' 4
 pgrep -x glyphbind-app >/dev/null && problem "Command+Q did not quit"
 exit $bad

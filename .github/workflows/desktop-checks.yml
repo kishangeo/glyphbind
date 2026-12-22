@@ -25,6 +25,11 @@ jobs:
           curl -fsSL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
           chmod +x appimagetool
           APPIMAGETOOL=$PWD/appimagetool sh packaging/linux/build-linux.sh
+      - name: Office files through LibreOffice
+        run: |
+          sudo apt-get install -y --no-install-recommends libreoffice-writer >/dev/null
+          cargo test --release --locked -p glyphbind-core --lib libreoffice_converts
+          soffice --version
       - name: Install and use it in a bare Ubuntu
         run: docker run --rm -v "$PWD:/w" -w /w ubuntu:24.04 sh packaging/linux/check.sh "$(ls ./dist/*.deb)" "$(ls ./dist/*.AppImage)" packaging/android/scan.pdf linux-shots
       - uses: actions/upload-artifact@v4

@@ -261,7 +261,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                     ("Delete (Organize)", "Delete selected pages"),
                     ("Esc", "Cancel tool / clear selection"),
                 ] {
-                    ui.label(RichText::new(k).monospace());
+                    ui.label(RichText::new(super::keys(k)).monospace());
                     ui.label(v);
                     ui.end_row();
                 }

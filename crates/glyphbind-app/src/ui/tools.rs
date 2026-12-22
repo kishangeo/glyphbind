@@ -751,7 +751,7 @@ fn transitions_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             if ui.button("Remove").clicked() {
                 app.edit(|d| set_transition(d, &pages, None).map(|n| format!("Transitions removed from {n} page(s)")));
             }
-            if ui.button("🖵 Full screen").on_hover_text("Ctrl+L; Esc to leave").clicked() {
+            if ui.button("🖵 Full screen").on_hover_text(crate::ui::keys("Ctrl+L; Esc to leave")).clicked() {
                 super::present::enter(ui.ctx(), app);
             }
         });
@@ -2461,7 +2461,11 @@ fn ocr_languages(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         }
         let Some(Some((path, langs))) = app.tesseract.clone() else {
             hint(ui, app, "These are read by the free Tesseract OCR engine. Install it, then press Look again.");
-            ui.hyperlink_to("Tesseract for Windows", "https://github.com/UB-Mannheim/tesseract/wiki");
+            if cfg!(windows) {
+                ui.hyperlink_to("Tesseract for Windows", "https://github.com/UB-Mannheim/tesseract/wiki");
+            } else {
+                ui.monospace(if cfg!(target_os = "macos") { "brew install tesseract" } else { "sudo apt install tesseract-ocr" });
+            }
             if wide(ui, "Look again").clicked() {
                 app.tesseract = None;
             }
@@ -2609,7 +2613,7 @@ fn reference_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 actions::rename_current(app, &name);
             }
         }
-        if ui.button("📝 Fill document properties").on_hover_text("Sets Title, Author, Subject (the citation) and Keywords (the DOI); undo with Ctrl+Z").clicked() {
+        if ui.button("📝 Fill document properties").on_hover_text(crate::ui::keys("Sets Title, Author, Subject (the citation) and Keywords (the DOI); undo with Ctrl+Z")).clicked() {
             let mut meta = app.editable_meta.clone();
             meta.title = w.title.clone();
             meta.author = w.authors.iter().map(|(f, g)| if g.is_empty() { f.clone() } else { format!("{g} {f}") }).collect::<Vec<_>>().join("; ");

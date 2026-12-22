@@ -2663,3 +2663,26 @@ fn pinching_zooms_the_page() {
     crate::ui::TOUCH_TEST.set(false);
     assert!(h.app.zoom > before * 1.5, "zoom {before} -> {}", h.app.zoom);
 }
+
+/// Saving is not "changed on disk": the file is not read in again, which forgot the undo steps.
+#[test]
+fn saving_does_not_reload_the_file() {
+    let mut h = Harness::new();
+    h.open_blank("own-save.pdf", &[(595.0, 842.0); 2]);
+    h.frames(10);
+    let poll = |h: &mut Harness| {
+        for _ in 0..4 {
+            h.app.tex_poll = std::time::Instant::now() - std::time::Duration::from_secs(2);
+            h.frame();
+        }
+    };
+    poll(&mut h);
+    h.app.edit(|d| glyphbind_core::pages::rotate_page(d, 1, 90).map(|_| "Rotated".into()));
+    poll(&mut h);
+    crate::actions::save(&mut h.app);
+    let undo = h.app.undo.len();
+    assert!(undo > 0 && !h.app.is_dirty());
+    poll(&mut h);
+    assert!(!h.app.status_message.contains("Reloaded"), "{}", h.app.status_message);
+    assert_eq!(h.app.undo.len(), undo, "the undo steps are kept");
+}

@@ -1,4 +1,5 @@
-//! Embeds fonts that a PDF uses but does not contain, taken from the fonts installed in Windows.
+//! Embeds fonts that a PDF uses but does not contain, taken from the fonts installed on
+//! this device.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 use std::collections::HashMap;
@@ -37,20 +38,66 @@ fn alias(key: &str) -> Option<&'static str> {
     })
 }
 
+/// The font files installed on this device (.ttf, .otf, .ttc), whatever the system.
+pub fn font_files() -> Vec<PathBuf> {
+    let var = |v: &str| std::env::var_os(v).filter(|p| !p.is_empty()).map(PathBuf::from);
+    let mut dirs = Vec::new();
+    if cfg!(windows) {
+        dirs.push(var("WINDIR").unwrap_or_else(|| "C:\\Windows".into()).join("Fonts"));
+        dirs.extend(var("LOCALAPPDATA").map(|d| d.join("Microsoft\\Windows\\Fonts")));
+    } else if cfg!(target_os = "macos") {
+        dirs.extend(["/System/Library/Fonts", "/Library/Fonts"].map(PathBuf::from));
+        dirs.extend(var("HOME").map(|h| h.join("Library/Fonts")));
+    } else if cfg!(target_os = "android") {
+        dirs.extend(["/system/fonts", "/product/fonts"].map(PathBuf::from));
+    } else {
+        dirs.extend(["/usr/share/fonts", "/usr/local/share/fonts"].map(PathBuf::from));
+        dirs.extend(var("HOME").map(|h| h.join(".fonts")));
+        dirs.extend(var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share"))).map(|d| d.join("fonts")));
+    }
+    // Linux and macOS sort fonts into folders within folders.
+    let mut out = Vec::new();
+    let mut todo: Vec<(PathBuf, u8)> = dirs.into_iter().map(|d| (d, 0)).collect();
+    while let Some((dir, depth)) = todo.pop() {
+        for path in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+            if path.extension().is_some_and(|e| ["ttf", "otf", "ttc"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+                out.push(path);
+            } else if depth < 5 && path.is_dir() {
+                todo.push((path, depth + 1));
+            }
+        }
+    }
+    out
+}
+
+/// Names of fonts with the same letter widths as Arial / Helvetica, Times or Courier, in the same
+/// style: Liberation and its relatives, which Linux systems have in place of Microsoft's fonts.
+fn stand_ins(key: &str) -> Vec<String> {
+    let families: [(&[&str], [&str; 5]); 3] = [
+        (&["arial", "helvetica"], ["arial", "helvetica", "liberationsans", "arimo", "nimbussans"]),
+        (&["timesnewroman", "timesroman", "times"], ["timesnewroman", "times", "liberationserif", "tinos", "nimbusroman"]),
+        (&["couriernew", "courier"], ["couriernew", "courier", "liberationmono", "cousine", "nimbusmonops"]),
+    ];
+    for (names, same) in families {
+        let Some(style) = names.iter().find_map(|n| key.strip_prefix(n)) else { continue };
+        let style = style.trim_start_matches("ps").trim_end_matches("mt").replace("oblique", "italic");
+        // ("Arial Narrow" or "Helvetica Neue" are other fonts, with other widths.)
+        if !["", "regular", "roman", "bold", "italic", "bolditalic"].contains(&style.as_str()) {
+            return vec![];
+        }
+        let plain = !style.contains("bold") && !style.contains("italic");
+        return same.iter().flat_map(|f| if plain { vec![f.to_string(), format!("{f}regular"), format!("{f}roman")] } else { vec![format!("{f}{style}")] }).collect();
+    }
+    vec![]
+}
+
 /// Installed fonts (.ttf, .otf and every face of .ttc collections) by normalised
 /// PostScript and full name, with the face's index in its file.
 fn installed() -> &'static HashMap<String, (PathBuf, u32)> {
     static INDEX: OnceLock<HashMap<String, (PathBuf, u32)>> = OnceLock::new();
     INDEX.get_or_init(|| {
-        let mut dirs = vec![PathBuf::from(std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into())).join("Fonts")];
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            dirs.push(PathBuf::from(local).join("Microsoft\\Windows\\Fonts"));
-        }
         let mut map = HashMap::new();
-        for path in dirs.iter().flat_map(std::fs::read_dir).flatten().flatten().map(|e| e.path()) {
-            if !path.extension().is_some_and(|e| ["ttf", "otf", "ttc"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
-                continue;
-            }
+        for path in font_files() {
             let Ok(data) = std::fs::read(&path) else { continue };
             for i in 0..ttf_parser::fonts_in_collection(&data).unwrap_or(1) {
                 let Ok(face) = Face::parse(&data, i) else { continue };
@@ -76,7 +123,7 @@ pub fn find_installed(base_font: &str) -> Option<PathBuf> {
 pub fn find_installed_face(base_font: &str) -> Option<(PathBuf, u32)> {
     let key = norm(base_font);
     let index = installed();
-    index.get(&key).or_else(|| alias(&key).and_then(|a| index.get(a))).or_else(|| index.get(key.trim_end_matches("mt"))).cloned()
+    index.get(&key).or_else(|| alias(&key).and_then(|a| index.get(a))).or_else(|| index.get(key.trim_end_matches("mt"))).or_else(|| stand_ins(&key).iter().find_map(|n| index.get(n))).cloned()
 }
 
 /// One face of a .ttc collection as a standalone font file (other files are returned as they are).
@@ -221,6 +268,15 @@ pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fonts_with_the_same_widths_stand_in() {
+        assert!(stand_ins(&norm("Arial,Bold")).contains(&"liberationsansbold".to_string()));
+        assert!(stand_ins(&norm("TimesNewRomanPS-BoldItalicMT")).contains(&"liberationserifbolditalic".to_string()));
+        assert!(stand_ins(&norm("Courier-Oblique")).contains(&"liberationmonoitalic".to_string()));
+        assert!(stand_ins(&norm("Helvetica")).contains(&"arimoregular".to_string()));
+        assert!(stand_ins(&norm("ArialNarrow")).is_empty() && stand_ins(&norm("HelveticaNeue-Light")).is_empty());
+    }
 
     /// A page whose text uses `base` as an unembedded TrueType font.
     fn page_with_font(base: &str) -> Document {

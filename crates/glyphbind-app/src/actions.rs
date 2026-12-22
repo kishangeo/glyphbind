@@ -164,6 +164,9 @@ fn save_to(app: &mut GlyphbindApp, path: PathBuf) -> bool {
             crate::recovery::clear(Some(&path), id);
             let lock = if session.protection.is_some() { " (password protected)" } else { "" };
             app.status_message = format!("Saved {}{lock}", display_name(&path));
+            // Our own save, not a change by another program: the watcher starts afresh. (It read
+            // the file in again a second later, and the undo steps were gone.)
+            app.file_stamp = None;
             sync_notes(app, &path);
             true
         }

@@ -10,10 +10,10 @@ mkdir -p "$OUT"
 apt-get update -qq
 # First the package alone, then the tools of this check.
 apt-get install -y -qq --no-install-recommends "$DEB" >/dev/null
-apt-get install -y -qq --no-install-recommends xvfb openbox xdotool imagemagick xclip zenity libreoffice-writer >/dev/null
+apt-get install -y -qq --no-install-recommends xvfb openbox xdotool imagemagick xclip zenity fonts-liberation >/dev/null
 glyphbind --version
-printf 'Ringwoodite in Tenham' > "/tmp/a note.txt"
 glyphbind doctor | tee "$OUT/doctor.txt"
+if grep -q "  0 font files" "$OUT/doctor.txt"; then echo "PROBLEM: no installed fonts found" | tee -a "$OUT/problems.txt"; fi
 Xvfb :9 -screen 0 1360x860x24 >/dev/null 2>&1 &
 export DISPLAY=:9 LIBGL_ALWAYS_SOFTWARE=1 GLYPHBIND_STARTUP_LOG=1
 sleep 2
@@ -34,7 +34,7 @@ APP=$!
 drawn "$OUT/app.log" || problem "the .deb version drew nothing"
 sleep 4; shot 01-opened
 at 42 740 2; shot 02-ocr-panel
-at 1170 330 40; shot 03-ocr-done
+at 1198 387 40; shot 03-ocr-done
 xdotool mousemove 850 500; key ctrl+f; sleep 1; xdotool type --delay 60 "ringwoodite"; key Return; sleep 3; shot 04-search
 key ctrl+s; sleep 4; shot 05-saved
 key ctrl+o; sleep 4; shot 06-open-window; key Escape; sleep 1
