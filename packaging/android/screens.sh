@@ -40,8 +40,32 @@ calm() {
 # screenshots, and time for the app to start.
 adb shell settings put global hide_error_dialogs 1 || true
 adb shell settings put global anr_show_background 0 || true
-adb shell am start -n "$PKG/.MainActivity"
-sleep 45
+# Fifteen starts, each from nothing: every one must draw its first frame (the app writes
+# "frame 0 end" to the log). One that hangs leaves the state of its threads in OUTDIR.
+adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
+bad=0
+for i in $(seq 1 15); do
+  adb shell am force-stop "$PKG"
+  adb logcat -c
+  adb shell am start -n "$PKG/.MainActivity" >/dev/null
+  s=0
+  until adb logcat -d | grep -q "frame 0 end"; do
+    s=$((s + 1))
+    if [ $s -gt 60 ]; then
+      echo "start $i drew nothing in 60 s" | tee -a "$OUT/problems.txt"
+      adb shell debuggerd -b "$(adb shell pidof $PKG | tr -d '\r')" > "$OUT/hang-$i.txt" 2>&1
+      adb logcat -d > "$OUT/hang-$i-log.txt"
+      bad=1
+      break
+    fi
+    sleep 1
+  done
+  adb logcat -d | grep -E "ms  (main|window and|fonts|app state|frame)" | sed "s/.*: //" | tr '\n' ';' >> "$OUT/starts.txt"
+  echo " <- start $i ($s s)" >> "$OUT/starts.txt"
+done
+cat "$OUT/starts.txt"
+[ $bad = 0 ] || exit 1
+sleep 10
 calm
 sleep 2
 shot 01-start

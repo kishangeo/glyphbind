@@ -1086,6 +1086,13 @@ impl GlyphbindApp {
         if app.settings.update_check {
             crate::update::check(&mut app, &cc.egui_ctx, false);
         }
+        // Android: why the app stopped last time (see glyphbind-android).
+        if let Some(note) = std::env::var_os("GLYPHBIND_CRASH_NOTE").map(std::path::PathBuf::from) {
+            if let Ok(why) = std::fs::read_to_string(&note) {
+                let _ = std::fs::remove_file(note);
+                app.status_message = format!("⚠ Glyphbind stopped last time: {why}. Please report it (Help).");
+            }
+        }
         app
     }
 

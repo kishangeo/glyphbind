@@ -29,7 +29,8 @@ pub(crate) fn startup_mark(what: &str) {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let start = *START.get_or_init(std::time::Instant::now);
-    if *ON.get_or_init(|| std::env::var_os("GLYPHBIND_STARTUP_LOG").is_some()) {
+    // (Always on Android, where it goes to the system log: the emulator check waits for "frame 0 end".)
+    if *ON.get_or_init(|| cfg!(target_os = "android") || std::env::var_os("GLYPHBIND_STARTUP_LOG").is_some()) {
         eprintln!("{:7.1} ms  {what}", start.elapsed().as_secs_f64() * 1000.0);
     }
 }

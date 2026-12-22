@@ -395,6 +395,9 @@ pub fn back(ctx: &Context, app: &mut GlyphbindApp) -> bool {
 
 pub fn statusbar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     egui::Panel::bottom("status_bar").exact_size(26.0).show(root, |ui| {
+        // One line of text: a finger-high button ("1 running") pushed it out of its row.
+        ui.spacing_mut().interact_size.y = 20.0;
+        ui.spacing_mut().button_padding.y = 1.0;
         ui.horizontal_centered(|ui| {
             // The details on the right first, so a long message is shortened instead of drawn
             // over them.

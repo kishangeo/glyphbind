@@ -55,7 +55,7 @@ at 62 118 8; shot saved
 adb pull /sdcard/Download/scan.pdf "$OUT/scan-saved.pdf"
 at 18 70 3; shot menu
 at 54 217 4; shot menu-view
-swipe 300 700 300 200; swipe 300 700 300 200; shot menu-view-end
+swipe 250 600 250 300; swipe 250 600 250 300; shot menu-view-end
 adb shell input keyevent 4; sleep 2
 # The scale bar is on page 1.
 at 145 118 3; at 145 118 3

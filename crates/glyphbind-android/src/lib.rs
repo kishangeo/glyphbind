@@ -15,6 +15,16 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
         let tmp = dir.join("tmp");
         let _ = std::fs::create_dir_all(&tmp);
         std::env::set_var("TMPDIR", tmp);
+        // A crash leaves its reason for the next start, which shows it.
+        let note = dir.join("last-crash.txt");
+        std::env::set_var("GLYPHBIND_CRASH_NOTE", &note);
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if std::thread::current().name().is_none_or(|n| n == "android_main") {
+                let _ = std::fs::write(&note, format!("{info}"));
+            }
+            before(info);
+        }));
     }
     // The status bar at the top and the navigation bar or taskbar at the bottom: the window's
     // content rectangle says what they leave free.
@@ -32,5 +42,8 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     // Standard error goes to Android's log (logcat): a start that fails says why.
     if let Err(e) = glyphbind_app::run_with(options, Vec::new()) {
         eprintln!("Glyphbind could not start: {e}");
+        if let Some(note) = std::env::var_os("GLYPHBIND_CRASH_NOTE") {
+            let _ = std::fs::write(note, format!("could not start: {e}"));
+        }
     }
 }
