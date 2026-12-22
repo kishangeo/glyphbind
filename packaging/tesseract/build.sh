@@ -49,7 +49,7 @@ one() { # NAME [cmake options]: builds everything into NAME/
   step leptonica -DSW_BUILD=OFF -DBUILD_PROG=OFF -DENABLE_ZLIB=ON -DENABLE_PNG=ON -DENABLE_GIF=OFF -DENABLE_JPEG=OFF -DENABLE_TIFF=OFF \
     -DENABLE_WEBP=OFF -DENABLE_OPENJPEG=OFF "$@"
   step tesseract -DSW_BUILD=OFF -DBUILD_TRAINING_TOOLS=OFF -DBUILD_TESTS=OFF -DDISABLED_LEGACY_ENGINE=ON -DGRAPHICS_DISABLED=ON -DDISABLE_ARCHIVE=ON \
-    -DDISABLE_CURL=ON -DDISABLE_TIFF=ON -DOPENMP_BUILD=OFF -DENABLE_NATIVE=OFF -DINSTALL_CONFIGS=ON "-DLeptonica_DIR=$P/lib/cmake/leptonica" "$@"
+    -DDISABLE_CURL=ON -DDISABLE_TIFF=ON -DOPENMP_BUILD=OFF -DENABLE_NATIVE=OFF -DINSTALL_CONFIGS=ON -DLEPT_TIFF_RESULT=1 -DLEPT_TIFF_RESULT__TRYRUN_OUTPUT= "-DLeptonica_DIR=$P/lib/cmake/leptonica" "$@"
 }
 
 # Windows: file names in UTF-8, so that folders with letters such as é, Ж or हि work.
@@ -71,9 +71,12 @@ case "$TARGET" in
     lipo -create -output "$P/bin/tesseract" "$WORK/mac-arm64/bin/tesseract" "$WORK/mac-x86_64/bin/tesseract" ;;
   android-*)
     case "$TARGET" in *arm64) ABI=arm64-v8a ;; *) ABI=x86_64 ;; esac
+    # Tesseract's build rules ask for Google's cpu_features, which its code then does not use.
+    mkdir -p "$WORK/cpu"
+    echo 'add_library(CpuFeatures::ndk_compat INTERFACE IMPORTED)' > "$WORK/cpu/CpuFeaturesNdkCompatConfig.cmake"
     # 16 KB pages: newer phones load nothing else.
     one "$ABI" "-DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-26 \
-      -DANDROID_STL=c++_static "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,max-page-size=16384 -llog" ;;
+      -DANDROID_STL=c++_static "-DCpuFeaturesNdkCompat_DIR=$WORK/cpu" "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-z,max-page-size=16384 -llog" ;;
   *) echo "unknown target $TARGET"; exit 1 ;;
 esac
 cp "$P/bin/$EXE" "$OUT/$EXE"
