@@ -211,8 +211,13 @@ jobs:
     uses: ./.github/workflows/android.yml
     secrets: inherit
 
+  android-starts:
+    # Starts the APK on an emulated phone and tablet and opens a PDF.
+    uses: ./.github/workflows/android-screens.yml
+    secrets: inherit
+
   release:
-    needs: [windows, msix-bundle, macos, linux, android]
+    needs: [windows, msix-bundle, macos, linux, android, android-starts]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

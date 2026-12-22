@@ -45,6 +45,12 @@ sleep 45
 calm
 sleep 2
 shot 01-start
+# The app must be running: a release waits for this check.
+if [ -z "$(adb shell pidof "$PKG" | tr -d '\r')" ]; then
+  echo "Glyphbind did not start" | tee "$OUT/problems.txt"
+  adb logcat -d | grep -iE "glyphbind|RustStdoutStderr|AndroidRuntime|DEBUG" | tee "$OUT/log.txt" | tail -60
+  exit 1
+fi
 adb shell dumpsys package "$PKG" | grep -i "permission" > "$OUT/permissions.txt" || true
 
 # Open a PDF: the system's picker, then the sample in Downloads.

@@ -8,8 +8,6 @@
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    use winit::platform::android::EventLoopBuilderExtAndroid;
-
     // Glyphbind keeps settings under $HOME/.config and temporary files in the temp folder:
     // point both at the app's private storage.
     if let Some(dir) = app.internal_data_path() {
@@ -30,11 +28,9 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
         }
         Some((r.top.max(0) as f32, (h - r.bottom).max(0) as f32))
     }));
-    let options = eframe::NativeOptions {
-        event_loop_builder: Some(Box::new(move |builder| {
-            builder.with_android_app(app);
-        })),
-        ..Default::default()
-    };
-    let _ = glyphbind_app::run_with(options, Vec::new());
+    let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
+    // Standard error goes to Android's log (logcat): a start that fails says why.
+    if let Err(e) = glyphbind_app::run_with(options, Vec::new()) {
+        eprintln!("Glyphbind could not start: {e}");
+    }
 }

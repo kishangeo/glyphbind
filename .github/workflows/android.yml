@@ -27,6 +27,11 @@ on:
         required: false
         type: string
         default: "aarch64-linux-android"
+      name:
+        description: "Name of the artifact and of the APK (Glyphbind-NAME.apk)"
+        required: false
+        type: string
+        default: "android"
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -72,9 +77,9 @@ jobs:
           # The Java activity (system document picker and "save to" screen).
           sh crates/glyphbind-android/java/build.sh target/release/apk/Glyphbind.apk "$CARGO_APK_RELEASE_KEYSTORE" "$CARGO_APK_RELEASE_KEYSTORE_PASSWORD"
           mkdir -p dist
-          cp target/release/apk/Glyphbind.apk dist/Glyphbind-android.apk
+          cp target/release/apk/Glyphbind.apk "dist/Glyphbind-${{ inputs.name || 'android' }}.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: android
+          name: ${{ inputs.name || 'android' }}
           path: dist/*.apk
 
