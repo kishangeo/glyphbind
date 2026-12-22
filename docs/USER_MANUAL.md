@@ -14,8 +14,8 @@ the command-line tool.
 - **File → Open** (Ctrl+O), or drag a PDF onto the window.
 - **File → Open recent** lists the last fifteen files; the start screen shows the last eight.
   Glyphbind remembers thirty. A file that has been moved or deleted is removed from the list.
-- To open several recent files together, tick them on the start screen, or use **File → Open
-  recent → Choose several…**, which lists all thirty (Select all; Shift-click ticks a run).
+- To open several recent files together, tick them on the start screen, or use
+  **File → Open recent → Choose several…**, which lists all thirty (Select all; Shift-click ticks a run).
   Then press **Open**: each opens in its own tab.
 - Each file reopens at the page and zoom where you left it.
 - Opening a second file adds a **tab**; the first stays open (see 1.4).
@@ -58,8 +58,8 @@ Hover over any button to see its name.
 - **View → Offline mode** stops Glyphbind from connecting to the internet at all. Reference
   lookups, timestamps, online revocation checks, OCR language downloads and web pages are then
   refused with a message; everything else works as usual.
-- **Help → Check for updates** asks GitHub for the newest version. If there is one, **Download
-  and install** downloads the installer and starts it (Windows; on Android, the system asks you
+- **Help → Check for updates** asks GitHub for the newest version. If there is one,
+  **Download and install** downloads the installer and starts it (Windows; on Android, the system asks you
   to confirm, and the first time to allow installing from Glyphbind); on macOS and Linux it
   opens the download page. Tick **Check for updates at start** to be told at each start
   (never in offline mode). Copies from the Microsoft Store are updated by the Store instead.
@@ -132,8 +132,8 @@ themselves when a page has a time set.
   **Resume** are in the View menu.
 
 **View → Reading tools → Loupe** magnifies the spot you click (2–10 × the page view), rendered sharp rather than
-enlarged pixels, in a small window: useful for fine detail in micrographs and maps. **View → Reading tools →
-Pan & Zoom window** (single-page view) shows the whole page with the visible part outlined in
+enlarged pixels, in a small window: useful for fine detail in micrographs and maps.
+**View → Reading tools → Pan & Zoom window** (single-page view) shows the whole page with the visible part outlined in
 red; click or drag in it to move, ➖ ➕ to zoom. **View → Reading tools → Automatically scroll** glides down
 the document in the continuous view at the speed you set; Esc stops it.
 
@@ -192,8 +192,8 @@ Open the **Measure** tool (rail, or 📏 on the toolbar).
 
 1. **Find scale bar** (quickest): Glyphbind looks for a label such as "50 µm" (in the page's
    text, or read from the micrograph) and the bar next to it, outlines what it
-   found in green on the page and lists it with the value filled in. **Check the value against
-   the figure**, correct it if needed, and press **Use**. A value read from an image is only
+   found in green on the page and lists it with the value filled in.
+   **Check the value against the figure**, correct it if needed, and press **Use**. A value read from an image is only
    offered when two readings agree and it is a usual scale value (1, 2, 2.5, 3, 4 or 5 × a
    power of ten); labels it cannot read reliably are skipped rather than guessed, so some bars
    (very small data-bar text, for example) still need step 2.
@@ -268,8 +268,8 @@ joined, move the threshold. The same is available from the command line:
 **Digitize a plot** (Measure → 📈 Digitize a plot) reads data back out of a published graph.
 Type the values of two ticks on the x axis and two on the y axis (tick *log* for a logarithmic
 axis), press **📈 Click ticks and points**, click those four ticks on the plot in the order x1,
-x2, y1, y2, then click the data points. **📋 Copy CSV** gives x,y for every point; **↶ Undo
-point** and **Clear** correct mistakes. Zoom in first for accuracy. If the ticks cannot make an
+x2, y1, y2, then click the data points. **📋 Copy CSV** gives x,y for every point;
+**↶ Undo point** and **Clear** correct mistakes. Zoom in first for accuracy. If the ticks cannot make an
 axis (the same value twice, or 0 on a log axis), the panel says which one to correct.
 Numbers can be typed as 0.5, 0,5 or 1,000.
 
@@ -304,8 +304,8 @@ chapter, named after it, with any pages before the first chapter in a "front" fi
   were turned.
 - **Split at separator sheets**: a page with a QR code saying "split", or a blank page, divides
   a scanned batch into separate documents.
-- **Cut pages into** n across × m down (2 × 1 splits scanned two-page spreads), **One long
-  page**, and **Fit to A4 / Letter**. These open as a new document.
+- **Cut pages into** n across × m down (2 × 1 splits scanned two-page spreads),
+  **One long page**, and **Fit to A4 / Letter**. These open as a new document.
 
 **Page templates**: make the current page a hidden template, then add copies of it wherever
 needed (a continuation sheet of a form). **Import a page as a layer…** draws another PDF's
@@ -358,8 +358,8 @@ be flipped (⇔ ⇕) or turned a quarter (⟲ ⟳) about its centre.
 in a window with a slider that wipes between them; nothing changes until you apply it.
 
 **Overlay, colours, pictures** (Edit panel): **Overlay a PDF / Underlay a PDF** puts another
-PDF's pages over or under every page (letterhead, form background, a draft layer). **Invert
-colours**, or **Recolour** all text and drawing in one colour on another (high contrast).
+PDF's pages over or under every page (letterhead, form background, a draft layer).
+**Invert colours**, or **Recolour** all text and drawing in one colour on another (high contrast).
 **Remove all pictures**, and **Make it look scanned** (a copy of slightly turned, grainy page
 pictures, for offices that insist on "a scan").
 
@@ -559,8 +559,8 @@ buttons with JavaScript actions (**▶ Click** in the field list). Scripts can u
 `this.getField("name").value`, `event.value` / `event.rc`, `app.alert`, `util.printf`,
 `util.printd`, `resetForm`, `AFSimple_Calculate`, `AFNumber_Format`, `AFRange_Validate` and the
 other AF functions. They run in a built-in engine (Boa) with a limit on runaway loops, and see
-only the form's fields, so they cannot reach your files or the network. Under **Field format
-and calculation**, **Custom script** sets a field's own calculation. The **JavaScript** section
+only the form's fields, so they cannot reach your files or the network. Under
+**Field format and calculation**, **Custom script** sets a field's own calculation. The **JavaScript** section
 lists and edits document scripts and has a **Console**: type a script, press **▶ Run**, and see
 its output. Changes it makes to fields are kept. Scripts can also show or hide fields (`display.hidden`,
 `display.visible`), make them read-only or required, and a check box's own action runs when
@@ -570,8 +570,8 @@ you tick it, so dynamic forms behave as in Acrobat.
 **Number** (decimals, currency symbol, thousands separator), **Percentage**, or **Date**
 (dd/mm/yyyy, mmm d, yyyy, yyyy-mm-dd HH:MM…). Set its calculation: **Sum**, **Product**,
 **Average**, **Minimum** or **Maximum** of ticked fields, or an **Expression** such as
-`price * qty + shipping`. Calculated fields update whenever a field is filled. **Calculation
-order** lists them top to bottom. Move a field below the fields it uses, as in Acrobat's
+`price * qty + shipping`. Calculated fields update whenever a field is filled.
+**Calculation order** lists them top to bottom. Move a field below the fields it uses, as in Acrobat's
 "Set field calculation order". These are stored as Acrobat's own form scripts
 (AFNumber_Format, AFDate_FormatEx, AFSimple_Calculate, simplified field notation), so the
 form works the same in Acrobat. Glyphbind works them out itself and runs no other JavaScript.
@@ -745,8 +745,8 @@ collection open in Zotero.
   are in the attachments panel, where 📂 opens a PDF member in a new tab.
 
 - **TIFF…** (all chosen pages in one multi-page file), **PostScript…** and **EPS…** (the current
-  page, for layout programs) save the pages as images at the chosen resolution. **File → Send
-  by e-mail…** opens a new message in your mail program (e.g. Thunderbird or Outlook) with the
+  page, for layout programs) save the pages as images at the chosen resolution.
+  **File → Send by e-mail…** opens a new message in your mail program (e.g. Thunderbird or Outlook) with the
   document attached as it is now.
 
 | Export | Result |
@@ -799,8 +799,8 @@ collection open in Zotero.
 ## 12. Print production and standards
 
 **Set page boxes**: the trim box (finished size), bleed box (artwork beyond the trim), art
-box and crop box, as margins inside the media box, for chosen pages. **Show page boxes on
-the page** draws them: trim green, bleed blue, art red, crop black. Command line:
+box and crop box, as margins inside the media box, for chosen pages.
+**Show page boxes on the page** draws them: trim green, bleed blue, art red, crop black. Command line:
 `glyphbind boxes in.pdf --set TrimBox=9,9,9,9 --output out.pdf`.
 
 - **Convert to CMYK** through a press profile (Coated FOGRA39 and others installed with Windows):
@@ -834,8 +834,8 @@ the page** draws them: trim green, bleed blue, art red, crop black. Command line
 - **Grain statistics** (Measure): with three or more values, a small histogram sits under the
   count, mean, median, spread and range.
 - **Remove invalid links and bookmarks** (Optimize): links and bookmarks that point to
-  missing pages or destinations, and named destinations nothing uses. **Content stream
-  audit** counts the drawing operations by kind.
+  missing pages or destinations, and named destinations nothing uses.
+  **Content stream audit** counts the drawing operations by kind.
 
 ## 13. Batch processing
 
@@ -1054,9 +1054,9 @@ until the box fills it.
 Markdown quote with its source, **❝** copies "the quote" (Author et al. Year, p. N), **📚** finds
 it in your Library, and **📖** looks the word up.
 
-**Comment summaries and XFDF** (Comment panel): **Summary as Markdown, by page / author /
-colour** writes every highlight (with the text it marks) and note; **Export / Import comments
-(XFDF)** exchanges comments with Acrobat and PDF-XChange (highlights, underlines, strike-outs,
+**Comment summaries and XFDF** (Comment panel):
+**Summary as Markdown, by page / author / colour** writes every highlight (with the text it marks) and note;
+**Export / Import comments (XFDF)** exchanges comments with Acrobat and PDF-XChange (highlights, underlines, strike-outs,
 notes, text boxes, rectangles, ellipses, lines and drawings; replies are not imported).
 
 ### 18.4 Signatures and initials
@@ -1085,8 +1085,8 @@ examples). A `.patterns` file holds redaction patterns, one `Label = regular exp
 line; they appear in the Redact panel with **Mark all**. A `.js` file defines `check(doc)`, which
 returns a list of problems; `doc` has `pages`, `text` (per page), `title`, `author`, `subject`,
 `keywords`, `unembeddedFonts`, `fields` and `comments`. Scripts run in the built-in engine with
-no file, network or system access, and a runaway loop is stopped. Inspect → **Run plugin
-checks**, or `glyphbind plugin-check paper.pdf`.
+no file, network or system access, and a runaway loop is stopped. Inspect →
+**Run plugin checks**, or `glyphbind plugin-check paper.pdf`.
 
 Plugins can also **export** and **transform**: a script that defines `exportDoc(doc)` returning
 `{ext, text}` appears in the Export panel as "Export with …" (your own formats); one that
@@ -1186,9 +1186,9 @@ Open the `.dmg` and drag Glyphbind into Applications. It runs on Apple Silicon a
 (macOS 11 or newer). The app is not yet signed with an Apple
 developer certificate, so macOS stops the first start: open it once, then choose **Open Anyway**
 under System Settings → Privacy & Security (macOS 14 or older: right-click the app → **Open**).
-Open PDFs with File → Open or by dragging them onto the window: a PDF double-clicked in Finder,
-and a `glyphbind://` link, start Glyphbind but do not open the file yet (the window library it
-uses does not receive Finder's "open this file" message). The command-line tool is inside the app:
+Open PDFs with File → Open, by dragging them onto the window or the Dock icon, or from the Finder
+(Open With → Glyphbind; to make it the usual one: Get Info → Open with → Change All). The
+command-line tool is inside the app:
 `/Applications/Glyphbind.app/Contents/Resources/bin/glyphbind`.
 
 ### 19.3 Linux
@@ -1245,6 +1245,9 @@ The editor itself is the same everywhere. A few features use helpers from the sy
 | Send by e-mail | your mail program | Mail | your mail program (`xdg-email`) |
 | Copy an area as a picture, PDF from clipboard | built in | built in | `wl-clipboard` (Wayland) or `xclip` (X11) |
 | Signing with certificates from the system store | yes | no (use a .pfx / .p12 file) | no (use a .pfx / .p12 file) |
+| PDF from Office files | Microsoft Office, else LibreOffice | LibreOffice | LibreOffice |
+| Scanner | yes | no | no |
+| Shortcuts | Ctrl | ⌘ (Ctrl+Tab changes tabs) | Ctrl |
 | OCR of Russian, Hindi, Arabic… | Tesseract | Tesseract (`brew install tesseract`) | `tesseract-ocr` |
 
 Settings, plugins and profiles are kept in `%APPDATA%\Glyphbind` (Windows),

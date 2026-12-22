@@ -3,6 +3,8 @@
 # Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 name: desktop-checks
 on:
+  # The release workflow calls this too.
+  workflow_call:
   workflow_dispatch:
   push:
     paths:

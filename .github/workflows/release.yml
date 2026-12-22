@@ -216,8 +216,12 @@ jobs:
     uses: ./.github/workflows/android-screens.yml
     secrets: inherit
 
+  desktop-checks:
+    # Installs and uses the .deb, the AppImage and the Mac app.
+    uses: ./.github/workflows/desktop-checks.yml
+
   release:
-    needs: [windows, msix-bundle, macos, linux, android, android-starts]
+    needs: [windows, msix-bundle, macos, linux, android, android-starts, desktop-checks]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
