@@ -48,6 +48,9 @@ cp "$here/usr/bin/glyphbind-app" "$here/usr/bin/glyphbind" "$HOME/.local/bin/"
 cp -R "$here/usr/share/icons" "$here/usr/share/applications" "$dest/"
 sed -i "s|^Exec=glyphbind-app|Exec=$HOME/.local/bin/glyphbind-app|" "$dest/applications/glyphbind.desktop"
 update-desktop-database "$dest/applications" 2>/dev/null || true
+if ! /sbin/ldconfig -p 2>/dev/null | grep -q libxkbcommon-x11.so.0; then
+  echo "Install libxkbcommon-x11 with your package manager first (libxkbcommon-x11-0 on Debian and Ubuntu)."
+fi
 gtk-update-icon-cache -f -t "$dest/icons/hicolor" 2>/dev/null || true
 xdg-mime default glyphbind.desktop x-scheme-handler/glyphbind 2>/dev/null || true
 echo "Installed. Start Glyphbind from the applications menu, or run glyphbind-app."
@@ -71,9 +74,10 @@ Priority: optional
 Architecture: $DEBARCH
 Maintainer: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Installed-Size: $SIZE
-Depends: libc6, libxkbcommon0, libgl1, libegl1
+Depends: libc6, libxkbcommon0, libxkbcommon-x11-0, libgl1, libegl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxrender1, libwayland-client0, libwayland-egl1
 Homepage: https://glyphbind.vercel.app
-Recommends: hunspell, espeak-ng, cups-client, xdg-utils, tesseract-ocr, wl-clipboard | xclip
+Recommends: xdg-desktop-portal | zenity, hunspell, espeak-ng, cups-client, xdg-utils, wl-clipboard | xclip
+Suggests: libreoffice, tesseract-ocr
 Description: PDF editor for research documents
  Read, edit, annotate, sign, redact, OCR and check PDF files. Everything runs locally.
 EOF
@@ -89,10 +93,21 @@ if [ -n "$TOOL" ]; then
   rm -rf "$APPDIR"
   cp -R "$ROOT" "$APPDIR"
   cp packaging/linux/glyphbind.desktop "$APPDIR/glyphbind.desktop"
+  # Not on every desktop, and without it the app stops at its start on X11: taken along, and
+  # used only where the system has none.
+  mkdir -p "$APPDIR/usr/lib/fallback"
+  for l in libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
+    p=$(ldconfig -p | grep -m1 "$l" | sed 's/.*=> //')
+    [ -n "$p" ] || { echo "$l is needed to build the AppImage"; exit 1; }
+    cp -L "$p" "$APPDIR/usr/lib/fallback/$l"
+  done
   cp packaging/linux/icons/hicolor/256x256/apps/glyphbind.png "$APPDIR/glyphbind.png"
   cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
+if ! /sbin/ldconfig -p 2>/dev/null | grep -q libxkbcommon-x11.so.0; then
+  export LD_LIBRARY_PATH="$here/usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 exec "$here/usr/bin/glyphbind-app" "$@"
 EOF
   chmod +x "$APPDIR/AppRun"

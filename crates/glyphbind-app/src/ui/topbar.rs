@@ -85,7 +85,8 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if desktop && item(ui, true, "🌐  Create PDF from web page…", "") {
             app.web_url = Some("https://".into());
         }
-        if desktop && item(ui, true, "📠  Scan from scanner…", "") {
+        // Scanners are driven through Windows (WIA).
+        if cfg!(windows) && item(ui, true, "📠  Scan from scanner…", "") {
             actions::scan(app, ctx, false);
         }
         super::more::file_menu(ui, app);

@@ -1,0 +1,50 @@
+# Installs and uses the Linux and macOS packages as a person would, and keeps the screenshots:
+# Linux in a bare Ubuntu container on an invisible screen, macOS on a real Mac.
+# Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+name: desktop-checks
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "packaging/linux/**"
+      - "packaging/macos/**"
+      - "crates/glyphbind-app/src/macos.rs"
+      - "crates/glyphbind-app/src/dialog.rs"
+      - ".github/workflows/desktop-checks.yml"
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-0 libgl1-mesa-dev libegl1-mesa-dev libwayland-dev libx11-dev libfuse2 file
+          curl -fsSL -o appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x appimagetool
+          APPIMAGETOOL=$PWD/appimagetool sh packaging/linux/build-linux.sh
+      - name: Install and use it in a bare Ubuntu
+        run: docker run --rm -v "$PWD:/w" -w /w ubuntu:24.04 sh packaging/linux/check.sh "$(ls ./dist/*.deb)" "$(ls ./dist/*.AppImage)" packaging/android/scan.pdf linux-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-shots
+          path: linux-shots/
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: App and disk image
+        run: sh packaging/macos/build-macos.sh
+      - name: Install and use it
+        run: sh packaging/macos/check.sh "$(ls dist/*.dmg)" packaging/android/scan.pdf mac-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-shots
+          path: mac-shots/

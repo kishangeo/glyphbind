@@ -32,7 +32,7 @@ fn font_count() -> usize {
 }
 
 /// Whether a COM program (e.g. "Word.Application") is registered.
-fn com_registered(prog_id: &str) -> bool {
+pub(crate) fn com_registered(prog_id: &str) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -65,6 +65,9 @@ pub fn run() -> Vec<Check> {
     }
     let office: Vec<&str> = [("Word.Application", "Word"), ("Excel.Application", "Excel"), ("PowerPoint.Application", "PowerPoint")].into_iter().filter(|(id, _)| com_registered(id)).map(|(_, n)| n).collect();
     out.push(check("Microsoft Office", !office.is_empty(), if office.is_empty() { "not installed".to_string() } else { office.join(", ") }, "PDF from Office files"));
+    if let Some(p) = crate::create::find_libreoffice() {
+        out.push(check("LibreOffice", true, p.display().to_string(), "PDF from Office files"));
+    }
     let fonts = font_count();
     out.push(check("Installed fonts", fonts > 0, format!("{fonts} font files"), "embedding missing fonts, editing text"));
     out.push(check("Offline mode", true, if crate::net::is_offline() { "on: no internet connections" } else { "off" }, "Crossref, timestamps, revocation checks, web pages"));

@@ -210,7 +210,7 @@ fn organize_inner(ui: &mut Ui, app: &mut GlyphbindApp, insert_scan: &mut bool) {
             app.edit(|d| pages::insert_blank_page(d, cur, w, h).map(|_| format!("Inserted a blank page after page {cur}")));
         }
     });
-    if !cfg!(target_os = "android") && wide(ui, "📠 Insert a page from the scanner…").clicked() {
+    if cfg!(windows) && wide(ui, "📠 Insert a page from the scanner…").clicked() {
         app.status_message = "Waiting for the scanner…".into();
         *insert_scan = true;
     }
@@ -2359,8 +2359,8 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         let page = app.selected_page;
         super::more::preview_button(ui, app, "find the sheet", move |d| glyphbind_core::perspective::correct_page(d, page, None, 200.0).map(|_| ()));
     });
-    // (Scanners are driven through Windows; Android has no scanner service for apps.)
-    if !cfg!(target_os = "android") {
+    // (Scanners are driven through Windows.)
+    if cfg!(windows) {
         section(ui, "Scan");
         ui.columns(2, |c| {
             if wide(&mut c[0], "📠 New from scanner").clicked() {

@@ -374,6 +374,7 @@ fn mapi_send(path: &std::path::Path, _: &str) -> Result<bool, String> {
     match cmd.status() {
         Ok(s) if s.success() => Ok(true),
         Ok(_) => Err("The mail program could not open a message with the file attached".into()),
+        Err(_) if cfg!(target_os = "linux") => Err("Sending needs xdg-email: install xdg-utils with your package manager".into()),
         Err(e) => Err(format!("No mail program found: {e}")),
     }
 }
@@ -516,7 +517,7 @@ fn speak(app: &mut GlyphbindApp, text: String, what: String) {
             app.speech = Some(Speech(child));
             app.status_message = what;
         }
-        Err(e) => app.status_message = format!("⚠ No speech engine available: {e}"),
+        Err(e) => app.status_message = if cfg!(target_os = "linux") { "⚠ Reading aloud needs a voice: install espeak-ng with your package manager.".to_string() } else { format!("⚠ No speech engine available: {e}") },
     }
 }
 
@@ -774,7 +775,7 @@ pub fn create_from_office(app: &mut GlyphbindApp, ctx: &egui::Context) {
     crate::dialog::pick_file(app, dialog, move |app, input| {
         let suggested = input.with_extension("pdf").file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into());
         let Some(output) = pdf_dialog().set_title("Save the PDF as").set_file_name(&suggested).save_file() else { return };
-        app.spawn_job(&ctx, "Converting with Microsoft Office", move || {
+        app.spawn_job(&ctx, "Converting the Office file", move || {
             crate::state::JobResult::Created(glyphbind_core::create::office_to_pdf(&input, &output).map(|_| output).map_err(|e| e.to_string()))
         });
     });

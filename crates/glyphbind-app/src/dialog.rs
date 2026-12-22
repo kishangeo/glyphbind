@@ -11,8 +11,71 @@
 use crate::state::GlyphbindApp;
 use std::path::PathBuf;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "linux")))]
 pub use rfd::FileDialog;
+
+#[cfg(target_os = "linux")]
+pub use linux::FileDialog;
+
+/// Linux: the desktop shows the file windows (xdg-desktop-portal, or zenity). Without either,
+/// Open and Save as did nothing and said nothing; now the status bar says what to install.
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static MISSING: AtomicBool = AtomicBool::new(false);
+
+    /// Whether a file window could not be shown since the last call.
+    pub fn missing() -> bool {
+        MISSING.swap(false, Ordering::Relaxed)
+    }
+
+    pub struct FileDialog(rfd::FileDialog);
+
+    impl FileDialog {
+        pub fn new() -> Self {
+            FileDialog(rfd::FileDialog::new())
+        }
+        pub fn add_filter(self, name: impl Into<String>, extensions: &[impl ToString]) -> Self {
+            FileDialog(self.0.add_filter(name, extensions))
+        }
+        pub fn set_title(self, title: impl Into<String>) -> Self {
+            FileDialog(self.0.set_title(title))
+        }
+        pub fn set_file_name(self, name: impl Into<String>) -> Self {
+            FileDialog(self.0.set_file_name(name))
+        }
+        pub fn set_directory(self, dir: impl AsRef<Path>) -> Self {
+            FileDialog(self.0.set_directory(dir))
+        }
+        pub fn pick_file(self) -> Option<PathBuf> {
+            ask(|| self.0.pick_file())
+        }
+        pub fn pick_files(self) -> Option<Vec<PathBuf>> {
+            ask(|| self.0.pick_files())
+        }
+        pub fn pick_folder(self) -> Option<PathBuf> {
+            ask(|| self.0.pick_folder())
+        }
+        pub fn save_file(self) -> Option<PathBuf> {
+            ask(|| self.0.save_file())
+        }
+    }
+
+    /// No answer at once means no window was shown: nobody cancels within a fifth of a second.
+    fn ask<T>(show: impl FnOnce() -> Option<T>) -> Option<T> {
+        let started = std::time::Instant::now();
+        let answer = show();
+        if answer.is_none() && started.elapsed().as_millis() < 200 {
+            MISSING.store(true, Ordering::Relaxed);
+        }
+        answer
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::missing;
 
 #[cfg(target_os = "android")]
 pub use android::FileDialog;

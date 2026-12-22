@@ -41,6 +41,11 @@ glyphbind-cli = { path = "../glyphbind-cli" }
 jni = "0.21"
 ndk-context = "0.1"
 
+# macOS: files opened from the Finder (src/macos.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSString", "NSURL"] }
+
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
