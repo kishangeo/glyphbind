@@ -95,6 +95,12 @@ pub fn primary(ui: &mut Ui, app: &GlyphbindApp, text: &str) -> egui::Response {
     .on_hover_text(hover_name(text))
 }
 
+/// Things side by side in a tool panel; on a narrow screen what does not fit goes on the next line
+/// (it ran off the screen, where it cannot be tapped).
+pub fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    if compact(ui.ctx()) { ui.horizontal_wrapped(add) } else { ui.horizontal(add) }
+}
+
 /// A full-width secondary button.
 /// A narrow screen (phones, narrow windows): no tool rail or page sidebar, tool panels take the
 /// whole width, the start screen is one column.

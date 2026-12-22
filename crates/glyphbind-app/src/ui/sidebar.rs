@@ -627,7 +627,7 @@ fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         ui.checkbox(&mut o.comments, "Comments");
         ui.checkbox(&mut o.attachments, "Attachments").on_hover_text("Also search attached PDFs and text files");
     });
-    if crate::ui::small(ui, "📁 Search a folder of PDFs…").on_hover_text("Search a folder of PDFs").clicked() && !app.search_query.trim().is_empty() {
+    if !cfg!(target_os = "android") && crate::ui::small(ui, "📁 Search a folder of PDFs…").on_hover_text("Search a folder of PDFs").clicked() && !app.search_query.trim().is_empty() {
         if let Some(dir) = crate::dialog::FileDialog::new().set_title("Folder to search").pick_folder() {
             let q = app.search_query.clone();
             app.folder_hits.clear();

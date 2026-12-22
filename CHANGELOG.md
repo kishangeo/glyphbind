@@ -5,6 +5,14 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## Unreleased
+- Android: the app opens again. (Since 0.3.2 every Android version closed at once.) A release now waits until the app has started and been walked through on an Android phone emulator.
+- Text recognition (OCR) is built in, on every system including Android: nothing to install, and nothing leaves the device. On one page from each of 30 papers it found more words than Tesseract (96 % against 94 %), more numbers (84 % against 75 %), and Greek letters, in less time. Tesseract is still used for Russian, Hindi, Arabic and other scripts, on computers where it is installed.
+- Turning sideways and upside-down pages, checking recognised text and Batch OCR no longer need Tesseract either; scale bars and grain sizes are read without it where it is not installed.
+- Android: the on-screen keyboard works in every field, with swipe typing, accents and µ, and the page makes room for it.
+- Android: Back closes what is open (menu, tool, search), then leaves the app. Unsaved work is kept when you switch to another app.
+- Android: Read page aloud uses the phone's voice.
+
 ## 0.3.14 - 2026-12-22
 - Android: from this version the app is signed with Glyphbind's permanent key, so later versions install over it as updates. Earlier Android versions each had a different test key: uninstall the old Glyphbind once before installing 0.3.14.
 - Android: a finger drawn over the page scrolls it. (Only the scroll bar moved the page before.) The page thumbnails scroll the same way; reorder pages with Move to start / Move to end, or Cut and Paste when you hold a page.

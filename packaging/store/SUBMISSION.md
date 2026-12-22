@@ -87,8 +87,8 @@ Partner Center → the app → **Start your submission**, then each page:
 > Glyphbind is a desktop PDF editor (Win32, packaged as MSIX). No account or sign-in is needed.
 > To test: open any PDF with Open (Ctrl+O) or the start screen; try Comment (highlight, note),
 > Organize (page grid), Protect → Redact, and Ctrl+K (command palette). F1 opens the built-in
-> user manual. OCR needs the free Tesseract program installed separately; without it the OCR
-> panel explains how to get it, and everything else works.
+> user manual. Text recognition (OCR) is built in and works offline; the free Tesseract
+> program, installed separately, is only used for scripts such as Russian or Hindi.
 > The internetClient capability is used only when the user asks for: a DOI look-up (Crossref),
 > a signature time stamp, a certificate revocation check, an OCR language download, or saving a
 > web page as PDF. Offline mode (start screen) disables all network access.

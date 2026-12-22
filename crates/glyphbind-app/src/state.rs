@@ -149,6 +149,7 @@ impl Tool {
             Tool::Batch => "Run the same steps on many files, including OCR (Action Wizard)",
             Tool::Production => "Ink separations and coverage, convert to CMYK or grayscale, embed fonts",
             Tool::Optimize => "Reduce file size, downsample images, Fast Web View",
+            Tool::Export if cfg!(target_os = "android") => "Word, Excel, PowerPoint, HTML, text, images; PDF/A, PDF/X, PDF/E",
             Tool::Export => "Word, Excel, PowerPoint, HTML, text, images; PDF/A, PDF/X, PDF/E; PDF from Office files and web pages",
             Tool::Inspect => "Properties, metadata, preflight, accessibility tags, video, sound and 3D",
         }

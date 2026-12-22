@@ -36,7 +36,7 @@ pub fn organize(ui: &mut Ui, app: &mut GlyphbindApp) {
         if ui.button("Turn sideways and upside-down pages").on_hover_text("Reads a few lines of each page to see which way the text runs").clicked() {
             app.edit(|d| glyphbind_core::pagetools::auto_rotate(d, &glyphbind_core::ocr::built_in()).map(|r| if r.is_empty() { "All pages already read upright".to_string() } else { format!("Turned {} page(s)", r.len()) }));
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("Split at separator sheets…").on_hover_text("Pages with a QR code saying \"split\", or blank pages, divide the documents").clicked() {
                 if let (Some(d), Some(dir)) = (doc(app), crate::dialog::FileDialog::new().set_title("Folder for the documents").pick_folder()) {
                     let stem = crate::actions::stem(app);
@@ -51,7 +51,7 @@ pub fn organize(ui: &mut Ui, app: &mut GlyphbindApp) {
                 }
             }
         });
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label("Cut pages into");
             ui.add(egui::DragValue::new(&mut app.grid_cut.0).range(1..=10).suffix(" across"));
             ui.add(egui::DragValue::new(&mut app.grid_cut.1).range(1..=10).suffix(" down"));
@@ -62,7 +62,7 @@ pub fn organize(ui: &mut Ui, app: &mut GlyphbindApp) {
                 }
             }
         });
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("One long page").clicked() {
                 if let Some(d) = doc(app) {
                     new_tab(app, glyphbind_core::pagetools::single_long_page(&d), "One long page");
@@ -85,7 +85,7 @@ pub fn organize(ui: &mut Ui, app: &mut GlyphbindApp) {
         let page = app.selected_page;
         let (mut spawn, mut remove) = (None, None);
         for t in &list {
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if crate::ui::small(ui, "🗑").clicked() {
                     remove = Some(t.clone());
                 }
@@ -101,7 +101,7 @@ pub fn organize(ui: &mut Ui, app: &mut GlyphbindApp) {
         if let Some(t) = remove {
             app.edit(|d| glyphbind_core::acrotools::remove_template(d, &t).map(|_| format!("Removed template {t}")));
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.add(egui::TextEdit::singleline(&mut app.template_name).hint_text("Template name").desired_width(140.0));
             if ui.button(format!("Make page {page} a template")).on_hover_text("The page is hidden and can be added again any number of times").clicked() {
                 let name = app.template_name.trim().to_string();
@@ -124,7 +124,7 @@ pub fn organize(ui: &mut Ui, app: &mut GlyphbindApp) {
 /// Edit: overlay, recolouring, removing pictures, a scanned look.
 pub fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new(RichText::new("Overlay, colours, pictures").strong()).id_salt("edit_more").show(ui, |ui| {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             for (label, fg) in [("Overlay a PDF…", true), ("Underlay a PDF…", false)] {
                 if ui.button(label).on_hover_text("Letterhead, form background or a draft layer, on every page").clicked() {
                     pick(app, "PDF to place", &["pdf"], move |app, path| match lopdf::Document::load(&path) {
@@ -134,7 +134,7 @@ pub fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
                 }
             }
         });
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("Invert colours").clicked() {
                 app.edit(|d| glyphbind_core::edittools::invert_colours(d).map(|_| "Colours inverted".to_string()));
             }
@@ -148,7 +148,7 @@ pub fn edit(ui: &mut Ui, app: &mut GlyphbindApp) {
             let (fg, bg) = app.recolour;
             preview_button(ui, app, "recolour", |d| glyphbind_core::edittools::recolour(d, fg, bg).map(|_| ()));
         });
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("Remove all pictures").clicked() {
                 app.edit(|d| glyphbind_core::edittools::remove_all_images(d).map(|n| format!("Removed {n} picture(s)")));
             }
@@ -181,7 +181,7 @@ pub fn optimize(ui: &mut Ui, app: &mut GlyphbindApp) {
 
 /// Export: CBZ, EPUB, video, photos from a scan.
 pub fn export(ui: &mut Ui, app: &mut GlyphbindApp) {
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         for (label, ext) in [("CBZ comic…", "cbz"), ("EPUB e-book…", "epub"), ("Slide-show video…", "avi")] {
             if ui.button(label).clicked() {
                 let Some(d) = doc(app) else { return };
@@ -221,7 +221,7 @@ pub fn export(ui: &mut Ui, app: &mut GlyphbindApp) {
 pub fn certificates(ui: &mut Ui, app: &mut GlyphbindApp) {
     ui.add_space(6.0);
     ui.label(RichText::new("Document timestamp").strong());
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.add(egui::TextEdit::singleline(&mut app.tsa_url).desired_width(200.0));
         let saved = app.session.as_ref().and_then(|s| s.path.clone()).filter(|_| !app.is_dirty());
         if ui.add_enabled(saved.is_some(), egui::Button::new("Timestamp…")).on_hover_text("Proves the file existed, unchanged, at this time (RFC 3161), without signing it").on_disabled_hover_text("Save the file first").clicked() {
@@ -236,6 +236,9 @@ pub fn certificates(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         }
     });
+    if !cfg!(windows) {
+        return;
+    }
     ui.label(RichText::new("Digital IDs in Windows (store, smart card)").strong());
     if app.store_ids.is_none() && ui.button("Show them").clicked() {
         app.store_ids = Some(glyphbind_core::winstore::list_store_ids().unwrap_or_default());
@@ -243,7 +246,7 @@ pub fn certificates(ui: &mut Ui, app: &mut GlyphbindApp) {
     let ids = app.store_ids.clone().unwrap_or_default();
     let saved = app.session.as_ref().and_then(|s| s.path.clone()).filter(|_| !app.is_dirty());
     for id in ids {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label(format!("{}  ({}, expires {})", id.name, id.issuer, id.expires.split('T').next().unwrap_or("")));
             if ui.add_enabled(saved.is_some(), egui::Button::new("Sign…")).on_hover_text("Windows asks for the PIN if the card needs one").on_disabled_hover_text("Save the file first").clicked() {
                 if let (Some(src), Some(out)) = (saved.clone(), crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{}_signed.pdf", crate::actions::stem(app))).save_file()) {
@@ -264,7 +267,7 @@ pub fn certificates(ui: &mut Ui, app: &mut GlyphbindApp) {
 
 /// Print production: PDF/A check and the flattener preview.
 pub fn production(ui: &mut Ui, app: &mut GlyphbindApp) {
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if ui.button("Check PDF/A-2b").clicked() {
             if let Some(s) = &app.session {
                 let p = glyphbind_core::standards::check_pdfa(&s.document);
@@ -278,6 +281,9 @@ pub fn production(ui: &mut Ui, app: &mut GlyphbindApp) {
 /// Batch: a watched folder.
 pub fn batch(ui: &mut Ui, app: &mut GlyphbindApp) {
     ui.add_space(6.0);
+    if cfg!(target_os = "android") {
+        return; // Android lets no app read a folder
+    }
     ui.label(RichText::new("Watched folder").strong());
     match &app.watching {
         Some((folder, out, stop)) => {
@@ -322,7 +328,7 @@ pub fn split_view(ctx: &egui::Context, root: &mut egui::Ui, app: &mut GlyphbindA
     let mut close = false;
     let max_w = (root.ctx().content_rect().width() * 0.5).max(300.0);
     egui::Panel::right("split_view").resizable(true).default_size(420.0).max_size(max_w).show(root, |ui| {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.label(RichText::new("Second view").strong());
             if crate::ui::small(ui, "◀").clicked() && page > 1 {
                 page -= 1;
@@ -425,7 +431,7 @@ pub fn file_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
 pub fn comments(ui: &mut Ui, app: &mut GlyphbindApp) {
     use glyphbind_core::review::{self, GroupBy};
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label("Summary as Markdown, by");
         for (g, label) in [(GroupBy::Page, "page"), (GroupBy::Author, "author"), (GroupBy::Colour, "colour")] {
             if crate::ui::small(ui, label).clicked() {
@@ -443,7 +449,7 @@ pub fn comments(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
     });
     ui.checkbox(&mut app.md_links, "Links back to the pages (Obsidian, Markdown notes)").on_hover_text("Each comment gets a glyphbind:// link that opens this PDF at its page. Save the PDF first so the link knows where it is.");
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if ui.button("Export comments (XFDF)…").on_hover_text("For Acrobat, PDF-XChange and other readers").clicked() {
             if let Some(d) = doc(app) {
                 let name = format!("{}.pdf", crate::actions::stem(app));
@@ -466,7 +472,7 @@ pub fn comments(ui: &mut Ui, app: &mut GlyphbindApp) {
 
 /// Export panel: the tables on this page as Markdown or LaTeX.
 pub fn tables(ui: &mut Ui, app: &mut GlyphbindApp) {
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         ui.label(format!("Tables on page {}:", app.selected_page));
         for (label, latex) in [("Copy as Markdown", false), ("Copy as LaTeX (booktabs)", true)] {
             if crate::ui::small(ui, label).clicked() {
@@ -492,7 +498,7 @@ pub fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
     if !pats.is_empty() {
         ui.label(RichText::new("Your patterns (plugins)").strong());
         for p in pats {
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 ui.label(format!("{} ({})", p.label, p.pack));
                 if crate::ui::small(ui, "Mark all").clicked() {
                     if let Some(d) = doc(app) {
@@ -554,7 +560,7 @@ pub fn plugin_checks(ui: &mut Ui, app: &mut GlyphbindApp) {
             app.edit(|d| glyphbind_core::plugins::run_metadata(&src, d).map(|f| format!("{name} set: {}", f.join(", "))));
         }
     }
-    ui.horizontal(|ui| {
+    crate::ui::row(ui, |ui| {
         if ui.button("Run plugin checks").on_hover_text("Your own check rules (*.js) from the plugin folder").clicked() {
             if let Some(d) = doc(app) {
                 let r = glyphbind_core::plugins::run_checks(&glyphbind_core::plugins::plugins_dir(), &d);
@@ -590,7 +596,7 @@ pub fn signature_vault(ui: &mut Ui, app: &mut GlyphbindApp) {
         let mut remove = None;
         for f in &files {
             let name = f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if ui.button(format!("✏ {name}")).on_hover_text("Click, then click on the page to place it").clicked() {
                     if let Ok(data) = std::fs::read(f) {
                         app.stamp_image = Some((name.clone(), data));
@@ -605,7 +611,7 @@ pub fn signature_vault(ui: &mut Ui, app: &mut GlyphbindApp) {
         if let Some(f) = remove {
             let _ = std::fs::remove_file(f);
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.add(egui::TextEdit::singleline(&mut app.vault_name).hint_text("Name, e.g. Signature or Initials").desired_width(160.0));
         });
         if ui.button("From a photo of it on paper…").on_hover_text("The paper is removed; only the ink is kept").clicked() {
@@ -634,7 +640,7 @@ pub fn signature_vault(ui: &mut Ui, app: &mut GlyphbindApp) {
             let pts: Vec<egui::Pos2> = s.iter().map(|(x, y)| egui::pos2(r.left() + x * r.width(), r.top() + y * r.height())).collect();
             painter.add(egui::Shape::line(pts, egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(12, 26, 110))));
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("Save drawing").clicked() && !app.vault_strokes.is_empty() {
                 let name = if app.vault_name.trim().is_empty() { "Signature".to_string() } else { app.vault_name.trim().to_string() };
                 let png = draw_png(&app.vault_strokes, 960, 270);
@@ -758,7 +764,7 @@ pub fn preview_window(ctx: &egui::Context, app: &mut GlyphbindApp) {
 /// File menu: reading sessions (the open tabs, where each was left, under a name).
 pub fn sessions_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
     ui.menu_button("📁  Reading sessions", |ui| {
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.add(egui::TextEdit::singleline(&mut app.session_name).hint_text("e.g. Thesis ch. 3").desired_width(150.0));
             let tabs = app.session_snapshot();
             if ui.add_enabled(!tabs.is_empty() && !app.session_name.trim().is_empty(), egui::Button::new("Save open tabs")).on_disabled_hover_text("Open and save some files, and name the session").clicked() {
@@ -777,7 +783,7 @@ pub fn sessions_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
         let mut remove = None;
         for (name, tabs) in list {
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if ui.button(format!("{name}  ({} file(s))", tabs.len())).on_hover_text(tabs.iter().map(|t| format!("{} — p. {}", t.path.display(), t.page)).collect::<Vec<_>>().join("
 ")).clicked() {
                     let missing = app.restore_session(&tabs);
@@ -816,7 +822,7 @@ pub fn latex_window(ctx: &egui::Context, app: &mut GlyphbindApp) {
     egui::Window::new("Equation as LaTeX").open(&mut open).default_width(460.0).show(ctx, |ui| {
         ui.label(RichText::new("Written by the local model: check it against the page.").small());
         ui.add(egui::TextEdit::multiline(&mut text).code_editor().desired_rows(3).desired_width(f32::INFINITY));
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             if ui.button("📋 Copy").clicked() {
                 ui.ctx().copy_text(text.clone());
                 app.status_message = "Copied the LaTeX".into();
@@ -851,7 +857,7 @@ pub fn ai_panel(ui: &mut Ui, ctx: &egui::Context, app: &mut GlyphbindApp) {
             let mut ep = app.settings.ai_endpoint.clone().unwrap_or_default();
             let mut model = app.settings.ai_model.clone().unwrap_or_else(|| "llava".into());
             let mut changed = false;
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 changed |= ui.add(egui::TextEdit::singleline(&mut ep).desired_width(170.0)).changed();
                 changed |= ui.add(egui::TextEdit::singleline(&mut model).desired_width(90.0)).on_hover_text("A model that reads pictures (llava, llama3.2-vision) also drafts alt text").changed();
             });
@@ -875,7 +881,7 @@ pub fn ai_panel(ui: &mut Ui, ctx: &egui::Context, app: &mut GlyphbindApp) {
         if ui.button("∑ Equation to LaTeX…").on_hover_text("Drag a box around an equation on the page; a model that reads pictures (llava, qwen2.5vl) writes it as LaTeX").clicked() {
             start_equation(app);
         }
-        ui.horizontal(|ui| {
+        crate::ui::row(ui, |ui| {
             ui.add(egui::TextEdit::singleline(&mut app.ai_question).hint_text("Ask your library").desired_width(200.0));
             if ui.button("Ask").on_hover_text("Searches your Library, then answers from the passages found, citing them").clicked() {
                 let q = app.ai_question.trim().to_string();
@@ -901,7 +907,7 @@ pub fn ai_panel(ui: &mut Ui, ctx: &egui::Context, app: &mut GlyphbindApp) {
                     app.select_page(page);
                 }
             }
-            ui.horizontal(|ui| {
+            crate::ui::row(ui, |ui| {
                 if crate::ui::small(ui, "📋 Copy").clicked() {
                     ctx.copy_text(t);
                 }

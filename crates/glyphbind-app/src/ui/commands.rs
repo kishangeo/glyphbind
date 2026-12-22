@@ -107,6 +107,10 @@ pub fn all() -> Vec<Command> {
         c("manual_save", "💾", "Save the user manual as PDF", "Help"),
         c("shortcuts", "⌨", "Keyboard shortcuts", "Help"),
     ];
+    if cfg!(target_os = "android") {
+        // These need folders of files, a keyboard or a program that Android does not have.
+        v.retain(|c| !c.id.starts_with("section:Library:") && !["grain_batch", "equation_latex", "shortcuts"].contains(&c.id.as_str()));
+    }
     for t in Tool::ALL.into_iter().filter(|t| t.here()) {
         v.push(Command { id: format!("tool:{}", t.label()), icon: t.icon(), label: format!("{} tool", t.label()), group: "Tools" });
     }

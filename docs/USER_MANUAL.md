@@ -191,7 +191,7 @@ Anything you use often can get its own toolbar button:
 Open the **Measure** tool (rail, or 📏 on the toolbar).
 
 1. **Find scale bar** (quickest): Glyphbind looks for a label such as "50 µm" (in the page's
-   text, or read from the micrograph with Tesseract) and the bar next to it, outlines what it
+   text, or read from the micrograph) and the bar next to it, outlines what it
    found in green on the page and lists it with the value filled in. **Check the value against
    the figure**, correct it if needed, and press **Use**. A value read from an image is only
    offered when two readings agree and it is a usual scale value (1, 2, 2.5, 3, 4 or 5 × a
@@ -243,7 +243,7 @@ are left out, because their size is unknown. Calibrate the scale first for real 
 and type *grain*) measures every micrograph in a folder at once: TIFF, PNG, JPEG or BMP files,
 straight from the microscope. Press **📁 Choose folder…**. Each image's scale is read from the
 microscope's own data in the file (Zeiss, FEI / Thermo Fisher and Tescan write the pixel size
-there); otherwise from its scale bar (with Tesseract installed, see section 6); otherwise from
+there); otherwise from its scale bar (read from the picture); otherwise from
 the *µm per pixel* you type. The data bar at the bottom of the image (the strip with the scale
 bar, voltage and magnification) is found and left out.
 
@@ -299,7 +299,7 @@ chapter, named after it, with any pages before the first chapter in a "front" fi
 
 **Clean up pages** (Organize panel):
 - **Remove blank pages**: pages with no text and almost no ink (scanner dust is ignored).
-- **Turn sideways and upside-down pages**: Tesseract reads which way the text runs (300 dpi,
+- **Turn sideways and upside-down pages**: reads a few lines both ways to see how the text runs (300 dpi,
   only when it is sure). On a test with one page sideways and one upside down, exactly those two
   were turned.
 - **Split at separator sheets**: a page with a QR code saying "split", or a blank page, divides
@@ -488,7 +488,7 @@ response.docx` (or a commented .pdf instead of the letter).
 text layer is dropped, so recognise the text again afterwards.
 
 **Check recognised text** (Scan & OCR tool) reads the pages again and lists the words
-Tesseract was unsure of (below a confidence you choose, 70 % by default). Click one to see it
+the reader was unsure of (below a confidence you choose, 70 % by default). Click one to see it
 on the page, type the correct word and press ✔. The hidden text layer is corrected and the scan
 image stays as it is. On a scanned 1994 Meteoritics paper, the doubtful words were mostly
 mineral formulas and the page header.
@@ -497,21 +497,27 @@ The **Scan & OCR** tool:
 
 - **Scan** from a scanner (Windows WIA), as a new document or inserted pages.
 - **Straighten** skewed scans and **clean up** (whiten the background, remove specks).
-- **Recognize text (OCR)** with Tesseract, so scanned pages can be searched, selected and
-  copied. The page image is not changed; an invisible text layer is added over it.
-  Several pages are recognised at the same time.
+- **Recognize text (OCR)**, so scanned pages can be searched, selected and copied. The page
+  image is not changed; an invisible text layer is added over it. The reader is built in: there
+  is nothing to install, it works offline, and the pages never leave your device.
 
 ### 6.1 Languages
 
-- Tick every language that appears on the pages. With more than one, Glyphbind puts the
-  other language before English, because Tesseract relies mostly on the first one.
-- **⬇ Add a language…** downloads one (1–5 MB) from the Tesseract project: German, French,
-  Russian, Spanish, Italian, Portuguese, Dutch, Polish, Czech, Swedish, Ukrainian, Turkish,
-  Greek, Latin, Chinese (simplified and traditional), Japanese, Korean, Hindi, Bengali,
-  Arabic, Persian. **×** removes a downloaded language.
-- Without the right language, letters such as ä, ß or Cyrillic come out wrong.
+The built-in reader needs no language setting. It reads English, German, French, Spanish,
+Italian, Portuguese, Dutch, Polish, Czech, Swedish, Turkish, Latin, Chinese and Japanese, and
+Greek letters and symbols in formulas (α, Δ, µ, ±).
 
-OCR needs Tesseract: `winget install UB-Mannheim.TesseractOCR`.
+Other scripts, on a computer: open **Russian, Hindi, Arabic and other scripts** in the panel.
+They are read by Tesseract, a free program you install once
+(`winget install UB-Mannheim.TesseractOCR`).
+
+- Tick a language only for pages written in it: Tesseract then reads them instead of the
+  built-in reader.
+- **⬇ Add a language…** downloads one (1–5 MB) from the Tesseract project: Russian, Ukrainian,
+  Greek, Korean, Hindi, Bengali, Arabic, Persian. **×** removes a downloaded language.
+
+The built-in reader uses the PP-OCRv6 models of PaddleOCR (PaddlePaddle Authors, Apache License
+2.0: <https://github.com/PaddlePaddle/PaddleOCR>).
 
 ## 7. Forms, signatures and security
 
@@ -986,8 +992,7 @@ clipboard, for a bug report.
 | Problem | What to do |
 |---|---|
 | Text cannot be selected or found | The page is a scan: run OCR (section 6) |
-| OCR says Tesseract is not found | Install it, then press **Look again** in the OCR panel |
-| Accented or non-Latin letters are wrong after OCR | Add and tick the document's language (6.1) |
+| Russian, Hindi or Arabic text is wrong after OCR | Add and tick the document's language (6.1) |
 | A citation is not clickable | It may be split across two lines, or the paper has no recognisable reference list |
 | The DOI lookup fails | It needs internet (and **View → Offline mode** off); check the DOI, or use **Search by title** |
 | A very large PDF keeps fewer undo steps | By design: undo copies stay under about 1.5 GB of memory (at least 3 steps) |
@@ -1221,7 +1226,10 @@ for your files.
   select them, tap again to take one out, hold a page for its menu, and double-tap to open it.
 - **Print** uses Android's print screen (printers, *Save as PDF*). Links open in your browser,
   mail or DOI app; copied text goes to Android's clipboard.
-- Not on Android: read aloud, e-mail, OCR (no Tesseract), spelling, scanner input, Office and
+- **Back** closes the menu, field, search or tool that is open; with nothing open it leaves the
+  app. Pinch with two fingers to zoom.
+- **OCR** and **Read page aloud** work as on a computer (the phone's own voice reads).
+- Not on Android: e-mail, OCR of Russian, Hindi, Arabic and similar scripts, spelling, scanner input, Office and
   web-page conversion, the Library (it indexes folders, which Android does not let apps read)
   and the system certificate store.
 
@@ -1237,7 +1245,7 @@ The editor itself is the same everywhere. A few features use helpers from the sy
 | Send by e-mail | your mail program | Mail | your mail program (`xdg-email`) |
 | Copy an area as a picture, PDF from clipboard | built in | built in | `wl-clipboard` (Wayland) or `xclip` (X11) |
 | Signing with certificates from the system store | yes | no (use a .pfx / .p12 file) | no (use a .pfx / .p12 file) |
-| OCR | Tesseract | Tesseract (`brew install tesseract`) | `tesseract-ocr` |
+| OCR of Russian, Hindi, Arabic… | Tesseract | Tesseract (`brew install tesseract`) | `tesseract-ocr` |
 
 Settings, plugins and profiles are kept in `%APPDATA%\Glyphbind` (Windows),
 `~/Library/Application Support/Glyphbind` (macOS) or `~/.config/Glyphbind` (Linux).

@@ -378,7 +378,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if item(ui, true, "💾  Save the user manual as PDF…", "") {
             crate::manual::save_copy(app);
         }
-        if item(ui, true, "⌨  Keyboard shortcuts", "") {
+        if !cfg!(target_os = "android") && item(ui, true, "⌨  Keyboard shortcuts", "") {
             app.show_shortcuts = true;
         }
         if item(ui, true, "⚕  Diagnostics…", "") {

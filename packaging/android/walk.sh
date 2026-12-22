@@ -42,5 +42,22 @@ swipe 200 600 200 250; shot after-scroll
 at 41 863 4; shot pages
 adb shell input keyevent 4; sleep 2
 tool ocr 188 670
-swipe 200 800 200 250; shot ocr-scrolled
-swipe 200 800 200 250; shot ocr-scrolled-more
+at 205 612 60; shot ocr-done
+adb shell input keyevent 4; sleep 2
+at 335 118 4; shot search-keyboard
+# "ring" on the on-screen keyboard's own keys, then its Enter key.
+at 144 680 1; at 308 680 1; at 288 790 1; at 205 735 1
+sleep 3; shot typed
+at 390 845 4; shot search-results
+adb shell input keyevent 4; sleep 2; adb shell input keyevent 4; sleep 2; shot after-two-backs
+at 62 118 8; shot saved
+adb pull /sdcard/Download/scan.pdf "$OUT/scan-saved.pdf"
+at 18 70 3; shot menu
+at 54 217 4; shot menu-view
+adb shell input keyevent 4; sleep 2
+tool measure 188 486
+at 190 707 45; shot scale-bar-found
+adb shell input keyevent 4; sleep 2; adb shell input keyevent 4; sleep 2
+adb shell input keyevent 4; sleep 3
+adb shell dumpsys activity activities | grep -m1 -i "ResumedActivity" | tee "$OUT/after-leaving.txt"
+adb shell am start -n "$PKG/.MainActivity"; sleep 6; shot back-in-the-app
