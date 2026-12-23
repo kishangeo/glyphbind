@@ -42,7 +42,7 @@ swipe 200 600 200 250; shot after-scroll
 at 41 863 4; shot pages
 adb shell input keyevent 4; sleep 2
 tool ocr 188 670
-at 205 799 5; shot ocr-running
+at 205 765 5; shot ocr-running
 sleep 75; shot ocr-done
 adb shell input keyevent 4; sleep 2
 at 335 118 4; shot search-keyboard
@@ -65,7 +65,7 @@ adb shell input keyevent 4; sleep 2
 # The scale bar is on page 1.
 at 145 118 3; at 145 118 3
 tool measure 188 486
-at 190 707 45; shot scale-bar-found
+at 190 673 45; shot scale-bar-found
 adb shell input keyevent 4; sleep 2; adb shell input keyevent 4; sleep 2
 adb shell input keyevent 4; sleep 3
 adb shell dumpsys activity activities | grep -m1 -i "ResumedActivity" | tee "$OUT/after-leaving.txt"

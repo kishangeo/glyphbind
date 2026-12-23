@@ -1,7 +1,7 @@
 //! Screenshot mode, for the website's gallery only: built with `--features demo` (release
 //! builds never have it). `GLYPHBIND_DEMO` sets up one screen once the document is shown, e.g.
 //! `tool=Organize;dark=1;page=3;palette=redact`. Keys: size (WxH), tool, dark, page, zoom, left (0/1),
-//! grid (thumbnail scale), palette (Ctrl+K query), manual_search, full_check (1),
+//! grid (thumbnail scale), palette (Ctrl+K query), search (sidebar), manual_search, full_check (1),
 //! compare (path of the newer version), highlight (words, comma-separated), status, hand (1),
 //! calib ("50 µm@fx0 fy0 fx1 fy1", the scale bar's ends), view ("fx fy" at the top-left),
 //! area (outline points "fx fy,fx fy,…", closed), recent ("path:page|…"), tick (recent indices).
@@ -127,6 +127,10 @@ pub fn apply(app: &mut GlyphbindApp, ctx: &egui::Context) {
     }
     if let Some(q) = value("palette") {
         app.palette = Some((q, 0));
+    }
+    if let Some(q) = value("search") {
+        app.search_query = q;
+        app.start_search(ctx);
     }
     if let Some(q) = value("manual_search") {
         app.manual_search = Some(q);

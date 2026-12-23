@@ -48,7 +48,7 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     let phone = super::compact(ctx);
     let panel = if phone {
         let h = root.available_height();
-        egui::Panel::bottom("tool_sheet").resizable(true).default_size(h * 0.55).min_size(140.0).max_size((h - 120.0).max(160.0))
+        egui::Panel::bottom("tool_sheet").resizable(true).default_size(h * 0.6).min_size(140.0).max_size((h - 120.0).max(160.0))
     } else {
         egui::Panel::right("tool_panel").resizable(true).default_size(320.0).min_size(280.0).max_size(max_w)
     };
@@ -2000,7 +2000,7 @@ fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {
         };
         let mut files = Vec::new();
         for f in &figs {
-            let name = format!("{} (p{}).png", f.label.replace(['.', ':', '/', '\\'], "").trim(), f.page);
+            let name = f.file_name();
             let png = render_figure(&doc, &snap, f, 200.0).ok().flatten().and_then(|img| img.to_png().ok());
             if let Some(Err(e)) = png.as_ref().map(|png| std::fs::write(dir.join(&name), png)) {
                 return JobResult::Status(format!("⚠ Could not save {name}: {e}"));
@@ -2413,18 +2413,18 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
 fn recognize(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     section(ui, "Recognize text (OCR)");
     hint(ui, app, "Built in, nothing to install, and nothing leaves this device. Reads English and other Latin scripts, Greek letters and symbols such as µ, Chinese and Japanese; more scripts below.");
-    let needing: Vec<u32> = match &app.session {
-        Some(s) => (1..=app.page_count()).filter(|p| glyphbind_core::ocr::needs_ocr(&s.document, *p)).collect(),
-        None => vec![],
-    };
-    ui.label(format!("{} of {} page(s) have no text layer.", needing.len(), app.page_count()));
+    let (needing, all_seen) = app.pages_needing_ocr();
+    if !all_seen {
+        ctx.request_repaint();
+    }
+    ui.label(format!("{} of {} page(s) have no text layer{}", needing.len(), app.page_count(), if all_seen { "." } else { " so far…" }));
     ocr_languages(ui, app);
     crate::ui::row(ui, |ui| {
         ui.selectable_value(&mut app.ocr_all, true, "Pages without text");
         ui.selectable_value(&mut app.ocr_all, false, "Current page");
     });
     let pages = if app.ocr_all { needing } else { vec![app.selected_page] };
-    if primary(ui, app, &format!("🔤 Recognize text ({} page(s))", pages.len())).clicked() && !pages.is_empty() {
+    if primary(ui, app, &format!("🔤 Recognize text ({} page(s))", pages.len())).clicked() && !pages.is_empty() && (all_seen || !app.ocr_all) {
         let Some(snapshot) = app.render.clone() else {
             app.status_message = "Still preparing the document — try again in a moment.".into();
             return;

@@ -143,6 +143,22 @@ fn detect_tables(by_op: &HashMap<usize, Vec<&Glyph>>) -> Tables {
             _ => rows.push((r.y, r.size, vec![(r.x0, r.x1, vec![r.op], r.chars)])),
         }
     }
+    // Subscripts and superscripts are no rows of their own: they go to the line they touch.
+    let mut k = 0;
+    while k < rows.len() {
+        let small = |o: &(f64, f64, Vec<(f64, f64, Vec<usize>, usize)>)| {
+            rows[k].1 < o.1 * 0.85 && (o.0 - rows[k].0).abs() < o.1 * 0.8 && rows[k].2.iter().all(|c| c.3 <= 4 && o.2.iter().any(|w| c.0 > w.0 && c.0 - w.1 < o.1 * 0.5 && c.1 > w.1 - o.1))
+        };
+        let to = [k.checked_sub(1), Some(k + 1)].into_iter().flatten().find(|j| rows.get(*j).is_some_and(small));
+        match to {
+            Some(j) => {
+                let cells = std::mem::take(&mut rows[k].2);
+                rows[j].2.extend(cells);
+                rows.remove(k);
+            }
+            None => k += 1,
+        }
+    }
     for row in &mut rows {
         row.2.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut merged: Vec<(f64, f64, Vec<usize>, usize)> = Vec::new();
@@ -193,9 +209,41 @@ fn detect_tables(by_op: &HashMap<usize, Vec<&Glyph>>) -> Tables {
         let (left, right) = (bands.first().map_or(0.0, |b| b.0) - size, bands.last().map_or(0.0, |b| b.1) + size);
         // Cells outside the table's width (e.g. a figure label beside it) stay ordinary text.
         let kept: Vec<Vec<&(f64, f64, Vec<usize>, usize)>> = block.iter().map(|r| r.2.iter().filter(|c| c.0 >= left && c.1 <= right).collect::<Vec<_>>()).filter(|r| !r.is_empty()).collect();
+        // Words of the next column of text beside the table: an outer column with few cells, mostly
+        // going on in small letters ("n.d." and "b.d." are values).
+        let text = |c: &(f64, f64, Vec<usize>, usize)| glyph_text(&c.2.iter().flat_map(|op| by_op[op].iter().copied()).collect::<Vec<_>>());
+        let small = |c: &(f64, f64, Vec<usize>, usize)| { let t = text(c); let w = t.split_whitespace().next().unwrap_or("").trim_end_matches(['.', ',']); w.chars().count() > 1 && w.starts_with(char::is_lowercase) && !w.contains('.') };
+        let mut kept = kept;
+        while bands.len() > 2 {
+            let edge = bands[bands.len() - 1];
+            let of_edge: Vec<_> = kept.iter().flatten().filter(|c| c.1 > edge.0 && c.0 > bands[bands.len() - 2].1).collect();
+            if of_edge.len() * 4 > kept.len() || of_edge.iter().filter(|c| small(c)).count() * 2 <= of_edge.len() {
+                break;
+            }
+            let cut = bands[bands.len() - 2].1;
+            kept.iter_mut().for_each(|r| r.retain(|c| c.0 <= cut));
+            kept.retain(|r| !r.is_empty());
+            bands.pop();
+        }
+        // Or a line of it that runs on past the table, word by word.
+        if let Some(k) = (2..bands.len()).find(|k| {
+            let past: Vec<Vec<(f64, f64, String)>> = kept.iter().map(|r| r.iter().filter(|c| c.0 > bands[k - 1].1).map(|c| (c.0, c.1, text(c))).collect::<Vec<_>>()).filter(|r| !r.is_empty()).collect();
+            past.len() * 4 <= kept.len() && past.iter().all(|r| r.len() >= 3) && word_by_word(&past, size)
+        }) {
+            let cut = bands[k - 1].1;
+            kept.iter_mut().for_each(|r| r.retain(|c| c.0 <= cut));
+            bands.truncate(k);
+        }
+        let widest = bands.len().min(widest);
+        // Loosely set lines of running text, equations and the numbers along a plot are no tables.
+        let texts: Vec<(bool, String)> = kept.iter().flatten().map(|c| (small(c), text(c))).collect();
+        let prose = texts.iter().filter(|t| t.0).count() * 5 > texts.len() * 2;
+        let lines: Vec<Vec<(f64, f64, String)>> = kept.iter().map(|r| r.iter().map(|c| (c.0, c.1, text(c))).collect()).collect();
+        let prose = prose || word_by_word(&lines, size) || numbered_lines(&lines, bands.len());
+        let math = equation(&lines) || plot_axis(&lines, bands.len());
         let cells: Vec<usize> = kept.iter().flatten().map(|c| c.3).collect();
         let full_rows = kept.iter().filter(|r| r.len() >= 2).count();
-        if kept.len() >= 3 && bands.len() >= 2 && bands.len() == widest && full_rows * 2 >= kept.len() && cells.iter().sum::<usize>() <= cells.len() * 20 {
+        if !prose && !math && kept.len() >= 3 && bands.len() >= 2 && bands.len() == widest && full_rows * 2 >= kept.len() && cells.iter().sum::<usize>() <= cells.len() * 20 {
             let t = out.shapes.len();
             let mut shape = Vec::new();
             for (ri, r) in kept.iter().enumerate() {
@@ -228,11 +276,67 @@ fn detect_tables(by_op: &HashMap<usize, Vec<&Glyph>>) -> Tables {
     out
 }
 
+/// Whether most neighbouring cells are words a mere space apart: a justified line, as in lists of
+/// references, whose spaces are wide enough to look like columns. Cells are (left, right, text).
+fn word_by_word(rows: &[Vec<(f64, f64, String)>], size: f64) -> bool {
+    let word = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count() * 2 > t.chars().count();
+    let pairs: Vec<_> = rows.iter().flat_map(|r| r.windows(2)).collect();
+    let tight = pairs.iter().filter(|p| p[1].0 - p[0].1 < size * 1.6 && (word(&p[0].2) || word(&p[1].2))).count();
+    tight >= 3 && tight * 2 > pairs.len()
+}
+
+/// Whether the rows are the lines of a manuscript with numbered lines: 1, 2, 3 at the left, and
+/// the words of a title or a list here and there.
+fn numbered_lines(rows: &[Vec<(f64, f64, String)>], columns: usize) -> bool {
+    let first: Vec<i64> = rows.iter().filter_map(|r| r.first()?.2.split_whitespace().next()?.parse().ok()).collect();
+    columns > 2 && first.len() == rows.len() && first.windows(2).all(|w| w[1] == w[0] + 1) && rows.iter().map(|r| r.len() - 1).sum::<usize>() * 10 <= rows.len() * 13
+}
+
+/// Whether the rows are pieces of a displayed equation.
+fn equation(rows: &[Vec<(f64, f64, String)>]) -> bool {
+    let sign = |t: &str| {
+        // (A "√" alone is a tick.)
+        t != "√" && t.contains(|c| "=∂∫√∑≃≪≫∝⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪⎞⎟⎠⎤⎥⎦⎫⎬⎭".contains(c))
+            || t.starts_with("+ ")
+            || t.chars().all(|c| "()[]{}|∕,.;:/\\'\"~^!´·∼  ".contains(c))
+    };
+    let cells = rows.iter().flatten().count();
+    let signs = rows.iter().flatten().filter(|c| sign(&c.2)).count();
+    // "(12)" at the end of one line.
+    let number = |t: &str| t.strip_prefix('(').and_then(|t| t.strip_suffix(").").or(t.strip_suffix(')'))).is_some_and(|n| n.len() <= 4 && n.starts_with(|c: char| c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'));
+    let numbers = rows.iter().flatten().filter(|c| number(&c.2)).count();
+    let numbered = numbers == 1 && rows.len() <= 12 && rows.iter().any(|r| r.last().is_some_and(|c| number(&c.2)));
+    // A table that only touches an equation has rows of values.
+    let values = rows.iter().filter(|r| r.iter().filter(|c| c.2.starts_with(|c: char| c.is_ascii_digit())).count() >= 2).count();
+    signs * 5 > cells || (numbered && signs > 0 && values * 3 <= rows.len())
+}
+
+/// Whether the rows are the numbers along the axis of a plot (0, 10, 20, 30, evenly spaced) with
+/// a few labels around them.
+fn plot_axis(rows: &[Vec<(f64, f64, String)>], columns: usize) -> bool {
+    let steady = |a: f64, b: f64, by: f64| (a - b).abs() <= by * a.abs().max(b.abs());
+    let axis = |r: &Vec<(f64, f64, String)>| {
+        let at: Vec<Option<(f64, f64)>> = r.iter().map(|c| Some(((c.0 + c.1) / 2.0, c.2.replace(['−', '–'], "-").parse::<f64>().ok()?))).collect();
+        let (mut in_step, mut run) = (0, 0);
+        for w in at.windows(3) {
+            run = match w {
+                [Some(a), Some(b), Some(c)] if b.1 != a.1 && steady(b.1 - a.1, c.1 - b.1, 0.01) && steady(b.0 - a.0, c.0 - b.0, 0.15) => run + 1,
+                _ => 0,
+            };
+            // (Four numbers in step are two such threes.)
+            in_step += if run == 2 { 4 } else { usize::from(run > 2) };
+        }
+        in_step * 2 >= r.len() && in_step >= 4
+    };
+    let (axes, others): (Vec<_>, Vec<_>) = rows.iter().partition(|r| axis(r));
+    rows.len() <= 12 && !axes.is_empty() && others.iter().map(|r| r.len()).sum::<usize>() * 2 < others.len() * columns
+}
+
 /// Whether a line starts with a list marker: a bullet, or "1." / "2)" / "(a)" / "iv." followed by a gap.
 fn list_marker(line: &str) -> bool {
     let t = line.trim_start();
     let Some(first) = t.chars().next() else { return false };
-    if matches!(first, '•' | '◦' | '▪' | '▫' | '■' | '□' | '●' | '○' | '‣' | '⁃' | '∙' | '·' | '➢' | '✓' | '\u{f0b7}') {
+    if matches!(first, '•' | '◦' | '▪' | '▫' | '■' | '□' | '●' | '○' | '‣' | '⁃' | '∙' | '·' | '➢' | '✓' | '❖' | '❑' | '◆' | '\u{f0b7}') {
         return true;
     }
     let word: String = t.chars().take_while(|c| !c.is_whitespace()).collect();
@@ -251,8 +355,9 @@ fn list_marker(line: &str) -> bool {
 /// Text of a run of glyphs, with a space wherever there is a visible gap.
 fn glyph_text(glyphs: &[&Glyph]) -> String {
     let mut out = String::new();
+    let visible = crate::text::word_gap(glyphs);
     for (i, g) in glyphs.iter().enumerate() {
-        if i > 0 && g.bbox[0] - glyphs[i - 1].bbox[2] > g.size * 0.15 {
+        if i > 0 && g.starts_word(glyphs[i - 1], g.bbox[0] - glyphs[i - 1].bbox[2], visible) {
             out.push(' ');
         }
         out.push_str(&g.text);
@@ -430,21 +535,25 @@ pub fn extract_tables(doc: &Document, page: u32) -> Vec<Vec<Vec<String>>> {
     let mut out = Vec::new();
     for (t, shape) in tables.shapes.iter().enumerate() {
         let width = shape.iter().flat_map(|row| row.iter().map(|(c, n)| c + n)).max().unwrap_or(0);
-        let mut grid: Vec<Vec<Vec<(f64, String)>>> = vec![vec![Vec::new(); width]; shape.len()];
+        let mut grid: Vec<Vec<Vec<&Glyph>>> = vec![vec![Vec::new(); width]; shape.len()];
         for (run, cell) in &tables.cells {
             if cell.0 != t {
                 continue;
             }
-            let gs = &by_run[run];
-            grid[cell.1][cell.2].push((gs[0].bbox[0], glyph_text(gs)));
+            grid[cell.1][cell.2].extend(by_run[run].iter().copied());
         }
         out.push(
             grid.into_iter()
                 .map(|row| {
                     row.into_iter()
                         .map(|mut parts| {
-                            parts.sort_by(|a, b| a.0.total_cmp(&b.0));
-                            parts.into_iter().map(|p| p.1).collect::<Vec<_>>().join(" ").trim().to_string()
+                            parts.sort_by(|a, b| a.bbox[0].total_cmp(&b.bbox[0]));
+                            let t = glyph_text(&parts).split_whitespace().collect::<Vec<_>>().join(" ");
+                            // A spreadsheet reads "-0.15" as a number, but not "−0.15" as printed.
+                            match t.strip_prefix(['−', '–']).map(str::trim_start) {
+                                Some(n) if n.starts_with(|c: char| c.is_ascii_digit() || c == '.') => format!("-{n}"),
+                                _ => t,
+                            }
                         })
                         .collect()
                 })
@@ -716,6 +825,25 @@ pub fn set_figure_alt(doc: &mut Document, figure: ObjectId, alt: &str) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prose_equations_and_plot_axes_are_no_tables() {
+        // Rows of (left, text); each character is 5 wide, as in 10 pt type.
+        let rows = |r: &[&[(f64, &str)]]| -> Vec<Vec<(f64, f64, String)>> { r.iter().map(|r| r.iter().map(|(x, t)| (*x, x + t.chars().count() as f64 * 5.0, t.to_string())).collect()).collect() };
+        let values = rows(&[&[(0.0, "SiO2"), (60.0, "44.2"), (120.0, "45.1")], &[(0.0, "MgO"), (60.0, "38.0"), (120.0, "37.2")], &[(0.0, "FeO"), (60.0, "8.10"), (120.0, "–")]]);
+        let words = rows(&[&[(0.0, "Shankland"), (55.0, "T."), (75.0, "J.,"), (100.0, "Linhardt"), (150.0, "S.,")], &[(0.0, "diffusivity"), (65.0, "of olivine")]]);
+        assert!(word_by_word(&words, 10.0) && !word_by_word(&values, 10.0));
+        let ticks = rows(&[&[(0.0, "a"), (90.0, "b")], &[(0.0, "10"), (30.0, "20"), (60.0, "30"), (90.0, "40"), (120.0, "50")], &[(50.0, "Pressure (GPa)")]]);
+        assert!(plot_axis(&ticks, 5) && !plot_axis(&values, 3));
+        // A header of pressures over full rows of values is a table.
+        let header = rows(&[&[(0.0, "10"), (30.0, "20"), (60.0, "30"), (90.0, "40")], &[(0.0, "1.2"), (30.0, "1.7"), (60.0, "1.1"), (90.0, "4.0")], &[(0.0, "1.3"), (30.0, "1.9"), (60.0, "2.1"), (90.0, "4.4")]]);
+        assert!(!plot_axis(&header, 4));
+        let formula = rows(&[&[(20.0, "aN")], &[(0.0, "K"), (20.0, "="), (90.0, "(2)")], &[(5.0, "eq"), (20.0, "0.5")]]);
+        assert!(equation(&formula) && !equation(&values));
+        assert!(!equation(&rows(&[&[(0.0, "100"), (30.0, "√"), (60.0, "×")], &[(0.0, "110"), (30.0, "√"), (60.0, "√")]])));
+        let lines = rows(&[&[(0.0, "1"), (60.0, "Supplement")], &[(0.0, "2"), (90.0, "to")], &[(0.0, "3")]]);
+        assert!(numbered_lines(&lines, 3) && !numbered_lines(&values, 3));
+    }
     use lopdf::content::Operation;
     use lopdf::Dictionary;
 
@@ -779,6 +907,25 @@ mod tests {
         assert_eq!(t.len(), 1);
         assert_eq!(t[0][0], ["hkl", "d (obs)", "d (calc)"]);
         assert_eq!(t[0][3], ["020", "3.139", "3.1394"]);
+        // Subscripts stay in their cell; words of the next column of text are left out.
+        let mut items = vec![];
+        for (r, row) in [["SiO", "56.38", "56.44"], ["TiO", "0.20", "n.d."], ["FeO", "13.70", "13.76"], ["MgO", "27.94", "27.86"], ["Total", "99.80", "100"]].iter().enumerate() {
+            for (c, cell) in row.iter().enumerate() {
+                items.push((*cell, 10.0, 60.0 + c as f64 * 60.0, 320.0 - r as f64 * 14.0));
+            }
+        }
+        items.extend([("2", 6.0, 77.0, 316.0), ("2", 6.0, 76.5, 302.0), ("rates of cooling", 10.0, 230.0, 306.0)]);
+        let t = extract_tables(&placed_page(&items), 1);
+        assert_eq!(t.len(), 1, "{t:?}");
+        assert_eq!((t[0].len(), &t[0][0], &t[0][1]), (5, &["SiO2", "56.38", "56.44"].map(String::from).to_vec(), &["TiO2", "0.20", "n.d."].map(String::from).to_vec()));
+        // Loosely set lines of running text are no table.
+        let mut items = vec![];
+        for (r, row) in [["veins", "found in", "shocked", "stones"], ["of the", "groundmass", "are often", "seen"], ["melting", "events in", "dusty", "clouds"]].iter().enumerate() {
+            for (c, cell) in row.iter().enumerate() {
+                items.push((*cell, 10.0, 60.0 + c as f64 * 65.0, 320.0 - r as f64 * 12.0));
+            }
+        }
+        assert!(extract_tables(&placed_page(&items), 1).is_empty());
         // Two-column body text is not mistaken for a table.
         let mut two_col: Vec<(&str, f64, f64, f64)> = Vec::new();
         for i in 0..6 {

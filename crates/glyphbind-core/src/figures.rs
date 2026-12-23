@@ -15,9 +15,17 @@ pub struct Figure {
     /// "Fig. 3", "Figure 2a" … as printed.
     pub label: String,
     pub caption: String,
-    /// The figure's area on the page (user space); None when no image was found for it
-    /// (e.g. a figure drawn only with vector graphics).
+    /// The figure's area on the page (user space); None when nothing was found for it.
     pub area: Option<[f64; 4]>,
+}
+
+impl Figure {
+    /// The name its picture is saved under: "Fig 3 (p4).png", "Figure 15-6 (p9).png".
+    pub fn file_name(&self) -> String {
+        let n = number(&self.label);
+        let word = self.label[..self.label.len() - n.len()].replace('.', "");
+        format!("{} {} (p{}).png", word.trim(), n.replace(['.', ':', '/', '\\', '–'], "-"), self.page)
+    }
 }
 
 /// "Fig. 3", "Figure 12", "FIG. 2" at the start of a line.
@@ -26,36 +34,141 @@ fn caption_label(line: &str) -> Option<String> {
     let lower = t.to_lowercase();
     let plen = ["figure", "fig.", "fig"].iter().find(|p| lower.starts_with(*p))?.len();
     let after = t.get(plen..)?.trim_start();
-    let num: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if num.is_empty() {
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let mut num = digits(after);
+    if num == 0 {
         return None;
+    }
+    // Books number by chapter: "Figure 15.6", "Fig. 3-2".
+    if after[num..].starts_with(['.', '-', '–']) {
+        let sep = after[num..].chars().next().map_or(0, char::len_utf8);
+        let part = digits(&after[num + sep..]);
+        if (1..=2).contains(&part) {
+            num += sep + part;
+        }
     }
     // "Fig. 3 shows…" in running text is not a caption: captions follow the number with
     // punctuation or a capital, e.g. "Fig. 3." / "Figure 3:" / "Fig. 3 BSE image".
-    let tail = after[num.len()..].trim_start();
+    let tail = after[num..].trim_start();
     let next = tail.chars().next();
+    // "fig. 7" is a mention in running text, unless it is a small-capitals "figure 7. Raman spectra".
+    if t.starts_with('f') && !tail.strip_prefix('.').is_some_and(|r| r.trim_start().starts_with(char::is_uppercase)) {
+        return None;
+    }
+    // So are "Fig. 8). In fact", "Fig. 2D, Fig. 3" and "Fig. 2. (".
+    let mut letter = tail.chars();
+    letter.next();
+    if next == Some(')') || next.is_some_and(char::is_alphabetic) && matches!(letter.next(), Some(',' | ')')) && !letter.as_str().trim_start().starts_with(|c: char| c.is_alphabetic() && c.is_lowercase()) {
+        return None;
+    }
     if !matches!(next, None | Some('.' | ':' | '|' | '-' | '–' | '—' | '(' | ')')) && !next.is_some_and(|c| c.is_uppercase() || c.is_ascii_lowercase() && tail.len() < 3) {
         return None;
     }
+    // … and "Figure 2(c). For the rest", "Figure 2(f) shows".
+    if let Some((part, rest)) = tail.strip_prefix('(').and_then(|r| r.split_once(')')) {
+        if part.chars().count() <= 3 && rest.trim_start().starts_with(|c: char| ").,;".contains(c) || c.is_lowercase()) {
+            return None;
+        }
+    }
     let label_len = t.len() - tail.len();
     Some(t[..label_len].trim_end_matches(['.', ':', ' ']).to_string())
+}
+
+/// The area of a figure drawn as lines and shapes, or on a scanned page (`scan`): between its
+/// caption and the running text above it, else below it.
+fn drawn_area(cap: &[f64; 4], lines: &[TextLine], captions: &[(String, String, [f64; 4])], drawn: &[[f64; 4]], scan: bool, page: [f64; 4]) -> Option<[f64; 4]> {
+    let in_caption = |l: &TextLine| captions.iter().any(|(_, _, c)| l.bbox[1] >= c[1] - 1.0 && l.bbox[3] <= c[3] + 1.0 && l.bbox[0] >= c[0] - 1.0 && l.bbox[2] <= c[2] + 1.0);
+    // Running text: long lines of words (labels in a figure are short).
+    let body: Vec<&[f64; 4]> = lines.iter().filter(|l| !in_caption(l) && l.text.split_whitespace().filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2).count() > 5 && l.bbox[2] - l.bbox[0] > 150.0).map(|l| &l.bbox).collect();
+    // … in paragraphs: a line on its own is a row of labels.
+    let body: Vec<&[f64; 4]> = body.iter().copied().filter(|b| body.iter().any(|o| *o != *b && overlaps_x(o, b) && (o[1] - b[1]).abs() < 2.0 * (b[3] - b[1]).max(o[3] - o[1]) && (o[1] - b[1]).abs() > 3.0)).collect();
+    let stops: Vec<&[f64; 4]> = body.iter().copied().chain(captions.iter().map(|c| &c.2)).filter(|b| *b != cap && overlaps_x(b, cap)).collect();
+    let above = (cap[3], stops.iter().filter(|b| b[1] >= cap[3] - 2.0).map(|b| b[1]).fold(page[3], f64::min));
+    let below = (stops.iter().filter(|b| b[3] <= cap[1] + 2.0).map(|b| b[3]).fold(page[1], f64::max), cap[1]);
+    [above, below, (page[1], page[3])].into_iter().enumerate().find_map(|(i, (y0, y1))| {
+        // (On a scan nothing tells an empty band below from a figure.)
+        if y1 - y0 < 40.0 || scan && i > 0 {
+            return None;
+        }
+        let mut area = if scan {
+            // The width of the column (or of the caption, when it is wider).
+            let x = stops.iter().fold((cap[0], cap[2]), |x, b| (x.0.min(b[0]), x.1.max(b[2])));
+            // (The running head is not part of it.)
+            [x.0, y0, x.1, y1.min(page[3] - (page[3] - page[1]) * 0.07)]
+        } else {
+            // What is drawn over the caption, and all that touches it.
+            let mut left: Vec<&[f64; 4]> = drawn.iter().filter(|b| b[1] >= y0 - 2.0 && b[3] <= y1 + 2.0 && b[0] >= page[0] && b[2] <= page[2]).collect();
+            let mut a = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+            let mut near = *cap;
+            if i < 2 {
+                (near[1], near[3]) = (y0, y1);
+            } else {
+                // Beside its caption.
+                (near[0], near[2]) = (cap[0] - 40.0, cap[2] + 40.0);
+            }
+            loop {
+                let (add, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(|b| b[0] <= near[2] && b[2] >= near[0] && b[1] <= near[3] && b[3] >= near[1]);
+                if add.is_empty() {
+                    break;
+                }
+                a = add.iter().fold(a, |a: [f64; 4], b: &&[f64; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+                near = if i < 2 { [a[0].min(cap[0]) - 12.0, y0, a[2].max(cap[2]) + 12.0, y1] } else { [a[0] - 12.0, a[1] - 12.0, a[2] + 12.0, a[3] + 12.0] };
+                left = rest;
+            }
+            // Its axis titles and labels.
+            for l in lines.iter().filter(|l| !in_caption(l) && !body.contains(&&l.bbox) && l.bbox[1] >= y0 - 2.0 && l.bbox[3] <= y1 + 2.0) {
+                let b = &l.bbox;
+                if b[0] <= a[2] + 25.0 && b[2] >= a[0] - 25.0 && b[1] <= a[3] + 15.0 && b[3] >= a[1] - 25.0 {
+                    a = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+                }
+            }
+            a
+        };
+        let (low, high) = (area[1], area[3]);
+        // Not into the text of the next column, nor the figure beside this one.
+        let beside = captions.iter().map(|c| &c.2).filter(|c| (c[3] - cap[3]).abs() < 100.0);
+        for b in body.iter().copied().filter(|b| b[1] < high && b[3] > low).chain(beside) {
+            if b[0] >= cap[2] - 2.0 {
+                area[2] = area[2].min(b[0] - 4.0);
+            } else if b[2] <= cap[0] + 2.0 {
+                area[0] = area[0].max(b[2] + 4.0);
+            }
+        }
+        area = [(area[0] - 2.0).max(page[0]), area[1].max(y0), (area[2] + 2.0).min(page[2]), area[3].min(y1)];
+        let text = || body.iter().filter(|b| b[0] >= area[0] && b[2] <= area[2] && b[1] >= area[1] && b[3] <= area[3]).count();
+        (area[2] - area[0] > 40.0 && area[3] - area[1] > 40.0 && (i < 2 || !overlaps_x(&area, cap) && text() < 3)).then_some(area)
+    })
 }
 
 fn overlaps_x(a: &[f64; 4], b: &[f64; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2]
 }
 
+/// Whether line `i` goes on with the sentence of the line above it: "… as shown in / Fig. 6.
+/// Although this".
+fn runs_on(lines: &[TextLine], i: usize) -> bool {
+    let Some(above) = i.checked_sub(1).map(|a| &lines[a]) else { return false };
+    let l = &lines[i];
+    (above.size - l.size).abs() < 0.3 && (above.bbox[1] - l.bbox[3]).abs() < l.size * 0.9 && overlaps_x(&above.bbox, &l.bbox) && above.text.split_whitespace().count() > 3 && !above.text.trim_end().ends_with(['.', ':', '?', '!', ')', ']', '"', '”'])
+}
+
+/// "6" of "Fig. 6" and "Figure 6".
+fn number(label: &str) -> &str {
+    label.trim_start_matches(|c: char| !c.is_ascii_digit())
+}
+
 /// Captions and figure areas on every page.
 pub fn find_figures(doc: &Document) -> Vec<Figure> {
     let mut out = Vec::new();
-    for page in 1..=doc.get_pages().len() as u32 {
-        let Ok(glyphs) = crate::text::page_glyphs(doc, page) else { continue };
-        let lines: Vec<TextLine> = crate::text::reading_lines(&glyphs);
+    let pages: Vec<(u32, Vec<TextLine>)> = (1..=doc.get_pages().len() as u32).filter_map(|p| Some((p, crate::text::reading_lines(&crate::text::page_glyphs(doc, p).ok()?)))).collect();
+    // The figures with a caption beyond doubt: other lines with their number may be sentences.
+    let captioned: std::collections::HashSet<String> = pages.iter().flat_map(|(_, lines)| (0..lines.len()).filter(|i| !runs_on(lines, *i)).filter_map(|i| caption_label(&lines[i].text))).map(|l| number(&l).to_string()).collect();
+    for (page, lines) in pages {
         let images: Vec<[f64; 4]> = crate::text::page_images(doc, page).unwrap_or_default().into_iter().filter(|i| (i.bbox[2] - i.bbox[0]) > 30.0 && (i.bbox[3] - i.bbox[1]) > 30.0).map(|i| i.bbox).collect();
         let mut i = 0;
         let mut captions: Vec<(String, String, [f64; 4])> = Vec::new();
         while i < lines.len() {
-            let Some(label) = caption_label(&lines[i].text) else {
+            let Some(label) = caption_label(&lines[i].text).filter(|l| !runs_on(&lines, i) || !captioned.contains(number(l))) else {
                 i += 1;
                 continue;
             };
@@ -83,11 +196,13 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
         }
         // First the images above / below each caption; then side captions may use only
         // images no other caption has claimed.
+        // (The white margin of a picture may reach into the caption.)
+        let slack = |b: &[f64; 4]| 2.0 + 0.1 * (b[3] - b[1]);
         let mut chosen: Vec<Vec<usize>> = Vec::new();
         for (k, (_, _, cap)) in captions.iter().enumerate() {
             let ceiling = captions[..k].iter().filter(|c| overlaps_x(&c.2, cap) && c.2[1] > cap[3]).map(|c| c.2[1]).fold(f64::MAX, f64::min);
-            let above: Vec<usize> = (0..images.len()).filter(|i| { let b = &images[*i]; overlaps_x(b, cap) && b[1] >= cap[3] - 2.0 && b[3] <= ceiling + 2.0 }).collect();
-            let below: Vec<usize> = (0..images.len()).filter(|i| { let b = &images[*i]; overlaps_x(b, cap) && b[3] <= cap[1] + 2.0 }).collect();
+            let above: Vec<usize> = (0..images.len()).filter(|i| { let b = &images[*i]; overlaps_x(b, cap) && b[1] >= cap[3] - slack(b) && b[3] <= ceiling + slack(b) }).collect();
+            let below: Vec<usize> = (0..images.len()).filter(|i| { let b = &images[*i]; overlaps_x(b, cap) && b[3] <= cap[1] + slack(b) }).collect();
             chosen.push(if !above.is_empty() {
                 above
             } else {
@@ -97,12 +212,20 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
             });
         }
         let claimed: std::collections::HashSet<usize> = chosen.iter().flatten().copied().collect();
+        let mut drawn = None;
         for (k, (label, caption, cap)) in captions.iter().enumerate() {
             if chosen[k].is_empty() {
                 // A caption set beside its figure (common in Science / Nature layouts).
                 chosen[k] = (0..images.len()).filter(|i| { let b = &images[*i]; !claimed.contains(i) && !overlaps_x(b, cap) && b[1] < cap[3] && cap[1] < b[3] }).collect();
             }
-            let area = (!chosen[k].is_empty()).then(|| chosen[k].iter().map(|i| images[*i]).fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]));
+            let mut area = (!chosen[k].is_empty()).then(|| chosen[k].iter().map(|i| images[*i]).fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]));
+            if area.is_none() {
+                let id = doc.get_pages().get(&page).copied().unwrap_or_default();
+                let size = crate::inspect::page_box(doc, id, b"CropBox").or_else(|| crate::inspect::page_box(doc, id, b"MediaBox")).unwrap_or([0.0, 0.0, 612.0, 792.0]);
+                let scan = images.iter().any(|b| b[0] <= cap[0] && b[1] <= cap[1] && b[2] >= cap[2] && b[3] >= cap[3]);
+                let drawn = drawn.get_or_insert_with(|| crate::plotdata::drawn_boxes(doc, page));
+                area = drawn_area(cap, &lines, &captions, drawn, scan, size);
+            }
             out.push(Figure { page, label: label.clone(), caption: caption.clone(), area });
         }
     }
@@ -161,7 +284,44 @@ mod tests {
         assert_eq!(caption_label("Fig. 7 Phase transition model").as_deref(), Some("Fig. 7"));
         assert_eq!(caption_label("Fig. 3 shows the melt vein"), None);
         assert_eq!(caption_label("Figures are shown"), None);
+        assert_eq!(caption_label("Fig. 8). In fact, SEETalk2012"), None);
+        assert_eq!(caption_label("Fig. 2D, Fig. 3, and Table 1)."), None);
+        assert_eq!(caption_label("fig. 7). This"), None);
+        assert_eq!(caption_label("figure 1. Room-temperature Raman spectra").as_deref(), Some("figure 1"));
+        assert_eq!(caption_label("Figure 2(c). For the rest of this work"), None);
+        assert_eq!(caption_label("Figure 2(f) shows the PDF"), None);
+        assert_eq!(caption_label("Figure 2 (a) Map of the crater").as_deref(), Some("Figure 2"));
+        assert_eq!(caption_label("Fig. 2 A, optical image").as_deref(), Some("Fig. 2"));
         assert_eq!(caption_label("The figure 3 shows"), None);
+        let line = |text: &str, y: f64| TextLine { text: text.into(), bbox: [50.0, y, 250.0, y + 10.0], size: 10.0 };
+        assert!(runs_on(&[line("the melt fraction is as shown in", 112.0), line("Fig. 6. Although this", 100.0)], 1));
+        assert!(!runs_on(&[line("which ends this long paragraph.", 112.0), line("Fig. 6. BSE image", 100.0)], 1));
+        assert!(!runs_on(&[line("a label drawn in the figure", 160.0), line("Fig. 6. BSE image", 100.0)], 1));
+        let named = |label: &str| Figure { page: 9, label: label.into(), caption: String::new(), area: None }.file_name();
+        assert_eq!((named("Fig. 3"), named("Figure 15.6")), ("Fig 3 (p9).png".to_string(), "Figure 15-6 (p9).png".to_string()));
+        assert_eq!(caption_label("Figure 15.6. (a) The escape fraction").as_deref(), Some("Figure 15.6"));
+        assert_eq!(caption_label("Figure 18.5 Trivalent cations").as_deref(), Some("Figure 18.5"));
+    }
+
+    #[test]
+    fn a_plot_drawn_as_lines_is_found() {
+        let mut doc = crate::pages::blank_document(400.0, 500.0);
+        let id = doc.get_pages()[&1];
+        let (_, mut ops, _) = crate::text::page_content(&doc, 1).unwrap();
+        for v in [[100.0, 260.0, 200.0, 150.0], [150.0, 300.0, 20.0, 60.0]] {
+            ops.push(lopdf::content::Operation::new("re", v.iter().map(|x| lopdf::Object::Real(*x)).collect()));
+            ops.push(lopdf::content::Operation::new("S", vec![]));
+        }
+        crate::text::set_page_content(&mut doc, id, ops).unwrap();
+        let st = crate::stamp::TextStyle { size: 9.0, ..Default::default() };
+        crate::stamp::add_text_at(&mut doc, 1, 0.4, 0.5, "0 10 20 30 40", &st).unwrap();
+        crate::stamp::add_text_block(&mut doc, 1, 0.2, 0.56, &["Fig. 4. Density of the melt against".into(), "pressure at three temperatures".into()], &st, 11.0).unwrap();
+        crate::stamp::add_text_block(&mut doc, 1, 0.1, 0.7, &["The density of the melt grows with the pressure (see".into(), "Fig. 4). In fact it grows faster than that of the solid".into()], &st, 11.0).unwrap();
+        let figs = find_figures(&doc);
+        assert_eq!(figs.len(), 1, "{figs:?}");
+        let a = figs[0].area.expect("no area");
+        // The frame of the plot and the numbers below it, not the caption.
+        assert!(a[0] < 101.0 && a[2] > 299.0 && a[3] > 409.0 && a[3] < 420.0 && a[1] < 252.0 && a[1] > 215.0, "{a:?}");
     }
 
     #[test]

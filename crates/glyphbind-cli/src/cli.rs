@@ -2579,7 +2579,7 @@ fn run(cli: Cli) -> Res {
             let snap = glyphbind_core::render::RenderSnapshot::from_document(&s.document)?;
             let mut files = Vec::new();
             for f in &figs {
-                let name = format!("{} (p{}).png", f.label.replace(['.', ':', '/', '\\'], "").trim(), f.page);
+                let name = f.file_name();
                 let saved = render_figure(&s.document, &snap, f, dpi)?.map(|img| img.to_png()).transpose()?.map(|png| std::fs::write(folder.join(&name), png).map(|_| name)).transpose()?;
                 files.push(saved);
             }

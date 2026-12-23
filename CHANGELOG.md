@@ -5,6 +5,31 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## Unreleased
+- Citations broken over two lines of a column ("Floran et / al., 1978") can be clicked. In 170 papers tried, about one citation in six was broken like this.
+- Citations of authors with short or two-part names (Ma, Hu, El Goresy, De Carli) can be clicked, and Check references calls fewer references "never cited" that are cited after all.
+- Number ranges whose dash some journals' fonts store as "e" or "^" ("[8e11]") are read as citations.
+- The DOI of a paper: reports in Science and letters in Nature no longer take the DOI of the article printed before them, older PNAS papers have theirs found, and a DOI in a poster's or abstract's own references is not taken for the paper's.
+- Export figures: plots drawn as lines and figures on scanned pages are exported with their picture, not only photos. (In 60 papers, 174 of 446 figures came without one; now 12.) Mentions such as "Fig. 8). In fact" are no longer listed as figures.
+- Reference list as BibTeX: articles printed with the year after the authors get their author, title, journal, volume and pages as fields, also without the internet. DOIs broken by a line end or a comma are read whole.
+- Reference lists with the year at the end (Nature, Science, AIP, Elsevier's numbered lists) are read into BibTeX fields too: in 60 papers, 2826 of 3629 entries now have author, title or journal as fields, 2114 before.
+- Signs in publishers' symbol fonts are read as printed: "5 μm" was "5 lm" in about one paper in ten, "−0.0041" was "20.0041" in some, and ±, °, ∼, × and Greek letters were lost or became other characters. This goes for copying, searching, exports and measured values.
+- Earth and Planetary Science Letters and other Elsevier papers of 2000 to 2004 read "∼100 μm" and "≤1%" as printed ("V100 Wm" and "91%" before), with their "fi" and "ff"; so do Nature papers with "°C" ("8C" before). Brackets, ticks and bullets of slides and OpenOffice formulas are read too.
+- Accents that a paper draws as signs of their own join their letters: "Stöffler", "Mössbauer" and "magnesiowüstite" were "Sto¨ffler", "M¨ossbauer" and "magnesiowu¨stite" in one paper in four. Search finds such names with or without the accent.
+- Search finds "-0.15", "µm" and "don't" also where the paper prints a true minus, the other µ or a curly apostrophe, and words broken at a line end ("ringwood-" / "ite"). The list of results, the marks on the page and a folder's search now match the same way, and the Library too finds names with or without the accent.
+- Maths letters ("𝑇", "𝜇") are read as plain ones, so they are found by typing T or µ.
+- "∼", "≡", "∝" and other signs show in search results, comments and lists instead of an empty box.
+- Pages whose visible part is smaller than their paper keep their shape: they were drawn stretched, by up to 9%, in about one paper in twenty.
+- Papers whose crop box is larger than the paper (many of Elsevier's from 2000 to 2004): search marks, highlights, redaction marks and measured points sit where you put them. They were up to 4% of the page's height off, so a mark could land on the next line, and upright lengths came out up to 4% too long.
+- Library: papers indexed by an earlier version are read once more, so that these corrections reach its search too.
+- Tables: SiO2 and other formulas stay in one cell, negative numbers are numbers in Excel, and running text, reference lists, equations and the numbers along a plot are no longer exported as tables.
+- Export figures: a sentence that starts with "Fig. 6." is no longer listed as a caption, and figures numbered by chapter keep their whole number ("Figure 15.6").
+- Numbered reference lists in scans are read whole when a bracket was misread ("(5]").
+- Papers saved from Wiley's web reader, whose pages are pictures with only a "Downloaded from" stamp as text, are seen as needing OCR. (Glyphbind took the stamp for the page's text and skipped them.)
+- The OCR panel no longer slows Glyphbind down with long papers. (It looked at every page again for every frame: over a second each with 60 pages.)
+- Rename from the title finds the title more often: right for 402 of 415 papers tried, 320 before. Journal names, "doi:…" and enlarged first letters are no longer taken for it, and formulas keep their digits (MgSiO3).
+- Android: the tool sheet can be pulled up by its handle, and opens tall enough to show the whole Recognize text button.
+
 ## 0.3.16 - 2026-12-22
 - OCR of Russian, Ukrainian, Greek, Hindi, Bengali, Arabic, Persian and Korean needs nothing installed or downloaded any more: Tesseract and these languages come with Glyphbind, on every system, now including Android.
 - Hindi OCR reads the digit 1. (Tesseract's Hindi file leaves it out: 1911 became 9.) Korean OCR reads whole pages, and its words can be searched. (Tesseract took pages for vertical writing and put a space after every syllable.)
