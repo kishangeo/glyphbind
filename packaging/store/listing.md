@@ -72,6 +72,12 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.4.0:
+- Export to Word keeps tables, figures and section headings, as flowing text.
+- Signs, small digits and powers are read as printed: 5 µm, SiO2, 10⁻⁶.
+- Tables and figures are exported whole far more often.
+- References, citations, titles and DOIs are found in many more papers.
+
 Version 0.3.16:
 - OCR of Russian, Ukrainian, Greek, Hindi, Bengali, Arabic, Persian and Korean is built in: nothing to install or download
 - More accurate OCR: 95.5 % of the words on 30 scanned pages (94 % before)
@@ -93,45 +99,6 @@ Version 0.3.12:
 - Continuous scrolling moves steadily from one page to the next, and the view stays put after zooming in.
 - Page Up and Page Down scroll by a screen; tabs and reopened files return to the spot you were reading.
 - Unsaved work is safer after a crash, and failed exports say why.
-
-Version 0.3.11:
-- Find scale bar reads electron-microscope data bars and keeps a scale for each picture; a progress bar and Stop.
-- Page tools work in the scrolling and two-page views without moving the page.
-- Cleaner copied text from tightly set lines and unusual fonts.
-
-Version 0.3.10:
-- Text box: click the page and type the text there; it is written in a colour that can be read.
-- "Highlight with a note" opens the note for typing at once.
-
-Version 0.3.9:
-- Smoother scrolling: no stall when a new page comes into view, and pages are rendered ahead.
-- The mouse wheel moves the page further per notch.
-- No white flash when zooming in and out quickly.
-
-Version 0.3.8:
-- Each comment card quotes the words it marks and gives its manuscript lines.
-- Click a card to jump to its comment on the page; click a comment on the page to find its card.
-- A new sticky note opens for typing in the comment list; Edit changes a comment later.
-- A damaged PDF is called that when it will not open.
-
-Version 0.3.7:
-- The Comment panel opens on files with long comments (it was pushed off the window), and comments wrap in the list.
-- Point at a highlight or note on the page to read the comment.
-- Citations: clicks work in continuous scrolling; superscript citations, "ref. 37" and table reference columns are recognised.
-- Scale bars stamped by the microscope are read; plot axes are no longer taken for scale bars.
-
-Version 0.3.6:
-- Status messages name the file instead of its whole path, and a file that is not a PDF is called that.
-- About shows the licence, the offline promise and links to the website and privacy statement.
-
-Version 0.3.5:
-- Tabs narrow to share the bar as more files open, up to 14 at a time, with arrows for the rest.
-- Tick several recent files and open them together.
-- Files opened together in File Explorer, or while Glyphbind is minimized or busy, all open as tabs in one window.
-- Side panels (Search, Bookmarks) keep their width instead of widening by themselves.
-- The tool banner shortens a long prompt instead of running it into the Done button.
-
-Earlier versions: see the release notes at https://glyphbind.vercel.app/#releases
 
 ## Product features
 

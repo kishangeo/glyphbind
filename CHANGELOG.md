@@ -5,7 +5,7 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.4.0 - 2026-12-24
 - Citations broken over two lines of a column ("Floran et / al., 1978") can be clicked. In 170 papers tried, about one citation in six was broken like this.
 - Citations of authors with short or two-part names (Ma, Hu, El Goresy, De Carli) can be clicked, and Check references calls fewer references "never cited" that are cited after all.
 - Number ranges whose dash some journals' fonts store as "e" or "^" ("[8e11]") are read as citations.
