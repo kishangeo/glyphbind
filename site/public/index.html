@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.3.16",
+    "softwareVersion": "0.4.0",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.3.16</a>
+        <a href="#new">New in 0.4.0</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.3.16, 22 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.4.0, 24 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -178,14 +178,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.3.16</h2>
-      <p class="section-lead reveal">Nothing else to install: text recognition for every supported script, and spelling, come with Glyphbind on Windows, macOS, Linux and Android.</p>
+      <h2 class="reveal">New in 0.4.0</h2>
+      <p class="section-lead reveal">Papers are read more faithfully, whether you copy, search, measure or export them.</p>
       <ul class="news reveal">
-        <li><strong>Eight more scripts and languages</strong><span>OCR of Russian, Ukrainian, Greek, Hindi, Bengali, Arabic, Persian and Korean, offline, on phones too.</span></li>
-        <li><strong>More accurate OCR</strong><span>A larger model on computers: 95.5 % of the words and 83 % of the numbers on 30 scanned pages, against 94 % and 78 % before.</span></li>
-        <li><strong>Undo after saving</strong><span>Saving a file no longer empties Undo.</span></li>
-        <li><strong>Mac and Linux</strong><span>Double-clicked PDFs open on the Mac, the Linux packages bring what they need, and English spelling is built in.</span></li>
-        <li><strong>Android works again</strong><span>New in 0.3.15: versions 0.3.2 to 0.3.14 closed at once on Android.</span></li>
+        <li><strong>Papers to Word</strong><span>Tables become Word tables, figures stand above their captions, sections get headings, and the text runs on without page headers and numbers.</span></li>
+        <li><strong>Signs as printed</strong><span>µ, −, ±, °, Greek letters, accents, SiO<sub>2</sub> and 10<sup>−6</sup> are read correctly in many more papers.</span></li>
+        <li><strong>Whole tables and figures</strong><span>In 370 papers, 225 tables were exported in pieces, against 404 before. Graphs keep their axes, and line plots and scanned figures are exported too.</span></li>
+        <li><strong>References</strong><span>2826 of 3629 entries in 60 papers become BibTeX with their fields, against 2114 before, and citations broken over two lines can be clicked.</span></li>
+        <li><strong>Search finds more</strong><span>Words broken at a line end, names with or without accents, and true minus signs are found.</span></li>
       </ul>
     </section>
 
@@ -513,7 +513,45 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.3.16 <span class="tag">Latest</span></h3><time datetime="2026-12-22">22 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.16">Downloads for 0.3.16</a></header>
+        <header><h3>0.4.0 <span class="tag">Latest</span></h3><time datetime="2026-12-24">24 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.4.0">Downloads for 0.4.0</a></header>
+        <ul>
+          <li>Citations broken over two lines of a column ("Floran et / al., 1978") can be clicked. In 170 papers tried, about one citation in six was broken like this.</li>
+          <li>Citations of authors with short or two-part names (Ma, Hu, El Goresy, De Carli) can be clicked, and Check references calls fewer references "never cited" that are cited after all.</li>
+          <li>Number ranges whose dash some journals' fonts store as "e" or "^" ("[8e11]") are read as citations.</li>
+          <li>The DOI of a paper: reports in Science and letters in Nature no longer take the DOI of the article printed before them, older PNAS papers have theirs found, and a DOI in a poster's or abstract's own references is not taken for the paper's.</li>
+          <li>Export figures: plots drawn as lines and figures on scanned pages are exported with their picture, not only photos. (In 60 papers, 174 of 446 figures came without one; now 12.) Mentions such as "Fig. 8). In fact" are no longer listed as figures.</li>
+          <li>Reference list as BibTeX: articles printed with the year after the authors get their author, title, journal, volume and pages as fields, also without the internet. DOIs broken by a line end or a comma are read whole.</li>
+          <li>Reference lists with the year at the end (Nature, Science, AIP, Elsevier's numbered lists) are read into BibTeX fields too: in 60 papers, 2826 of 3629 entries now have author, title or journal as fields, 2114 before.</li>
+          <li>Signs in publishers' symbol fonts are read as printed: "5 μm" was "5 lm" in about one paper in ten, "−0.0041" was "20.0041" in some, and ±, °, ∼, × and Greek letters were lost or became other characters. This goes for copying, searching, exports and measured values.</li>
+          <li>Earth and Planetary Science Letters and other Elsevier papers of 2000 to 2004 read "∼100 μm" and "≤1%" as printed ("V100 Wm" and "91%" before), with their "fi" and "ff"; so do Nature papers with "°C" ("8C" before). Brackets, ticks and bullets of slides and OpenOffice formulas are read too.</li>
+          <li>Accents that a paper draws as signs of their own join their letters: "Stöffler", "Mössbauer" and "magnesiowüstite" were "Sto¨ffler", "M¨ossbauer" and "magnesiowu¨stite" in one paper in four. Search finds such names with or without the accent.</li>
+          <li>Search finds "-0.15", "µm" and "don't" also where the paper prints a true minus, the other µ or a curly apostrophe, and words broken at a line end ("ringwood-" / "ite"). The list of results, the marks on the page and a folder's search now match the same way, and the Library too finds names with or without the accent.</li>
+          <li>Maths letters ("𝑇", "𝜇") are read as plain ones, so they are found by typing T or µ.</li>
+          <li>"∼", "≡", "∝" and other signs show in search results, comments and lists instead of an empty box.</li>
+          <li>Pages whose visible part is smaller than their paper keep their shape: they were drawn stretched, by up to 9%, in about one paper in twenty.</li>
+          <li>Papers whose crop box is larger than the paper (many of Elsevier's from 2000 to 2004): search marks, highlights, redaction marks and measured points sit where you put them. They were up to 4% of the page's height off, so a mark could land on the next line, and upright lengths came out up to 4% too long.</li>
+          <li>Library: papers indexed by an earlier version are read once more, so that these corrections reach its search too.</li>
+          <li>Tables: SiO2 and other formulas stay in one cell, negative numbers are numbers in Excel, and running text, reference lists, equations and the numbers along a plot are no longer exported as tables.</li>
+          <li>Export figures: a sentence that starts with "Fig. 6." is no longer listed as a caption, and figures numbered by chapter keep their whole number ("Figure 15.6").</li>
+          <li>Numbered reference lists in scans are read whole when a bracket was misread ("(5]").</li>
+          <li>Papers saved from Wiley's web reader, whose pages are pictures with only a "Downloaded from" stamp as text, are seen as needing OCR. (Glyphbind took the stamp for the page's text and skipped them.)</li>
+          <li>The OCR panel no longer slows Glyphbind down with long papers. (It looked at every page again for every frame: over a second each with 60 pages.)</li>
+          <li>Rename from the title finds the title more often: right for 402 of 415 papers tried, 320 before. Journal names, "doi:…" and enlarged first letters are no longer taken for it, and formulas keep their digits (MgSiO3).</li>
+          <li>Small digits stay on their line when text is copied, searched or exported: "KAlSi3O8" was split over two lines in many papers. Powers keep their value ("10⁻⁶", not "10-6"), and are found by typing 10-6 too.</li>
+          <li>Tables beside a column of text, or with a note under them, are exported whole more often, instead of in pieces. (In 370 papers, 225 tables were in pieces, 404 before.)</li>
+          <li>Text that a cropped figure hides is no longer read. Some papers' figures bring along the rest of the page they were cut from, unseen: whole paragraphs were copied, searched and exported with hidden text mixed in. (8 of 497 papers.) Redaction still finds and removes such hidden text.</li>
+          <li>Tables: chart labels, book indexes, numbered equations and bulleted lists are no longer exported as tables; rows joined by a tall brace stay apart; tables with sums printed between their rows are found; and the same paper always gives the same file.</li>
+          <li>Tables: columns of numbers set close together are separate cells ("5.48 (1.43) 32.5" was one), and program listings are no longer exported as tables.</li>
+          <li>Export figures: the numbers, titles and panel letters around a picture are exported with it. Many graphs came without their axes. What is cropped away from a picture no longer counts, so its figure isn't exported with the paragraph above it.</li>
+          <li>Export to Word: tables become Word tables, and figures come as pictures above their captions; both were lost or turned into loose lines before. Section names (Introduction, Results, References…) and numbered heads (2.1 Samples) are headings; text in large print no longer is. The text runs on from column to column and page to page, without the page numbers and repeated headers and footers.</li>
+          <li>Export figures: takes about a third less time, as each page is drawn once and several at a time. The journal's running head is no longer part of a figure at the top of a page, figures on scanned pages end before their caption, and wide ones are no longer cut to the width of a short caption.</li>
+          <li>Discard hidden pictures leaves a picture that shows through or beside the one over it (cropped, see-through or rotated).</li>
+          <li>Text typed or rewritten in a standard font keeps minus signs, µ and powers ("10^-6") instead of "?".</li>
+          <li>Android: the tool sheet can be pulled up by its handle, and opens tall enough to show the whole Recognize text button.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.3.16</h3><time datetime="2026-12-22">22 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.16">Downloads for 0.3.16</a></header>
         <ul>
           <li>OCR of Russian, Ukrainian, Greek, Hindi, Bengali, Arabic, Persian and Korean needs nothing installed or downloaded any more: Tesseract and these languages come with Glyphbind, on every system, now including Android.</li>
           <li>Hindi OCR reads the digit 1. (Tesseract's Hindi file leaves it out: 1911 became 9.) Korean OCR reads whole pages, and its words can be searched. (Tesseract took pages for vertical writing and put a space after every syllable.)</li>

@@ -58,7 +58,7 @@ made: [packaging/README.md](packaging/README.md).
 | **Forms and signatures** | Fill and create fields (text, check box, radio, list, date, image, QR barcode), number / percent / date formats, calculations and calculation order (Acrobat-compatible), XFDF; drawn signatures; certificate signatures (PKCS#7, co-signing, RFC 3161 timestamps, trust list, revocation via OCSP and CRL) |
 | **Protect** | AES-256 passwords and permissions, true redaction (text and images are removed), remove hidden content |
 | **Scan and OCR** | Scanner (WIA), straighten and clean scans, built-in OCR (PP-OCRv6, offline; Latin scripts, Greek letters, Chinese, Japanese; Russian, Hindi, Arabic and others by the bundled Tesseract) |
-| **Export** | Word, Excel, PowerPoint, HTML, RTF, text, images; tables to Excel/CSV; highlights and notes to Markdown/Word; figures with captions |
+| **Export** | Word (with headings, tables and figures), Excel, PowerPoint, HTML, RTF, text, images; tables to Excel/CSV; highlights and notes to Markdown/Word; figures with captions |
 | **Create** | From images, scanner, Office files (through Microsoft Office) and web pages (through Edge/Chrome) |
 | **Standards and print** | PDF/A-2b, PDF/X-4, PDF/E-1, embed missing fonts, CMYK conversion through ICC press profiles, grayscale, ink separations and coverage, Fast Web View (linearization) |
 | **Accessibility** | Auto-tagging (headings, paragraphs, lists, tables, figures), alt text, checks |

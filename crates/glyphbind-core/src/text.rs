@@ -63,6 +63,9 @@ pub struct Glyph {
     pub space_after: bool,
     /// Drawn in no colour (text mode 3): the hidden text layer over a scan.
     pub invisible: bool,
+    /// Lies outside the frame of the figure it belongs to: a figure cut out of a whole page often
+    /// brings the rest of that page along, unseen.
+    pub cropped: bool,
 }
 
 impl Glyph {
@@ -157,11 +160,18 @@ pub(crate) fn glyph_name_to_text(name: &[u8]) -> Option<String> {
         "parenleft" => "(", "parenright" => ")", "bracketleft" => "[", "bracketright" => "]", "braceleft" => "{", "braceright" => "}", "slash" => "/", "backslash" => "\\",
         "percent" => "%", "ampersand" => "&", "asterisk" => "*", "plus" => "+", "equal" => "=", "less" => "<", "greater" => ">", "at" => "@", "numbersign" => "#", "dollar" => "$",
         "bullet" => "•", "periodcentered" | "middot" => "·", "ellipsis" => "…", "degree" => "°", "plusminus" => "±", "multiply" => "×", "divide" => "÷", "mu" | "micro" => "µ",
+        "similar" => "∼", "simequal" => "≃", "openbullet" => "◦", "circleplus" => "⊕", "lessmuch" => "≪", "greatermuch" => "≫", "asteriskmath" => "∗", "square" => "□", "vextendsingle" | "bar" => "|",
+        "greaterorequalslant" => "≥", "lessorequalslant" => "≤", "integraldisplay" | "integraltext" => "∫", "summationdisplay" | "summationtext" => "∑", "epsilon1" => "ε", "Gamma1" => "Γ", "Delta1" => "Δ", "Theta1" => "Θ", "Lambda1" => "Λ", "Xi1" => "Ξ", "Pi1" => "Π", "Sigma1" => "Σ", "Phi1" => "Φ", "Psi1" => "Ψ", "Omega1" => "Ω", "lessorsimilar" => "≲", "greaterorsimilar" => "≳", "triangleleftsld" => "◀", "trianglerightsld" => "▶", "star" => "⋆", "theta1" => "ϑ", "phi1" => "ϕ",
+        "copyrightserif" | "circlecopyrt" => "©", "dieresis" => "¨", "acute" => "´", "grave" => "`", "cedilla" => "¸", "ring" => "˚", "caron" => "ˇ", "macron" => "¯",
+        "parenleftbig" | "parenleftBig" | "parenleftbigg" | "parenleftBigg" => "(", "parenrightbig" | "parenrightBig" | "parenrightbigg" | "parenrightBigg" => ")", "bracketleftbig" | "bracketleftBig" | "bracketleftbigg" | "bracketleftBigg" => "[",
+        "bracketrightbig" | "bracketrightBig" | "bracketrightbigg" | "bracketrightBigg" => "]", "braceleftbig" | "braceleftBig" | "braceleftbigg" | "braceleftBigg" => "{", "bracerightbig" | "bracerightBig" | "bracerightbigg" | "bracerightBigg" => "}",
         "approxequal" => "≈", "lessequal" => "≤", "greaterequal" => "≥", "notequal" => "≠", "infinity" => "∞", "arrowright" => "→", "arrowleft" => "←", "dagger" => "†", "daggerdbl" => "‡",
         "section" => "§", "paragraph" => "¶", "copyright" => "©", "registered" => "®", "trademark" => "™", "angstrom" | "Aring" => "Å", "aring" => "å", "germandbls" => "ß",
         "alpha" => "α", "beta" => "β", "gamma" => "γ", "delta" => "δ", "epsilon" => "ε", "zeta" => "ζ", "eta" => "η", "theta" => "θ", "iota" => "ι", "kappa" => "κ", "lambda" => "λ",
         "nu" => "ν", "xi" => "ξ", "omicron" => "ο", "pi" => "π", "rho" => "ρ", "sigma" => "σ", "tau" => "τ", "upsilon" => "υ", "phi" => "φ", "chi" => "χ", "psi" => "ψ", "omega" => "ω",
         "Alpha" => "Α", "Beta" => "Β", "Gamma" => "Γ", "Delta" => "Δ", "Theta" => "Θ", "Lambda" => "Λ", "Pi" => "Π", "Sigma" => "Σ", "Phi" => "Φ", "Psi" => "Ψ", "Omega" => "Ω",
+        "cent" => "¢", "sterling" => "£", "yen" => "¥", "currency" => "¤", "asciicircum" => "^", "asciitilde" => "~", "guillemotleft" => "«", "guillemotright" => "»", "guilsinglleft" => "‹", "guilsinglright" => "›",
+        "fraction" => "⁄", "exclamdown" => "¡", "questiondown" => "¿", "ordfeminine" => "ª",
         _ => return None,
     };
     Some(s.to_string())
@@ -276,6 +286,11 @@ struct Font<'a> {
     /// lopdf gave up on the /Differences (one glyph name it does not know is enough) and
     /// answered with StandardEncoding: the names are read here instead.
     differences_lost: bool,
+    /// What the codes of publishers' symbol fonts stand for, and of fonts that name their
+    /// glyphs by number; empty for other fonts.
+    symbols: HashMap<u8, String>,
+    /// What the font's private codes stand for: those of Symbol, Wingdings and OpenSymbol differ.
+    private: fn(char) -> Option<char>,
 }
 
 impl Font<'_> {
@@ -286,14 +301,25 @@ impl Font<'_> {
     /// The text of a character code, with joined letters taken apart ("ﬁ" is read as "fi"), so
     /// that searching, copying and redacting "significant" works however the paper was set.
     fn decode(&self, bytes: &[u8]) -> String {
-        spread_ligatures(self.decode_as_written(bytes))
+        let s = spread_ligatures(self.decode_as_written(bytes));
+        if !s.contains(|c| ('\u{e000}'..='\u{f8ff}').contains(&c)) {
+            return s;
+        }
+        s.chars().map(|c| (self.private)(c).unwrap_or(c)).collect()
     }
 
     fn decode_as_written(&self, bytes: &[u8]) -> String {
         let blank = |s: &str| s.is_empty() || s.chars().all(|c| c.is_control() || c == '\u{fffd}');
         // The font's own ToUnicode map comes first (ISO 32000-2, 9.10.2).
-        if let Some(s) = self.unicode.get(bytes.iter().fold(0u32, |c, b| (c << 8) | *b as u32)).filter(|s| !blank(s)) {
+        let symbol = if self.two_byte { None } else { bytes.first().and_then(|b| Some((*b, self.symbols.get(b)?))) };
+        // (A map that only repeats the code, as "¼" for the "=" at 188, or the glyph's name, as "8"
+        // for a "°" that is named "eight", says nothing.)
+        let echo = |b: u8, s: &String| win_ansi_char(b).map(String::from).as_ref() == Some(s) || self.names.get(&b).and_then(|n| glyph_name_to_text(n)).as_ref() == Some(s);
+        if let Some(s) = self.unicode.get(bytes.iter().fold(0u32, |c, b| (c << 8) | *b as u32)).filter(|s| !blank(s) && symbol.is_none_or(|(b, _)| !echo(b, s) && !matches!(s.as_str(), "¼" | "½" | "¾" | "ð" | "Þ" | "þ"))) {
             return s;
+        }
+        if let Some((_, s)) = symbol {
+            return s.clone();
         }
         if self.differences_lost {
             if let Some(s) = bytes.first().and_then(|b| self.names.get(b)).and_then(|n| glyph_name_to_text(n)) {
@@ -417,7 +443,35 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
         }
     }
     let differences_lost = !names.is_empty() && matches!(encoding, Some(Encoding::OneByteEncoding(_)));
-    let mut font = Font { two_byte, widths, default_width, scale, encoding, id: None, names, unicode, differences_lost };
+    let mut symbols = HashMap::new();
+    let base = String::from_utf8_lossy(dict.get(b"BaseFont").and_then(Object::as_name).unwrap_or(b"")).into_owned();
+    let base = base.split_once('+').map_or(base.as_str(), |b| b.1);
+    let lower = base.to_ascii_lowercase();
+    let private: fn(char) -> Option<char> = if matches!(lower.as_str(), "wingdings" | "wingdings-regular") {
+        wingding
+    } else if lower.contains("opensymbol") || lower.contains("starsymbol") {
+        open_symbol
+    } else if lower.contains("dings") || lower.contains("awesome") {
+        |_| None
+    } else {
+        private_symbol
+    };
+    if !two_byte && subtype != b"Type3" {
+        for code in 0..=255u8 {
+            // Glyphs named by number, "C101", are that character wherever a subset has put them.
+            let name = names.get(&code).and_then(|n| std::str::from_utf8(n).ok()).unwrap_or("");
+            let number = |c: char| name.strip_prefix(c).filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())).and_then(|d| d.parse::<u16>().ok());
+            let named = number('C').filter(|n| *n < 256);
+            let text = number('H').and_then(math_pi_symbol).map(String::from).or_else(|| symbol_font_char(base, code, name)).or_else(|| {
+                    let n = named? as u8;
+                    if n.is_ascii_graphic() || n == b' ' { Some((n as char).to_string()) } else { encoding.as_ref().and_then(|e| e.bytes_to_string(&[n]).ok()).filter(|s| !s.is_empty() && !s.contains(char::is_control)).or_else(|| win_ansi_char(n).map(String::from)) }
+            });
+            if let Some(t) = text {
+                symbols.insert(code, t);
+            }
+        }
+    }
+    let mut font = Font { two_byte, widths, default_width, scale, encoding, id: None, names, unicode, differences_lost, symbols, private };
     if !two_byte && font.widths.is_empty() {
         // The standard fonts may come without /Widths.
         let base = dict.get(b"BaseFont").and_then(Object::as_name).unwrap_or(b"");
@@ -426,6 +480,216 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
         }
     }
     font
+}
+
+/// Greek letters where the Greek alphabet follows the Latin keys (a, b, c → α, β, γ).
+fn greek_in_order(n: u8) -> Option<char> {
+    const SMALL: &str = "αβγδεζηθικλμνξοπρστυφχψω";
+    const LARGE: &str = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ";
+    match n {
+        b'a'..=b'x' => SMALL.chars().nth((n - b'a') as usize),
+        b'A'..=b'X' => LARGE.chars().nth((n - b'A') as usize),
+        _ => None,
+    }
+}
+
+/// Adobe's Symbol encoding, but for the codes Word uses as in Latin fonts (µ at 181, × at 215).
+fn adobe_symbol(n: u8) -> Option<char> {
+    const SMALL: &str = "αβχδεφγηιϕκλμνοπθρστυϖωξψζ";
+    const LARGE: &str = "ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ";
+    Some(match n {
+        b'a'..=b'z' => return SMALL.chars().nth((n - b'a') as usize),
+        b'A'..=b'Z' => return LARGE.chars().nth((n - b'A') as usize),
+        45 => '−', 64 => '≅', 94 => '⊥', 126 => '∼', 162 => '′', 163 => '≤', 165 => '∞', 171 => '↔', 172 => '←', 173 => '↑', 174 => '→', 175 => '↓', 176 => '°', 177 => '±', 178 => '″', 179 => '≥', 180 => '×',
+        182 => '∂', 183 => '•', 184 => '÷', 185 => '≠', 186 => '≡', 187 => '≈', 188 => '…', 198 => '∅', 209 => '∇', 210 => '®', 211 => '©', 212 => '™', 213 => '∏', 214 => '√', 228 => '™', 229 => '∑', 242 => '∫',
+        34 => '∀', 36 => '∃', 39 => '∋', 42 => '∗', 92 => '∴', 161 => 'ϒ', 164 => '⁄', 166 => 'ƒ', 167 => '♣', 168 => '♦', 169 => '♥', 170 => '♠', 191 => '↵', 192 => 'ℵ', 193 => 'ℑ', 194 => 'ℜ', 195 => '℘', 196 => '⊗', 197 => '⊕',
+        199 => '∩', 200 => '∪', 201 => '⊃', 202 => '⊇', 203 => '⊄', 204 => '⊂', 205 => '⊆', 206 => '∈', 207 => '∉', 208 => '∠', 216 => '¬', 217 => '∧', 218 => '∨', 219 => '⇔', 220 => '⇐', 221 => '⇑', 222 => '⇒', 223 => '⇓', 224 => '◊',
+        225 => '⟨', 241 => '⟩', 243 => '⌠', 245 => '⌡',
+        _ => return None,
+    })
+}
+
+/// What a code stands for in the symbol fonts of publishers' typesetting systems. Their files
+/// carry no character map, or a wrong one, so minus signs, "±", "°" and Greek letters were lost
+/// or read as other characters ("20.004" for "−0.004", "5 lm" for "5 μm"). Read off the printed
+/// glyphs of many papers.
+fn symbol_font_char(font: &str, code: u8, name: &str) -> Option<String> {
+    // The number of the glyph: from its name where it has one, since subsets renumber codes.
+    let by_name = match name {
+        "eth" => Some(240), "thorn" => Some(254), "Thorn" => Some(222), "onequarter" => Some(188), "onehalf" => Some(189), "threequarters" => Some(190), "Euro" => Some(128),
+        "exclamdown" => Some(161), "cent" => Some(162), "sterling" => Some(163), "fraction" => Some(164), "yen" => Some(165), "currency" => Some(168), "guillemotleft" => Some(171), "guilsinglleft" => Some(172), "daggerdbl" => Some(179), "asciicircum" => Some(94),
+        "quoteright" => Some(39), "quoteleft" => Some(96),
+        _ if name.starts_with("uni") => return None,
+        _ => match name.strip_prefix('C').and_then(|d| d.parse::<u8>().ok()) {
+            Some(n) => Some(n),
+            None => glyph_name_to_text(name.as_bytes()).filter(|t| t.is_ascii() && t.len() == 1).map(|t| t.as_bytes()[0]),
+        },
+    };
+    let n = match by_name {
+        Some(n) => n,
+        None if name.is_empty() || code >= 32 => code,
+        None => return None,
+    };
+    if matches!(font, "Wingdings" | "Wingdings-Regular") {
+        return char::from_u32(0xf000 + code as u32).and_then(wingding).map(String::from);
+    }
+    let has = |parts: &[&str]| parts.iter().any(|p| font.contains(p));
+    let pick = |t: &[(u8, &str)]| t.iter().find(|e| e.0 == n).map(|e| e.1.to_string());
+    if matches!(font, "AdvPSMP10" | "AdvPSMP11" | "AdvPSMP12" | "AdvPSMP13") {
+        return greek_in_order(n).map(String::from).or_else(|| pick(&[(47, "ϕ")]));
+    }
+    if matches!(font, "AdvPSSym" | "AdvPS_SSYR" | "AdvPS_SSYI" | "Advsymbol" | "AdvPS462D00" | "AdvP3EAA99" | "AdvPS3F4C13" | "AdvP43A417" | "AdvPS4721B4" | "AdvM-TG1" | "AdvM-TG1I") || (font.starts_with("Symbol") && by_name.is_none()) {
+        return adobe_symbol(n).map(String::from);
+    }
+    // TeX's symbols, with the usual signs also at the places of "( ) + = [ ]" in other fonts.
+    if has(&["AdvP4C4E74", "AdvP4C4E3A", "AdvMT_SY", "AdvMacMthSyN", "AdvMathSymb", "MathsSymbols", "Maths_Symbols", "Texmath", "AdvPS44447F"]) {
+        return pick(&[
+            (0, "−"), (1, "·"), (2, "×"), (3, "∗"), (6, "±"), (12, "⊙"), (14, "°"), (15, "•"), (17, "≡"), (20, "≤"), (21, "≥"), (24, "∼"), (25, "≈"), (28, "≪"), (29, "≫"), (33, "→"), (36, "↔"), (47, "∝"), (48, "′"), (49, "∞"), (50, "∈"), (63, "⊥"),
+            (106, "|"), (107, "∥"), (112, "√"), (133, "("), (134, ")"), (135, "+"), (136, "="), (137, "["), (138, "]"), (188, "="), (189, "["), (190, "]"), (222, ")"), (240, "("), (254, "+"),
+        ]);
+    }
+    // TeX's italic letters.
+    if has(&["AdvP4C4E51", "AdvMT_MI", "AdvMacMthIt", "AdvPS4422D0", "MathsItalic", "Maths_Italic"]) {
+        return pick(&[(58, "."), (59, ","), (60, "<"), (61, "/"), (62, ">"), (64, "∂")]).or_else(|| "αβγδεζηθικλμνξπρστυϕχ".chars().nth(n.checked_sub(11)? as usize).map(String::from));
+    }
+    // TeX's large brackets.
+    if has(&["AdvP4C4E46", "AdvMT_EX", "MathsExtension", "Maths_Extension"]) {
+        return pick(&[
+            (0, "("), (1, ")"), (2, "["), (3, "]"), (8, "{"), (9, "}"), (14, "/"), (16, "("), (17, ")"), (18, "("), (19, ")"), (20, "["), (21, "]"), (30, "/"), (32, "("), (33, ")"), (34, "["), (35, "]"), (80, "∑"), (82, "∫"), (88, "∑"), (104, "["), (105, "]"),
+            (110, "{"), (111, "}"),
+        ]);
+    }
+    match font {
+        "MathematicalPi-One" | "Universal-GreekwithMathPi" | "AdvPS7DA6" | "AdvP7DA6" | "AdvP7DED" | "AdvPS7DED" | "AdvP80675" | "AdvP414BFB" => pick(&[
+            (35, "≤"), (36, "≥"), (38, "≲"), (44, "<"), (46, ">"), (49, "+"), (50, "−"), (51, "×"), (53, "="), (54, "±"), (56, "°"), (59, "∼"), (60, "≤"), (62, "≥"), (63, "·"), (126, "∝"), (68, "Δ"), (97, "α"), (98, "β"), (100, "δ"), (103, "γ"), (109, "μ"), (117, "θ"),
+        ]),
+        "AdvPS7DB7" | "AdvP7DB7" => pick(&[(44, "∼"), (60, "≈"), (107, "⟨"), (108, "⟩")]),
+        "AdvPS7CFD" => pick(&[(33, "→"), (104, "⟨"), (105, "⟩"), (163, "×")]),
+        "AdvP4C4E59" | "AdvP4C4E5E" => pick(&[(1, "Δ"), (18, "`"), (19, "´"), (22, "¯"), (23, "˚"), (58, ":"), (59, ";"), (94, "^"), (95, "˙"), (127, "¨"), (128, "¨")]),
+        "AdvPSMP1" => pick(&[(160, "†"), (198, "·"), (213, "’"), (225, "·")]),
+        "AdvPSMP4" => pick(&[(80, "≥"), (91, ">"), (92, "<")]),
+        "AdvPSMPE2" => pick(&[(111, "∂")]),
+        "AdvPSMPE7" => pick(&[(38, "‰")]),
+        "AdvPSMPi1" => pick(&[(91, "∅")]),
+        "AdvPSMPi5" => pick(&[(133, "≠")]),
+        "AdvPSMPi6" => pick(&[(98, "◀"), (99, "▶"), (104, "□")]),
+        "AdvPSMSAM10" => pick(&[(3, "□"), (54, "≤")]),
+        "AdvPSSPS-AS" => pick(&[(38, "✉"), (41, "−")]),
+        "AdvPS_ZD" => pick(&[(41, "✉")]),
+        "AdvPS3F926E" => pick(&[(65, "□")]),
+        "AdvP0004" => pick(&[(45, "°"), (84, "±")]),
+        "AdvP80516" => pick(&[(86, "©")]),
+        "AdvTA42" => pick(&[(38, "©")]),
+        "AdvPi1" => pick(&[(42, "∼"), (52, ">"), (53, "<"), (101, "ε"), (115, "σ"), (123, "†"), (56, "°"), (68, "Δ"), (90, "η"), (97, "α"), (98, "β"), (100, "δ"), (103, "γ"), (105, "ι"), (109, "μ"), (111, "ω"), (121, "θ"), (122, "ζ")]),
+        "AdvPi2" => pick(&[(37, "‰"), (38, "□"), (83, "Σ"), (97, "α"), (103, "γ"), (107, "κ"), (110, "ν"), (114, "ρ"), (116, "τ"), (63, "→"), (68, "Δ"), (100, "δ"), (101, "ε"), (108, "λ"), (109, "μ"), (115, "σ")]),
+        "AdvPi3" => pick(&[(35, "©"), (62, "⇌")]),
+        "AdvTpi1" => pick(&[(222, "≠")]),
+        "AdvTir_symb" => pick(&[(45, "−"), (57, "×"), (61, "="), (63, "+"), (66, "≤"), (67, "≥"), (177, "±")]),
+        "AdvEls-Ent1" => pick(&[(45, "→")]),
+        "AdvEls-ent2" => pick(&[(119, "†"), (125, "◇")]),
+        "AdvEls-ent3" => pick(&[(38, "□"), (74, "○")]),
+        "AdvEls-ent4" => pick(&[(111, "<")]),
+        "AdvEls-ent5" => pick(&[(49, "°"), (99, "≫")]),
+        "AdvEls-ent8" => pick(&[(55, "±")]),
+        "AdvPS3FDD77" => pick(&[(119, "∼")]),
+        "AdvP44E6F4" => pick(&[(117, "°")]),
+        "AdvPS483E12" => pick(&[(112, "≪")]),
+        "AdvPS586B" => pick(&[(91, "≡")]),
+        "AdvPS586D" => pick(&[(77, "□")]),
+        "AdvPS697C" => pick(&[(45, "−")]),
+        "AdvPS7DC6" => pick(&[(33, "⊕")]),
+        "AdvPS44A44B" => pick(&[(101, "—")]),
+        "AdvP0023" => pick(&[(92, "—")]),
+        "AdvT001" => pick(&[(223, "©")]),
+        "AdvSPSASORT" => pick(&[(223, "¸")]),
+        _ if font.ends_with("CustomPi-No3T") => pick(&[(34, "±"), (41, ">"), (45, "<"), (59, "∼"), (61, "×"), (88, "′")]),
+        _ if font.ends_with("CustomPi-No4T") => pick(&[(41, "∗")]),
+        _ if font.ends_with("CustomPi-No5T") => pick(&[(70, "≤"), (71, "≥"), (113, "+"), (114, "/"), (115, "="), (119, "["), (120, "]"), (121, "−")]),
+        "AdvEls-ent7" => pick(&[(66, "∼"), (69, "≈")]),
+        "Universal-ChemicalPi" => pick(&[(51, "→")]),
+        "Universal-NewswithCommPi" => pick(&[(113, "©")]),
+        // Letters are where they belong; ligatures, accents and signs are not.
+        _ if font.starts_with("Advm1046") => pick(&[
+            (39, "’"), (94, "–"), (96, "‘"), (161, "ff"), (162, "fi"), (163, "fl"), (164, "ffi"), (165, "ffl"), (168, "´"), (170, "ˆ"), (171, "¨"), (172, "˜"), (176, "¸"), (179, "°"), (223, "©"), (238, "˚"), (254, "±"),
+        ]),
+        // The signs of the same papers (Elsevier, 2000 to 2004): "V100 Wm" was "∼100 μm".
+        "Advcap001" => pick(&[(67, "→")]),
+        "Advcap003" => pick(&[(69, "□"), (98, "●")]),
+        "Advcap004" => pick(&[(48, "®"), (103, "Σ")]),
+        "Advcap005" => pick(&[(54, "<"), (57, "≤"), (114, "∞"), (115, ">"), (118, "≥")]),
+        "Advcap006" => pick(&[(80, "′")]),
+        "Advcap007" => pick(&[(86, "∼"), (87, "≈"), (118, "≃"), (119, "≅")]),
+        "Advcap008" => pick(&[(85, "×")]),
+        "Advcap009" => pick(&[(51, "−")]),
+        // Symbol's small Greek letters, a to p at K to Z and q to z at a to j.
+        "Advcap010" => pick(&[(68, "∂"), (118, "Δ"), (120, "Φ")]).or_else(|| {
+            let letter = match n {
+                b'K'..=b'Z' => n - b'K' + b'a',
+                b'a'..=b'j' => n - b'a' + b'q',
+                _ => return None,
+            };
+            adobe_symbol(letter).map(String::from)
+        }),
+        "Advcap011" => pick(&[(52, "Σ"), (54, "Ω"), (77, "ß")]),
+        "Advcap012" => pick(&[(103, "≠")]),
+        "AdvPS_TIR" => pick(&[(23, "©"), (30, "°"), (31, "μ"), (127, "±"), (138, "Å"), (148, "×"), (159, "–"), (216, "é"), (228, "ä"), (244, "ô"), (246, "ö"), (252, "ü")]),
+        "AdvTimes" | "AdvTimes-b" | "AdvTimes-i" | "AdvTimes-bi" if name.starts_with('C') => pick(&[(128, "ff"), (129, "ffi"), (139, "±"), (177, "–")]),
+        _ => None,
+    }
+}
+
+/// Private codes as characters: those of the Symbol font (U+F0xx, from Word) and Adobe's for
+/// signs and the pieces of tall brackets.
+fn private_symbol(c: char) -> Option<char> {
+    const PIECES: &str = "⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪\u{f8f5}⎞⎟⎠⎤⎥⎦⎫⎬⎭";
+    Some(match c as u32 {
+        0xf6d9 | 0xf8e9 => '©',
+        // The pieces of large brackets, by their places in Symbol.
+        u @ 0xf0e6..=0xf0ef => return PIECES.chars().nth((u - 0xf0e6) as usize),
+        u @ 0xf0f6..=0xf0fe => return PIECES.chars().nth((u - 0xf0f6 + 11) as usize),
+        0xf8e8 => '®',
+        0xf8ea => '™',
+        u @ 0xf8eb..=0xf8fe => return PIECES.chars().nth((u - 0xf8eb) as usize).filter(|p| *p != c),
+        u @ 0xf020..=0xf0ff => match (u - 0xf000) as u8 {
+            0xb5 => 'µ',
+            0xd7 => '⋅',
+            n => return adobe_symbol(n).or_else(|| n.is_ascii().then_some(n as char)).filter(|c| !c.is_control()),
+        },
+        _ => return None,
+    })
+}
+
+/// The signs of Wingdings that texts use: bullets, boxes, ticks and arrows.
+fn wingding(c: char) -> Option<char> {
+    Some(match (c as u32).checked_sub(0xf000)? {
+        0x28 => '☎', 0x2a => '✉', 0x46 => '☞', 0x4a => '☺', 0x4c => '☹', 0x6c => '●', 0x6d => '❍', 0x6e => '■', 0x6f | 0xa8 => '□', 0x71 => '❑', 0x72 => '❒', 0x75 => '◆', 0x76 => '❖', 0x77 => '⬥', 0x9e => '·', 0x9f => '•', 0xa1 => '○',
+        0xa7 => '▪', 0xab => '★', 0xd8 => '➢', 0xdf | 0xe7 => '←', 0xe0 | 0xe8 => '→', 0xe1 | 0xe9 => '↑', 0xe2 | 0xea => '↓', 0xef => '⇦', 0xf0 => '⇨', 0xfb => '✗', 0xfc => '✓', 0xfd => '☒', 0xfe => '☑',
+        _ => return None,
+    })
+}
+
+/// The private codes of OpenOffice's formulas.
+fn open_symbol(c: char) -> Option<char> {
+    Some(match c as u32 {
+        0xe083 => '+',
+        0xe08d => '√',
+        0xe09e => '(',
+        0xe09f => ')',
+        u @ 0xe0ac..=0xe0b6 => return "ΓΔΘΛΞΠΣΥΦΨΩ".chars().nth((u - 0xe0ac) as usize),
+        u @ 0xe0b7..=0xe0ce => return "αβγδϵζηθικλμνξοπρστυϕχψω".chars().nth((u - 0xe0b7) as usize),
+        _ => return None,
+    })
+}
+
+/// The glyphs that Mathematical Pi, Universal Pi and their copies name by number.
+fn math_pi_symbol(h: u16) -> Option<&'static str> {
+    const GREEK: [&str; 18] = ["α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "ι", "κ", "λ", "μ", "ν", "ξ", "ο", "π", "ρ", "σ"];
+    Some(match h {
+        9251..=9268 => GREEK[(h - 9251) as usize],
+        9004 => "Δ", 9018 => "Σ", 9275 => "ω", 6126 => "¯", 11001 => "+", 11002 => "−", 11003 => "×", 11005 | 11549 => "=", 11006 | 11506 => "±", 11011 => "∼", 11015 => "≈", 11021 => "<", 11022 => ">",
+        11032 => "′", 11034 => "°", 11349 => "≤", 11350 => "≥", 11351 => "≲", 11407 => "≳", 11509 => "∂", 14060 => "_", 17015 => "©", 18528 => "•", 20841 => "|", 20862 => "/", 20857 | 20881 => "√", 5105 => "ℰ", 5112 => "ℒ", 9277 => "ϑ", 9278 => "ϕ", 11061 => "≅", 11545 => "+", 17005 => "△", 17009 => "▲", 17033 => "●", 17034 => "○", 17039 => "■", 17040 => "□", 20873 => "(", 20874 => ")",
+        _ => return None,
+    })
 }
 
 /// The glyph names an embedded Type 1 or CFF font gives its codes itself, when the PDF names no
@@ -462,6 +726,10 @@ struct TextState {
     font: Vec<u8>,
     /// Text rendering mode.
     mode: i64,
+    /// What is drawn shows only inside this box. (Rectangular clips; others are not followed.)
+    clip: Option<[f64; 4]>,
+    /// Drawn as it is: no transparency, blending or clip that is not followed.
+    solid: bool,
 }
 
 /// What to remove while walking: glyphs and images touching any of these rects.
@@ -476,6 +744,11 @@ struct Redact<'r> {
 
 fn intersects(a: &[f64; 4], b: &[f64; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// The part of `b` inside the clip `a`. (Nothing of it: an empty box.)
+fn within(a: Option<[f64; 4]>, b: [f64; 4]) -> [f64; 4] {
+    a.map_or(b, |a| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])])
 }
 
 /// Whether a mark takes out a glyph drawn with matrix `m`: it touches it, and not only by the
@@ -549,6 +822,10 @@ struct Walker<'a, 'r> {
     originals: Vec<ObjectId>,
     /// Current page-level operator index.
     top: usize,
+    /// The clip a form is drawn in.
+    clip: Option<[f64; 4]>,
+    /// Drawn as it is: no transparency, blending or clip that is not followed.
+    solid: bool,
 }
 
 /// An image drawn on a page.
@@ -559,6 +836,11 @@ pub struct PlacedImage {
     pub id: Option<ObjectId>,
     /// Axis-aligned box on the page (user space).
     pub bbox: [f64; 4],
+    /// The part of the box that is not cropped away.
+    pub shown: [f64; 4],
+    /// Fills that part whole, whatever lies under it: upright, not see-through or blended, and
+    /// not in a clip of another shape. (Its own mask is not looked at.)
+    pub solid: bool,
     /// The transformation that maps the image's unit square onto the page.
     pub ctm: [f64; 6],
     /// Index of its `Do` in the page's own content; None inside a form XObject
@@ -599,10 +881,12 @@ impl<'a> Walker<'a, '_> {
     /// Walks `ops`, collecting glyphs; returns the ops with redacted glyphs/images removed.
     fn run(&mut self, ops: Vec<Operation>, res: &'a Dictionary, ctm: Mat, depth: usize) -> Vec<Operation> {
         let mut fonts: HashMap<Vec<u8>, Font<'a>> = HashMap::new();
-        let mut st = TextState { ctm, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, size: 0.0, font: vec![], mode: 0 };
+        let mut st = TextState { ctm, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, size: 0.0, font: vec![], mode: 0, clip: self.clip, solid: self.solid };
         let mut stack: Vec<TextState> = Vec::new();
         let (mut tm, mut tlm) = (IDENTITY, IDENTITY);
         let mut out = Vec::with_capacity(ops.len());
+        // The path being made, if it is one rectangle, and whether it is to clip.
+        let (mut path, mut points, mut clips) = (None, 0, false);
         // Open marked content: its "actual text" and where its glyphs start.
         let mut marked: Vec<(Option<String>, usize)> = Vec::new();
 
@@ -612,6 +896,28 @@ impl<'a> Walker<'a, '_> {
             }
             let a = &op.operands;
             match op.operator.as_str() {
+                "re" if a.len() == 4 => {
+                    let [x, y, w, h] = [0, 1, 2, 3].map(|i| num(&a[i]));
+                    path = Some(bbox_of(&[(x, y), (x + w, y), (x + w, y + h), (x, y + h)].map(|(x, y)| apply(&st.ctm, x, y))));
+                    points += 1;
+                }
+                "m" | "l" | "c" | "v" | "y" => points += 2,
+                "W" | "W*" => clips = true,
+                "n" | "f" | "F" | "f*" | "S" | "s" | "B" | "B*" | "b" | "b*" => {
+                    match (path, points, clips) {
+                        (Some(p), 1, true) => st.clip = Some(within(st.clip, p)),
+                        (_, _, true) => st.solid = false,
+                        _ => {}
+                    }
+                    (path, points, clips) = (None, 0, false);
+                }
+                "gs" if !a.is_empty() => {
+                    let state = a[0].as_name().ok().and_then(|n| resolve_dict(self.doc, res, b"ExtGState", n)).and_then(|o| o.as_dict().ok());
+                    let plain = |k: &[u8], name: &[u8]| state.and_then(|d| d.get(k).ok()).map(|o| deref(self.doc, o)).is_none_or(|o| o.as_name().is_ok_and(|n| n == name));
+                    let alpha = state.and_then(|d| d.get(b"ca").ok()).map_or(1.0, |o| num(deref(self.doc, o)));
+                    // (Once see-through, taken for so until the "Q".)
+                    st.solid &= alpha >= 1.0 && plain(b"BM", b"Normal") && plain(b"SMask", b"None");
+                }
                 "BMC" => marked.push((None, 0)),
                 "BDC" => marked.push((a.get(1).and_then(|o| actual_text(self.doc, res, o)), self.glyphs.len())),
                 "EMC" => {
@@ -706,7 +1012,15 @@ impl<'a> Walker<'a, '_> {
                                 if let Ok(c) = crate::content::decode(&data) {
                                     let before = self.removed();
                                     let outer = std::mem::take(&mut self.changed);
-                                    let new_ops = self.run(c.operations, inner_res, mul(&m, &st.ctm), depth + 1);
+                                    let m = mul(&m, &st.ctm);
+                                    let frame = xs.dict.get(b"BBox").ok().and_then(|o| deref(self.doc, o).as_array().ok()).filter(|v| v.len() == 4).map(|v| {
+                                        let [a, b, c, d] = [0, 1, 2, 3].map(|i| num(deref(self.doc, &v[i])));
+                                        bbox_of(&[(a, b), (c, b), (c, d), (a, d)].map(|(x, y)| apply(&m, x, y)))
+                                    });
+                                    let clip = frame.map(|f| within(st.clip, f)).or(st.clip);
+                                    let around = (std::mem::replace(&mut self.clip, clip), std::mem::replace(&mut self.solid, st.solid));
+                                    let new_ops = self.run(c.operations, inner_res, m, depth + 1);
+                                    (self.clip, self.solid) = around;
                                     let inner = std::mem::replace(&mut self.changed, outer);
                                     if self.removed() != before {
                                         self.originals.extend(xobject_id(self.doc, res, &name));
@@ -727,6 +1041,8 @@ impl<'a> Walker<'a, '_> {
                                     name: name.clone(),
                                     id,
                                     bbox: bb,
+                                    shown: within(st.clip, bb),
+                                    solid: st.solid && (st.ctm[1].abs() + st.ctm[2].abs() < 1e-3 || st.ctm[0].abs() + st.ctm[3].abs() < 1e-3),
                                     ctm: st.ctm,
                                     op_index: (depth == 0).then_some(idx),
                                     width: dim(b"Width"),
@@ -832,7 +1148,9 @@ impl<'a> Walker<'a, '_> {
                             kept.extend_from_slice(code_bytes);
                             let len = (trm[0] * trm[0] + trm[1] * trm[1]).sqrt().max(1e-9);
                             let dir = if fs * st.th < 0.0 { (-trm[0] / len, -trm[1] / len) } else { (trm[0] / len, trm[1] / len) };
-                            self.glyphs.push(Glyph { text, bbox: bb, size: scale, dir, op: self.top, font: font.and_then(|f| f.id), code: code_bytes.to_vec(), width: w0, space_before: false, space_after: false, invisible: st.mode == 3 });
+                            // (Letters that the frame's edge runs through count as seen.)
+                            let cropped = st.clip.is_some_and(|c| !intersects(&c, &bb));
+                            self.glyphs.push(Glyph { text, bbox: bb, size: scale, dir, op: self.top, font: font.and_then(|f| f.id), code: code_bytes.to_vec(), width: w0, space_before: false, space_after: false, invisible: st.mode == 3, cropped });
                         }
                         *tm = mul(&[1.0, 0.0, 0.0, 1.0, tx, 0.0], tm);
                     }
@@ -880,7 +1198,7 @@ fn page_ops(doc: &Document, id: ObjectId) -> Result<(Vec<Operation>, Dictionary)
 pub fn page_images(doc: &Document, page: u32) -> Result<Vec<PlacedImage>> {
     let id = page_id(doc, page)?;
     let (ops, res) = page_ops(doc, id)?;
-    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0 };
+    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0, clip: None, solid: true };
     w.run(ops, &res, IDENTITY, 0);
     Ok(w.images)
 }
@@ -914,21 +1232,129 @@ pub(crate) fn mat_mul(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
     mul(a, b)
 }
 
-/// Every visible glyph on a page, in content order.
+/// Every glyph on a page that is not cropped away, in content order.
 pub fn page_glyphs(doc: &Document, page: u32) -> Result<Vec<Glyph>> {
+    Ok(glyphs_and_cropped(doc, page)?.0)
+}
+
+/// The glyphs of a page, and apart from them those in the cropped-away part of a figure: nobody
+/// sees these, but they are in the file, so a search for what to redact has to look there too.
+pub fn glyphs_and_cropped(doc: &Document, page: u32) -> Result<(Vec<Glyph>, Vec<Glyph>)> {
     let id = page_id(doc, page)?;
     let (ops, res) = page_ops(doc, id)?;
-    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0 };
+    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0, clip: None, solid: true };
     w.run(ops, &res, IDENTITY, 0);
-    let blank: Vec<bool> = w.glyphs.iter().map(|g| g.text.trim().is_empty()).collect();
-    let strings = blank.iter().filter(|b| **b).count() * 50 < blank.len() && a_string_a_word(&w.glyphs);
+    let (mut cropped, mut seen): (Vec<Glyph>, Vec<Glyph>) = w.glyphs.into_iter().partition(|g| g.cropped);
+    finish(&mut seen);
+    finish(&mut cropped);
+    Ok((seen, cropped))
+}
+
+/// Marks the spaces between glyphs, and makes maths letters and accents plain.
+fn finish(glyphs: &mut Vec<Glyph>) {
+    let blank: Vec<bool> = glyphs.iter().map(|g| g.text.trim().is_empty()).collect();
+    let strings = blank.iter().filter(|b| **b).count() * 50 < blank.len() && a_string_a_word(glyphs);
     // A space, or the end of a string that is a word, between a glyph and the next.
-    let parted: Vec<bool> = (1..blank.len()).map(|i| blank[i - 1] || blank[i] || (strings && w.glyphs[i].op != w.glyphs[i - 1].op)).collect();
-    for (i, g) in w.glyphs.iter_mut().enumerate() {
+    let parted: Vec<bool> = (1..blank.len()).map(|i| blank[i - 1] || blank[i] || (strings && glyphs[i].op != glyphs[i - 1].op)).collect();
+    for (i, g) in glyphs.iter_mut().enumerate() {
         g.space_before = i > 0 && parted[i - 1];
         g.space_after = parted.get(i).copied().unwrap_or(false);
     }
-    Ok(w.glyphs)
+    for g in glyphs.iter_mut() {
+        if g.text.chars().any(|c| plain_letter(c) != c) {
+            g.text = g.text.chars().map(plain_letter).collect();
+            g.font = None; // its code is the maths letter's
+        }
+    }
+    join_accents(glyphs);
+}
+
+/// The accents drawn as signs of their own, the letters they go with and the two as one.
+const ACCENTS: [(char, &str, &str); 12] = [
+    ('¨', "aeiouyAEIOUı", "äëïöüÿÄËÏÖÜï"),
+    ('´', "aeiouycnszlrgAEIOUYCNSZı", "áéíóúýćńśźĺŕǵÁÉÍÓÚÝĆŃŚŹí"),
+    ('`', "aeiouAEIOUı", "àèìòùÀÈÌÒÙì"),
+    ('ˆ', "aeiouwyAEIOUı", "âêîôûŵŷÂÊÎÔÛî"),
+    ('˜', "anoiuANO", "ãñõĩũÃÑÕ"),
+    ('˚', "auAU", "åůÅŮ"),
+    ('¸', "csteCST", "çşţȩÇŞŢ"),
+    ('ˇ', "cszrenSCZRENDTg", "čšžřěňŠČŽŘĚŇĎŤǧ"),
+    ('˘', "gaueoiGAı", "ğăŭĕŏĭĞĂĭ"),
+    ('¯', "aeiouAEOUı", "āēīōūĀĒŌŪī"),
+    ('˙', "zgecZIGE", "żġėċŻİĠĖ"),
+    ('˝', "ouOU", "őűŐŰ"),
+];
+
+/// The letter or digit that a sign of Unicode's maths alphabets stands for ("𝑇" is T, "𝜇" is μ):
+/// what people type, search and expect in a table. Other characters as they are.
+fn plain_letter(c: char) -> char {
+    let n = c as u32;
+    let at = |base: u8, k: u32| (base + k as u8) as char;
+    match n {
+        0x210E => 'h', // the gap in the italic alphabet
+        0x1D400..=0x1D6A3 => match (n - 0x1D400) % 52 {
+            k @ 0..=25 => at(b'A', k),
+            k => at(b'a', k - 26),
+        },
+        0x1D6A8..=0x1D7C9 => "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΘΣΤΥΦΧΨΩ∇αβγδεζηθικλμνξοπρςστυφχψω∂εθκφρπ".chars().nth((n as usize - 0x1D6A8) % 58).unwrap_or(c),
+        0x1D7CE..=0x1D7FF => at(b'0', (n - 0x1D7CE) % 10),
+        _ => c,
+    }
+}
+
+/// Joins the accents that many publishers' files draw over a letter as a sign of its own:
+/// "Sto¨ffler" is read, found and copied as "Stöffler". The accent stays in the list, without
+/// text. A ring over nothing is a degree sign ("1200 ˚C").
+fn join_accents(glyphs: &mut [Glyph]) {
+    for i in 0..glyphs.len() {
+        let mut chars = glyphs[i].text.chars();
+        let (Some(mark), None) = (chars.next(), chars.next()) else { continue };
+        let Some((_, letters, joined)) = ACCENTS.iter().find(|a| a.0 == mark) else { continue };
+        // How far the middle of the letter is from that of the accent, along the line.
+        let off = |j: usize| {
+            let (a, b, d) = (glyphs[i].center(), glyphs[j].center(), glyphs[i].dir);
+            let (x, y) = (b.0 - a.0, b.1 - a.1);
+            let (along, across) = ((x * d.0 + y * d.1).abs(), (y * d.0 - x * d.1).abs());
+            (across < glyphs[i].size * 0.7).then_some(along)
+        };
+        let letter = [i.checked_sub(1), Some(i + 1)].into_iter().flatten().filter(|j| *j < glyphs.len()).filter_map(|j| Some((j, off(j)?, joined.chars().nth(letters.chars().position(|l| glyphs[j].text.chars().eq([l]))?)?)));
+        match letter.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|l| l.1 < glyphs[i].size * 0.25) {
+            Some((j, _, c)) => {
+                let (a, b) = (glyphs[i].bbox, glyphs[j].bbox);
+                // The code of the font is the bare letter's: text set anew must not use it for "ö".
+                glyphs[j].font = None;
+                glyphs[j].text = c.to_string();
+                // As wide as the two; as high as the letter, so that it stays on its line.
+                glyphs[j].bbox = if glyphs[j].dir.1.abs() < 0.5 { [a[0].min(b[0]), b[1], a[2].max(b[2]), b[3]] } else { [b[0], a[1].min(b[1]), b[2], a[3].max(b[3])] };
+                glyphs[i].text.clear();
+            }
+            None if mark == '˚' => glyphs[i].text = "°".into(),
+            None => {}
+        }
+    }
+}
+
+/// Characters that look alike are one for every search: nobody types the "−", "μ" or "’" of the
+/// print, and "Stoffler" is to find "Stöffler". Always one character for one.
+pub(crate) fn alike(c: char) -> char {
+    match c {
+        '−' | '–' | '‐' | '‑' | '⁻' => '-',
+        '⁺' => '+',
+        '¹' => '1',
+        '²' | '³' => (c as u32 as u8 - 0xB2 + b'2') as char,
+        '⁰' | '⁴'..='⁹' => (b'0' + (c as u32 - 0x2070) as u8) as char,
+        'μ' => 'µ',
+        '∼' | '˜' => '~',
+        '’' | '‘' => '\'',
+        '“' | '”' => '"',
+        c if c.is_ascii() => c,
+        c => without_accent(c),
+    }
+}
+
+/// A letter without its accent, and other characters as they are.
+fn without_accent(c: char) -> char {
+    ACCENTS.iter().find_map(|(_, letters, joined)| letters.chars().nth(joined.chars().position(|j| j == c)?)).unwrap_or(c)
 }
 
 /// Some text layers of scans have no spaces: they place every word as a string of its own. Then
@@ -1035,7 +1461,97 @@ fn bucket_lines<'g>(glyphs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
             _ => lines.push((vec![g], c)),
         }
     }
-    lines.into_iter().map(|(l, _)| in_order(l, f)).collect()
+    let mut lines: Vec<Vec<&Glyph>> = lines.into_iter().map(|(l, _)| in_order(l, f)).collect();
+    indices_to_their_lines(&mut lines, f);
+    lines
+}
+
+/// The small digits of a formula or power may lie so far below or above the middle of their line
+/// that they make a line of their own ("KAlSi O" and then "3 8"), or go with a line of the next
+/// column: each goes back to the line with a larger letter right beside it.
+fn indices_to_their_lines<'g>(lines: &mut Vec<Vec<&'g Glyph>>, f: &Frame) {
+    let mut moved = vec![false; lines.len()];
+    for i in 0..lines.len() {
+        let near = i.saturating_sub(4)..(i + 5).min(lines.len());
+        let size = |l: &[&Glyph]| l.iter().map(|g| g.size).fold(0.0, f64::max);
+        // Most lines have no letters smaller than those around them.
+        let least = lines[i].iter().map(|g| g.size).fold(f64::MAX, f64::min);
+        if !near.clone().any(|j| least < size(&lines[j]) * 0.85) {
+            continue;
+        }
+        let line = std::mem::take(&mut lines[i]);
+        let (mut left, mut a) = (Vec::new(), 0);
+        for b in 1..=line.len() {
+            if b < line.len() && f.span(line[b]).0 - f.span(line[b - 1]).1 < line[b].size * 0.3 {
+                continue;
+            }
+            let run = &line[a..b];
+            a = b;
+            let (x0, x1, y, h) = (f.span(run[0]).0, f.span(run[run.len() - 1]).1, f.key(run[0]).1, size(run));
+            // How far the run is from a larger letter that it touches; none if it lies under one.
+            let beside = |l: &[&Glyph]| {
+                // (More than twice as large is the first letter of a chapter.)
+                let large = || l.iter().filter(|g| h < g.size * 0.85 && h > g.size * 0.45 && (f.key(g).1 - y).abs() < g.size * 0.75);
+                let mid = (x0 + x1) / 2.0;
+                if large().any(|g| f.span(g).0 < mid && mid < f.span(g).1) {
+                    return None;
+                }
+                let touch = |g: &&&Glyph| (x0 - f.span(g).1).abs().min((f.span(g).0 - x1).abs()) < g.size * 0.25;
+                large().filter(touch).map(|g| (f.key(g).1 - y).abs()).min_by(f64::total_cmp)
+            };
+            let to = if run.len() > 8 { None } else { near.clone().filter(|j| *j != i).filter_map(|j| Some((j, beside(&lines[j])?))).min_by(|a, b| a.1.total_cmp(&b.1)) };
+            match to {
+                Some((j, _)) => {
+                    lines[j].extend_from_slice(run);
+                    moved[j] = true;
+                }
+                None => left.extend_from_slice(run),
+            }
+        }
+        lines[i] = left;
+    }
+    for i in (0..lines.len()).filter(|i| moved[*i]) {
+        lines[i] = in_order(std::mem::take(&mut lines[i]), f);
+    }
+    lines.retain(|l| !l.is_empty());
+}
+
+/// Which glyphs of a line are the power, or the note mark, of the number before them: smaller
+/// digits, or a sign and digits, raised after a digit. Read as plain digits they would change the
+/// value ("10³" is not 103, nor "45.2¹" 45.21).
+pub(crate) fn raised_digits(line: &[&Glyph]) -> Vec<bool> {
+    let f = Frame::of(line);
+    let digit = |g: &Glyph| g.text.ends_with(|c: char| c.is_ascii_digit());
+    let mut out = vec![false; line.len()];
+    let mut base: Option<&Glyph> = None;
+    for i in 0..line.len() {
+        let (g, before) = (line[i], i.checked_sub(1).map(|k| line[k]));
+        let raised = |g: &Glyph| base.is_some_and(|b| digit(b) && g.size < b.size * 0.85 && f.key(g).1 > f.key(b).1 + b.size * 0.12);
+        let sign = |g: &Glyph| matches!(g.text.as_str(), "-" | "−" | "–" | "+");
+        let close = before.is_some_and(|p| f.span(g).0 - f.span(p).1 < g.size * 0.3);
+        out[i] = close && raised(g) && {
+            let follows = i > 0 && (out[i - 1] || base.is_some_and(|b| std::ptr::eq(b, line[i - 1])));
+            let plain = !g.text.is_empty() && g.text.chars().all(|c| c.is_ascii_digit() || "-−–+".contains(c));
+            // A sign only with its digits: "5+" is no power.
+            follows && plain && (!sign(g) || line.get(i + 1).is_some_and(|n| digit(n) && raised(n)))
+        };
+        if !out[i] {
+            base = Some(g);
+        }
+    }
+    out
+}
+
+/// "-3" as "⁻³".
+pub(crate) fn as_raised(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '0'..='9' => "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().nth(c as usize - '0' as usize).unwrap_or(c),
+            '-' | '−' | '–' => '⁻',
+            '+' => '⁺',
+            c => c,
+        })
+        .collect()
 }
 
 fn drawn_again(a: &Glyph, b: &Glyph, f: &Frame) -> bool {
@@ -1089,13 +1605,13 @@ fn make_line(gs: &[&Glyph], f: &Frame) -> TextLine {
     let mut bbox = gs[0].bbox;
     let mut prev: Option<&Glyph> = None;
     let visible = word_gap(gs);
-    for g in gs {
+    for (g, raised) in gs.iter().zip(raised_digits(gs)) {
         if let Some(p) = prev {
             if g.starts_word(p, f.span(g).0 - f.span(p).1, visible) && !text.ends_with(' ') && !g.text.starts_with(' ') {
                 text.push(' ');
             }
         }
-        text.push_str(&g.text);
+        if raised { text.push_str(&as_raised(&g.text)) } else { text.push_str(&g.text) }
         bbox = [bbox[0].min(g.bbox[0]), bbox[1].min(g.bbox[1]), bbox[2].max(g.bbox[2]), bbox[3].max(g.bbox[3])];
         prev = Some(g);
     }
@@ -1395,7 +1911,7 @@ pub fn text_in_rect(glyphs: &[Glyph], rect: [f64; 4]) -> Vec<TextLine> {
 
 /// Boxes (one per line touched) of every case-insensitive occurrence of `query`.
 pub fn find_on_page(glyphs: &[Glyph], query: &str) -> Vec<[f64; 4]> {
-    let needle: Vec<char> = query.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    let needle: Vec<char> = query.to_lowercase().chars().filter(|c| !c.is_whitespace()).map(alike).collect();
     if needle.is_empty() {
         return vec![];
     }
@@ -1403,16 +1919,34 @@ pub fn find_on_page(glyphs: &[Glyph], query: &str) -> Vec<[f64; 4]> {
     let flat: Vec<(char, usize)> = glyphs
         .iter()
         .enumerate()
-        .flat_map(|(i, g)| g.text.to_lowercase().chars().filter(|c| !c.is_whitespace()).map(move |c| (c, i)).collect::<Vec<_>>())
+        .flat_map(|(i, g)| g.text.to_lowercase().chars().filter(|c| !c.is_whitespace()).map(|c| (alike(c), i)).collect::<Vec<_>>())
         .collect();
+    // The hyphen of a word broken at a line end ("ringwood-" / "ite") may be passed over.
+    let breaks = |k: usize| k > 0 && k + 1 < flat.len() && flat[k].0 == '-' && flat[k - 1].0.is_alphabetic() && flat[k + 1].0.is_alphabetic() && {
+        let (a, b) = (&glyphs[flat[k].1], &glyphs[flat[k + 1].1]);
+        let (x, y) = (b.center().0 - a.center().0, b.center().1 - a.center().1);
+        (y * a.dir.0 - x * a.dir.1).abs() > a.size * 0.5
+    };
+    let ends_at = |i: usize| {
+        let (mut k, mut n) = (i, 0);
+        while n < needle.len() {
+            if flat.get(k)?.0 == needle[n] {
+                n += 1;
+            } else if n == 0 || !breaks(k) {
+                return None;
+            }
+            k += 1;
+        }
+        Some(k)
+    };
     let mut out = Vec::new();
     let mut i = 0;
-    while i + needle.len() <= flat.len() {
-        if flat[i..i + needle.len()].iter().map(|p| p.0).eq(needle.iter().copied()) {
-            let (a, b) = (flat[i].1, flat[i + needle.len() - 1].1);
+    while i < flat.len() {
+        if let Some(end) = ends_at(i) {
+            let (a, b) = (flat[i].1, flat[end - 1].1);
             let hit: Vec<&Glyph> = glyphs[a..=b].iter().collect();
             out.extend(group_lines(&hit).into_iter().map(|l| l.bbox));
-            i += needle.len();
+            i = end;
         } else {
             i += 1;
         }
@@ -1458,7 +1992,7 @@ fn redact_with(doc: &mut Document, page: u32, rects: &[[f64; 4]], fill: Option<[
     let id = page_id(doc, page)?;
     let (ops, res) = page_ops(doc, id)?;
     let (new_ops, changed, glyphs, images, images_removed, originals) = {
-        let mut w = Walker { doc, glyphs: Vec::new(), redact: Some(Redact { rects, glyphs: 0, images: 0, images_removed: 0, text_only }), changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0 };
+        let mut w = Walker { doc, glyphs: Vec::new(), redact: Some(Redact { rects, glyphs: 0, images: 0, images_removed: 0, text_only }), changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0, clip: None, solid: true };
         let new_ops = w.run(ops, &res, IDENTITY, 0);
         let r = w.redact.take().unwrap();
         (new_ops, w.changed, r.glyphs, r.images, r.images_removed, w.originals)
@@ -1790,6 +2324,60 @@ mod tests {
 
     /// Joined letters and glyph names that other readers take apart.
     #[test]
+    fn accents_drawn_apart_join_their_letters() {
+        // Courier is 600 wide: the accent goes back over the letter before, or stands before it.
+        let d = page("BT /F1 10 Tf 1 0 0 1 72 700 Tm [(Sto) 600 (\\310ffler and Gr\\310) 600 (uneisen at 1200 \\312C)] TJ ET", courier());
+        let g = page_glyphs(&d, 1).unwrap();
+        let lines = reading_lines(&g);
+        assert!(lines[0].text.starts_with("Stöffler and Grüneisen at 1200 °C"), "{}", lines[0].text);
+        assert_eq!((find_on_page(&g, "Stöffler").len(), find_on_page(&g, "gruneisen").len()), (1, 1));
+        let hits = crate::inspect::search_text(&d, "stoffler", 10);
+        assert!(hits.len() == 1 && hits[0].snippet.contains("Stöffler"), "{hits:?}");
+        // The new word is not set with the code of the bare "o".
+        let mut d = d;
+        let hit = find_on_page(&g, "Stöffler")[0];
+        replace_text(&mut d, 1, hit, "Hörz").unwrap();
+        let text = page_text(&d, 1);
+        assert!(text.contains("Hörz and Grüneisen") && !text.contains('¨'), "{text}");
+    }
+
+    #[test]
+    fn small_digits_stay_with_their_line() {
+        // "KAlSi3O8 at 10⁻⁶ or 45.2¹ of 3He" (Courier: 6 a letter at 10 pt, 3.6 at 6 pt), with
+        // the lowered digits so low, and the raised so high, that they make lines of their own.
+        let at = |t: &str, x: f64, up: f64, size: f64| format!("1 0 0 1 {x} {} Tm /F1 {size} Tf ({t}) Tj ", 700.0 + up);
+        let s = [
+            at("KAlSi", 72.0, 0.0, 10.0), at("3", 102.0, -4.0, 6.0), at("O", 105.6, 0.0, 10.0), at("8", 111.6, -4.0, 6.0), at("at 10", 121.2, 0.0, 10.0), at("-6", 151.2, 5.5, 6.0),
+            at("or 45.2", 164.4, 0.0, 10.0), at("1", 206.4, 5.5, 6.0), at("of", 216.0, 0.0, 10.0), at("3", 234.0, 5.5, 6.0), at("He", 237.6, 0.0, 10.0),
+        ];
+        let d = page(&format!("BT {} ET", s.concat()), courier());
+        assert_eq!(page_text(&d, 1).trim(), "KAlSi3O8 at 10⁻⁶ or 45.2¹ of 3He");
+        let g = page_glyphs(&d, 1).unwrap();
+        assert_eq!(find_on_page(&g, "KAlSi3O8").len(), 1);
+        for q in ["10-6", "10⁻⁶"] {
+            assert_eq!(crate::inspect::search_text(&d, q, 5).len(), 1, "{q}");
+            assert_eq!(find_on_page(&g, q).len(), 1, "{q}");
+        }
+    }
+
+    #[test]
+    fn maths_letters_are_plain_letters() {
+        let plain = |s: &str| s.chars().map(plain_letter).collect::<String>();
+        assert_eq!(plain("𝑇 𝑎𝑧 𝐀𝐙 ℎ 𝜇m 𝛼𝜔 𝛀 𝜕 𝟎𝟗 𝝈"), "T az AZ h μm αω Ω ∂ 09 σ");
+        assert_eq!(plain("T µ ∑ é"), "T µ ∑ é");
+    }
+
+    #[test]
+    fn a_word_broken_at_a_line_end_is_found() {
+        let d = page("BT /F1 10 Tf 72 700 Td (veins of ringwood-) Tj 0 -12 Td (ite and Fe-) Tj 0 -12 Td (rich olivine, well-known) Tj ET", courier());
+        let g = page_glyphs(&d, 1).unwrap();
+        // Marked on both lines; a hyphen of its own is still one.
+        assert_eq!((find_on_page(&g, "ringwoodite").len(), find_on_page(&g, "Fe-rich").len(), find_on_page(&g, "wellknown").len()), (2, 2, 0));
+        let count = |q: &str| crate::inspect::search_text(&d, q, 10).len();
+        assert_eq!((count("ringwoodite"), count("Fe-rich"), count("wellknown"), count("olivine")), (1, 1, 0, 1));
+    }
+
+    #[test]
     fn ligatures_read_as_letters() {
         let named = |names: Vec<Object>| {
             let mut f = courier();
@@ -1983,6 +2571,37 @@ mod tests {
         redact(&mut d, 1, &[[90.0, 690.0, 160.0, 720.0]], None).unwrap();
         let t = page_text(&d, 1);
         assert!(!t.contains("Secret") && t.contains("olivine") && t.contains("data"), "{t}");
+    }
+
+    /// A figure cut out of a whole page: the rest of that page is not read, but redaction finds it.
+    #[test]
+    fn text_cropped_away_from_a_figure_is_not_read() {
+        let mut d = doc();
+        let pid = d.get_pages()[&1];
+        let res = d.get_dictionary(pid).unwrap().get(b"Resources").unwrap().as_dict().unwrap().clone();
+        let text = b"BT /F1 10 Tf 100 700 Td (Fig label) Tj 0 -300 Td (mail a.b@example.org) Tj ET".to_vec();
+        let form = |b: [i64; 4]| dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => b.map(Object::from).to_vec(), "Resources" => res.clone() };
+        for (frame, content) in [([90, 690, 200, 720], "/F Do"), ([0, 0, 612, 792], "q 90 690 110 30 re W n /F Do Q")] {
+            let f = d.add_object(Stream::new(form(frame), text.clone()));
+            let c = d.add_object(Stream::new(dictionary! {}, content.as_bytes().to_vec()));
+            let p = d.get_dictionary_mut(pid).unwrap();
+            p.set("Contents", c);
+            p.set("Resources", dictionary! { "XObject" => dictionary! { "F" => f } });
+            assert_eq!(page_text(&d, 1).trim(), "Fig label", "{content}");
+            let hits = crate::patterns::find_pattern(&d, crate::patterns::Pattern::Email);
+            assert_eq!(hits.len(), 1, "{content}");
+            redact(&mut d, 1, &hits[0].rects, None).unwrap();
+            assert!(crate::patterns::find_pattern(&d, crate::patterns::Pattern::Email).is_empty(), "{content}");
+            assert_eq!(page_text(&d, 1).trim(), "Fig label", "{content}");
+        }
+        // A clip ends with its "Q", and one that is no rectangle is not followed.
+        for content in ["q 0 0 9 9 re W n Q BT /F1 10 Tf 100 700 Td (seen) Tj ET", "0 0 m 9 0 l 9 9 l h W n BT /F1 10 Tf 100 700 Td (seen) Tj ET"] {
+            let c = d.add_object(Stream::new(dictionary! {}, content.as_bytes().to_vec()));
+            let p = d.get_dictionary_mut(pid).unwrap();
+            p.set("Contents", c);
+            p.set("Resources", res.clone());
+            assert_eq!(page_text(&d, 1).trim(), "seen", "{content}");
+        }
     }
 
     /// Replacing a word of a scan's hidden text layer writes text that can be seen.
@@ -2256,5 +2875,48 @@ mod glyph_name_tests {
         assert_eq!(glyph_name_to_text(b"xyzzy"), None);
         assert_eq!(win_ansi_char(0x96), Some('–'));
         assert_eq!(win_ansi_char(0x81), None);
+    }
+
+    #[test]
+    fn symbol_fonts_without_a_character_map() {
+        use lopdf::dictionary;
+        // The text of `codes` in a font called `base` whose glyphs from code 1 on are `names`.
+        let read = |base: &str, names: &[&str], codes: &[u8]| {
+            let doc = Document::with_version("1.4");
+            let mut diffs: Vec<Object> = vec![1.into()];
+            diffs.extend(names.iter().map(|n| Object::Name(n.as_bytes().to_vec())));
+            let mut font = dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => Object::Name(base.as_bytes().to_vec()) };
+            if names.is_empty() {
+                font.set("Encoding", "WinAnsiEncoding");
+            } else {
+                font.set("Encoding", dictionary! { "Type" => "Encoding", "Differences" => diffs });
+            }
+            let f = load_font(&doc, &font);
+            codes.iter().map(|c| f.decode(&[*c])).collect::<String>()
+        };
+        // Minus, ±, ° and ∼ of Springer and Elsevier; wherever a subset has put them.
+        assert_eq!(read("ABCDEF+AdvP4C4E74", &["C0", "C6", "C14", "C24", "onequarter", "eth"], &[1, 2, 3, 4, 5, 6]), "−±°∼=(");
+        assert_eq!(read("ABCDEF+AdvPSMP13", &[], b"lars"), "μασ".to_string() + "τ");
+        // Science: "−0.0041" was "20.0041".
+        assert_eq!(read("Universal-GreekwithMathPi", &[], b"2516"), "−=+±");
+        assert_eq!(read("ABCDEF+MathematicalPi-One", &["H11002", "H9262", "H11006"], &[1, 2, 3]), "−μ±");
+        // Nature: a map that only repeats the glyph's name ("1,600 8C" for "1,600 °C") gives way.
+        let doc = Document::with_version("1.4");
+        let map = lopdf::Stream::new(dictionary! {}, b"2 beginbfchar <01> <0038> <02> <2212> endbfchar".to_vec());
+        let diffs: Vec<Object> = vec![1.into(), "eight".into(), "two".into()];
+        let font = dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "ABCDEF+AdvPS7DA6", "ToUnicode" => map, "Encoding" => dictionary! { "Differences" => diffs } };
+        let f = load_font(&doc, &font);
+        assert_eq!(f.decode(&[1]) + &f.decode(&[2]), "°−");
+        // Letters named by number.
+        assert_eq!(read("ABCDEF+AdvTimes", &["C84", "C104", "C101"], &[1, 2, 3]), "The");
+        // Word's private codes; pictures are left alone.
+        assert_eq!((private_symbol('\u{f0e6}'), private_symbol('\u{f0fb}'), private_symbol('\u{f0fe}')), (Some('⎛'), Some('⎦'), Some('⎭')));
+        assert_eq!(read("ABCDEF+Wingdings-Regular", &[], b"n\xfc\xd8"), "■✓➢");
+        assert_eq!((wingding('\u{f0e0}'), open_symbol('\u{e0b7}'), open_symbol('\u{e0ce}')), (Some('→'), Some('α'), Some('ω')));
+        assert_eq!((private_symbol('\u{f06d}'), private_symbol('\u{f0b1}'), private_symbol('\u{f8eb}'), private_symbol('\u{e840}')), (Some('μ'), Some('±'), Some('⎛'), None));
+        assert_eq!(read("ABCDEF+Advcap007", &["V", "W"], &[1, 2]) + &read("ABCDEF+Advcap010", &["W", "K", "b", "h"], &[1, 2, 3, 4]), "∼≈μαρξ");
+        assert_eq!(read("ABCDEF+Advm1046c", &["cent", "asciicircum"], &[1, 2]), "fi–");
+        // An ordinary font is read as before.
+        assert_eq!(read("ABCDEF+TimesNewRoman", &[], b"20.1 lm"), "20.1 lm");
     }
 }

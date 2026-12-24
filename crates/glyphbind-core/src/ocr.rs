@@ -564,9 +564,23 @@ fn ocr_page_after_renumber(ocr: &Document) -> Result<lopdf::ObjectId> {
     ocr.get_pages().get(&1).copied().ok_or_else(|| GlyphbindError::InvalidArgument("OCR output has no page".into()))
 }
 
-/// True when a page has (almost) no text layer, i.e. it probably needs OCR.
+/// True when a page has (almost) no text layer, i.e. it probably needs OCR. A page that is one
+/// picture with text in its margins only (a publisher's "Downloaded from …" stamp, a page
+/// number) needs it too.
 pub fn needs_ocr(doc: &Document, page: u32) -> bool {
-    crate::text::page_glyphs(doc, page).map(|g| g.iter().filter(|g| !g.text.trim().is_empty()).count() < 10).unwrap_or(true)
+    let Ok(glyphs) = crate::text::page_glyphs(doc, page) else { return true };
+    let shown = || glyphs.iter().filter(|g| !g.text.trim().is_empty());
+    if shown().count() < 10 {
+        return true;
+    }
+    let Some(b) = doc.get_pages().get(&page).and_then(|id| crate::inspect::page_box(doc, *id, b"MediaBox")) else { return false };
+    let (w, h) = (b[2] - b[0], b[3] - b[1]);
+    let inside = |g: &crate::text::Glyph| {
+        let (x, y) = ((g.bbox[0] + g.bbox[2]) / 2.0, (g.bbox[1] + g.bbox[3]) / 2.0);
+        x > b[0] + 0.08 * w && x < b[2] - 0.08 * w && y > b[1] + 0.08 * h && y < b[3] - 0.08 * h
+    };
+    shown().filter(|g| inside(g)).count() < 10
+        && crate::text::page_images(doc, page).is_ok_and(|v| v.iter().any(|i| (i.bbox[2].min(b[2]) - i.bbox[0].max(b[0])) * (i.bbox[3].min(b[3]) - i.bbox[1].max(b[1])) > 0.5 * w * h))
 }
 
 #[cfg(test)]
@@ -615,6 +629,13 @@ mod tests {
         let png = crate::render::RenderSnapshot::from_document(&src).unwrap().render_page(1, 150.0 / 72.0).unwrap().to_png().unwrap();
         let mut scan = crate::media::images_to_pdf(&[png]).unwrap();
         assert!(needs_ocr(&scan, 1));
+        // A download stamp in the margin does not make it a page with text; a line on the page does.
+        let st = crate::stamp::TextStyle { size: 7.0, ..Default::default() };
+        let mut stamped = scan.clone();
+        crate::stamp::add_text_at(&mut stamped, 1, 0.1, 0.97, "Downloaded from https://example.org by a reader", &st).unwrap();
+        assert!(needs_ocr(&stamped, 1));
+        crate::stamp::add_text_at(&mut stamped, 1, 0.2, 0.5, "Ringwoodite in shock veins", &st).unwrap();
+        assert!(!needs_ocr(&stamped, 1));
         // The Batch step does the same for files on disk.
         let dir = std::env::temp_dir().join(format!("glyphbind-ocr-batch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

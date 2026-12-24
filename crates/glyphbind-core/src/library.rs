@@ -33,6 +33,9 @@ pub struct Entry {
     /// Too large to read into memory: indexed by name and checksum only.
     #[serde(default)]
     pub large: bool,
+    /// The [`READER`] that read the text.
+    #[serde(default)]
+    pub reader: u32,
     #[serde(skip)]
     lower: String,
 }
@@ -50,20 +53,23 @@ pub struct Progress {
     pub done: AtomicUsize,
 }
 
+/// Goes up when papers are read better, so that a saved index is read anew.
+const READER: u32 = 1;
+
 /// Letters and digits only, lower case: the same page from two files compares equal
 /// even when spacing or line breaks differ.
 fn normalise(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// Lower case with every letter kept at its place (a letter whose small form has another length
-/// in bytes stays as it is), so positions found here are positions in the text itself.
+/// Lower case, with characters that look alike as one ([`crate::text::alike`]). Every character
+/// stays one character, so [`Entry::text_at`] finds a place in the text itself.
 fn fold(s: &str) -> String {
     s.chars()
         .map(|c| {
             let mut low = c.to_lowercase();
             match (low.next(), low.next()) {
-                (Some(l), None) if l.len_utf8() == c.len_utf8() => l,
+                (Some(l), None) => crate::text::alike(l),
                 _ => c,
             }
         })
@@ -118,7 +124,7 @@ pub const MAX_TEXT_FILE: u64 = 250 << 20;
 fn read_entry(path: &Path) -> Entry {
     use sha2::Digest;
     let (size, modified) = stamp(path);
-    let mut e = Entry { path: path.to_path_buf(), size, modified, ..Default::default() };
+    let mut e = Entry { path: path.to_path_buf(), size, modified, reader: READER, ..Default::default() };
     if size > MAX_TEXT_FILE {
         // Checksum in 4 MB chunks, so even huge files need little memory.
         let mut h = sha2::Sha256::new();
@@ -208,7 +214,7 @@ impl Library {
         let mut todo = Vec::new();
         for f in files {
             match old.remove(&f) {
-                Some(e) if (e.size, e.modified) == stamp(&f) => reused.push(e),
+                Some(e) if e.reader == READER && (e.size, e.modified) == stamp(&f) => reused.push(e),
                 _ => todo.push(f),
             }
         }
@@ -290,8 +296,8 @@ impl Library {
             .filter(|e| !e.failed)
             .filter(|e| years.is_none_or(|(a, b)| e.year().is_some_and(|y| (a..=b).contains(&y))))
             .filter(|e| {
-                let name = e.path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-                let page1 = e.first_page().to_lowercase();
+                let name = e.path.file_name().map(|n| fold(&n.to_string_lossy())).unwrap_or_default();
+                let page1 = fold(e.first_page());
                 fields.iter().all(|(f, v)| {
                     let top: String = page1.chars().take(if f == "author" { 1500 } else { usize::MAX }).collect();
                     name.contains(v.as_str()) || top.contains(v.as_str())
@@ -309,7 +315,7 @@ impl Library {
                     }
                     count += in_text;
                     if first.is_none() {
-                        first = e.lower.find(t.as_str());
+                        first = e.lower.find(t.as_str()).map(|at| e.text_at(at));
                         len = t.len();
                     }
                 }
@@ -363,7 +369,7 @@ fn value_range(query: &str) -> (String, Option<(f64, f64, String)>) {
 /// journal:"earth and planetary").
 fn field_filters(query: &str) -> (String, Vec<(String, String)>) {
     let re = regex::Regex::new(r#"(?i)\b(author|journal):(?:"([^"]+)"|(\S+))"#).unwrap();
-    let found = re.captures_iter(query).map(|c| (c[1].to_lowercase(), c.get(2).or(c.get(3)).map_or(String::new(), |m| m.as_str().to_lowercase()))).collect();
+    let found = re.captures_iter(query).map(|c| (c[1].to_lowercase(), c.get(2).or(c.get(3)).map_or(String::new(), |m| fold(m.as_str())))).collect();
     (re.replace_all(query, " ").into_owned(), found)
 }
 
@@ -391,6 +397,12 @@ impl Entry {
         re.captures(&name).or_else(|| re.captures(self.first_page())).and_then(|c| c[1].parse().ok())
     }
 
+    /// The place in `text` of a place in `lower`.
+    fn text_at(&self, at: usize) -> usize {
+        let n = self.lower.get(..at).map_or(0, |s| s.chars().count());
+        self.text.char_indices().nth(n).map_or(self.text.len(), |c| c.0)
+    }
+
     fn first_page(&self) -> &str {
         let end = self.page_starts.get(1).map_or(self.text.len(), |s| *s as usize).min(self.text.len());
         self.text.get(..end).unwrap_or("")
@@ -412,7 +424,7 @@ impl Library {
     /// The pages that best answer `question`: those with the most of its words (and the most
     /// matches), at most two per file, best first. Words need not all appear.
     pub fn passages(&self, question: &str, n: usize) -> Vec<Passage> {
-        let mut words: Vec<String> = question.split(|c: char| !c.is_alphanumeric()).map(str::to_ascii_lowercase).filter(|w| w.chars().count() > 3 && !STOP.contains(&w.as_str())).collect();
+        let mut words: Vec<String> = question.split(|c: char| !c.is_alphanumeric()).map(fold).filter(|w| w.chars().count() > 3 && !STOP.contains(&w.as_str())).collect();
         words.dedup();
         if words.is_empty() {
             return vec![];
@@ -420,9 +432,11 @@ impl Library {
         let mut scored: Vec<(usize, usize, usize, usize)> = Vec::new(); // (score, entry, page index, at)
         for (ei, e) in self.entries.iter().enumerate().filter(|(_, e)| !e.failed) {
             let mut pages: Vec<(usize, usize, usize)> = Vec::new();
-            for (pi, start) in e.page_starts.iter().enumerate() {
-                let (a, b) = (*start as usize, e.page_starts.get(pi + 1).map_or(e.lower.len(), |s| *s as usize).min(e.lower.len()));
-                let Some(page) = e.lower.get(a..b) else { continue };
+            // Pages end with a form feed.
+            let mut next = 0;
+            for (pi, page) in e.lower.split_inclusive('\u{c}').enumerate() {
+                let a = next;
+                next += page.len();
                 let (mut distinct, mut hits, mut at) = (0, 0, usize::MAX);
                 for w in &words {
                     let c = page.matches(w.as_str()).count();
@@ -445,6 +459,7 @@ impl Library {
             .take(n)
             .map(|(_, ei, pi, at)| {
                 let e = &self.entries[ei];
+                let at = e.text_at(at);
                 let s = snippet(&e.text, at, 1);
                 // A longer window than a search snippet: the model needs whole sentences.
                 let mut a = at.saturating_sub(300);
@@ -646,9 +661,12 @@ mod tests {
     #[test]
     fn accented_names_match_in_any_case() {
         let t = "Åkermanite, ÉTUDE, İ and Ørsted";
-        assert_eq!(fold(t), "åkermanite, étude, İ and ørsted");
-        assert_eq!(fold(t).len(), t.len());
-        assert_eq!(terms("ÅKERMANITE \"Étude\""), vec!["åkermanite", "étude"]);
+        assert_eq!(fold(t).chars().count(), t.chars().count());
+        assert_eq!(fold(t), "akermanite, etude, I and ørsted".replace('I', &fold("İ")));
+        assert_eq!(terms("ÅKERMANITE \"Étude\""), vec!["akermanite", "etude"]);
+        // Places are those of the text itself, whose letters take more bytes.
+        let e = Entry { text: t.into(), lower: fold(t), ..Default::default() };
+        assert!(t[e.text_at(e.lower.find("ørsted").unwrap())..].starts_with("Ørsted"));
     }
 
     #[test]

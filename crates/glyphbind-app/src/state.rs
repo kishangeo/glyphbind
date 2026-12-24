@@ -573,6 +573,8 @@ pub struct GlyphbindApp {
     pub cites_serial: u64,
     pub cite_spots: std::collections::HashMap<u32, Vec<glyphbind_core::citations::Spot>>,
     pub cite_spots_gen: u64,
+    /// Pages that need OCR, found a few per frame: (document, edit), pages looked at, and the ones found.
+    pub scans: ((u64, u64), u32, Vec<u32>),
     pub cite_back: Option<u32>,
     /// Where on that page the view was when the citation was clicked, to return to the same spot.
     pub cite_back_spot: f32,
@@ -1112,6 +1114,7 @@ impl GlyphbindApp {
             cites_serial: 0,
             cite_spots: Default::default(),
             cite_spots_gen: 0,
+            scans: Default::default(),
             cite_back: None,
             cite_back_spot: 0.0,
             cite_flash: None,
@@ -1864,6 +1867,24 @@ impl GlyphbindApp {
         self.digitize_pts.clear();
         self.plot_series.clear();
         self.plot_axes = None;
+    }
+
+    /// The pages that need OCR, and whether all were looked at yet (some milliseconds of it per frame:
+    /// a long paper takes seconds).
+    pub fn pages_needing_ocr(&mut self) -> (Vec<u32>, bool) {
+        let (key, n) = ((self.doc_serial, self.edit_gen), self.page_count());
+        if self.scans.0 != key {
+            self.scans = (key, 0, vec![]);
+        }
+        let Some(s) = &self.session else { return (vec![], true) };
+        let start = std::time::Instant::now();
+        while self.scans.1 < n && start.elapsed().as_millis() < 12 {
+            self.scans.1 += 1;
+            if glyphbind_core::ocr::needs_ocr(&s.document, self.scans.1) {
+                self.scans.2.push(self.scans.1);
+            }
+        }
+        (self.scans.2.clone(), self.scans.1 >= n)
     }
 
     /// Citations on `page` (computed once per page and edit).

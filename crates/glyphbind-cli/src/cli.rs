@@ -1341,8 +1341,8 @@ fn run(cli: Cli) -> Res {
             let mut hits: Vec<(u32, String, Vec<[f64; 4]>)> = Vec::new();
             if let Some(t) = &text {
                 for p in 1..=s.document.get_pages().len() as u32 {
-                    let glyphs = glyphbind_core::text::page_glyphs(&s.document, p)?;
-                    for b in glyphbind_core::text::find_on_page(&glyphs, t) {
+                    let (seen, cropped) = glyphbind_core::text::glyphs_and_cropped(&s.document, p)?;
+                    for b in [seen, cropped].iter().flat_map(|g| glyphbind_core::text::find_on_page(g, t)) {
                         hits.push((p, t.clone(), vec![b]));
                     }
                 }
@@ -2572,17 +2572,16 @@ fn run(cli: Cli) -> Res {
             println!("Exported {} note(s).", notes.len());
         }
         Commands::Figures { input, folder, dpi } => {
-            use glyphbind_core::figures::{figures_markdown, find_figures, render_figure};
+            use glyphbind_core::figures::{figures_markdown, find_figures, render_figures};
             let s = open(&input)?;
             std::fs::create_dir_all(&folder)?;
             let figs = find_figures(&s.document);
             let snap = glyphbind_core::render::RenderSnapshot::from_document(&s.document)?;
-            let mut files = Vec::new();
-            for f in &figs {
-                let name = format!("{} (p{}).png", f.label.replace(['.', ':', '/', '\\'], "").trim(), f.page);
-                let saved = render_figure(&s.document, &snap, f, dpi)?.map(|img| img.to_png()).transpose()?.map(|png| std::fs::write(folder.join(&name), png).map(|_| name)).transpose()?;
-                files.push(saved);
-            }
+            let saved = render_figures(&s.document, &snap, &figs, dpi, |f, img| -> glyphbind_core::error::Result<String> {
+                std::fs::write(folder.join(f.file_name()), img.to_png()?)?;
+                Ok(f.file_name())
+            });
+            let files = saved.into_iter().map(Option::transpose).collect::<Result<Vec<_>, _>>()?;
             let title = input.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             std::fs::write(folder.join(format!("{title}_figures.md")), figures_markdown(&figs, &files, &title))?;
             println!("Exported {} figure(s), {} with pictures.", figs.len(), files.iter().flatten().count());

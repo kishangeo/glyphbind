@@ -15,6 +15,7 @@ pub struct DocumentMetadata {
 pub struct PageSummary {
     pub page_number: u32,
     pub object_id: (u32, u16),
+    /// The size shown (the crop box, if there is one), before /Rotate.
     pub width_pt: f64,
     pub height_pt: f64,
     pub rotation: i64,
@@ -64,7 +65,16 @@ pub fn inherited_attr<'a>(doc: &'a Document, page_id: ObjectId, key: &[u8]) -> O
 }
 
 /// Returns a page box `[x0, y0, x1, y1]` (normalized so x0<x1, y0<y1), honoring inheritance.
+/// A crop box counts only where there is paper (some publishers' reach past the media box), as
+/// the renderer has it: positions on the page would be off otherwise.
 pub fn page_box(doc: &Document, page_id: ObjectId, key: &[u8]) -> Option<[f64; 4]> {
+    let b = written_box(doc, page_id, key)?;
+    let Some(m) = (key == b"CropBox").then(|| written_box(doc, page_id, b"MediaBox")).flatten() else { return Some(b) };
+    let cut = [b[0].max(m[0]), b[1].max(m[1]), b[2].min(m[2]), b[3].min(m[3])];
+    (cut[0] < cut[2] && cut[1] < cut[3]).then_some(cut)
+}
+
+fn written_box(doc: &Document, page_id: ObjectId, key: &[u8]) -> Option<[f64; 4]> {
     let Some(Object::Array(arr)) = inherited_attr(doc, page_id, key) else {
         return None;
     };
@@ -208,7 +218,7 @@ pub fn inspect_document(doc: &Document) -> DocumentOverview {
 
     for (page_num, page_id) in &page_map {
         let [x0, y0, x1, y1] =
-            page_box(doc, *page_id, b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
+            page_box(doc, *page_id, b"CropBox").or_else(|| page_box(doc, *page_id, b"MediaBox")).unwrap_or([0.0, 0.0, 612.0, 792.0]);
         let (width_pt, height_pt) = (x1 - x0, y1 - y0);
         let rotation = page_rotation(doc, *page_id);
 
@@ -245,28 +255,7 @@ pub struct SearchHit {
 
 /// Case-insensitive search of every page's text layer. Stops after `limit` hits.
 pub fn search_text(doc: &Document, query: &str, limit: usize) -> Vec<SearchHit> {
-    let needle = query.trim().to_lowercase();
-    let mut hits = Vec::new();
-    if needle.is_empty() {
-        return hits;
-    }
-    for page in doc.get_pages().into_keys() {
-        let text: String = crate::text::page_text(doc, page).split_whitespace().collect::<Vec<_>>().join(" ");
-        // Lower-casing can change byte lengths (rare); then snippets come from the lowered text.
-        let lower = text.to_lowercase();
-        let source = if lower.len() == text.len() { &text } else { &lower };
-        for (at, _) in lower.match_indices(&needle) {
-            let floor = |mut i: usize| { while !source.is_char_boundary(i) { i -= 1; } i };
-            let ceil = |mut i: usize| { while i < source.len() && !source.is_char_boundary(i) { i += 1; } i };
-            let a = floor(at.saturating_sub(40));
-            let b = ceil((at + needle.len() + 40).min(source.len()));
-            hits.push(SearchHit { page, snippet: format!("…{}…", &source[a..b]) });
-            if hits.len() >= limit {
-                return hits;
-            }
-        }
-    }
-    hits
+    search_with(doc, query, SearchOptions::default(), limit)
 }
 
 /// Acrobat's search options.
@@ -288,42 +277,58 @@ pub fn search_with(doc: &Document, query: &str, opts: SearchOptions, limit: usiz
     if q.is_empty() {
         return vec![];
     }
-    let body = regex::escape(&q.split_whitespace().collect::<Vec<_>>().join(" "));
+    // As the page marks them: look-alike characters are one, and a word may be broken at a line
+    // end ("ringwood- ite").
+    let folded = |s: &str| s.chars().map(crate::text::alike).collect::<String>();
+    let mut body = String::new();
+    let mut before = ' ';
+    for c in folded(&q.split_whitespace().collect::<Vec<_>>().join(" ")).chars() {
+        if before.is_alphabetic() && c.is_alphabetic() {
+            body.push_str("(?:- )?");
+        } else if before == '-' && c.is_alphabetic() {
+            body.push_str(" ?");
+        }
+        body.push_str(&regex::escape(c.encode_utf8(&mut [0; 4])));
+        before = c;
+    }
     let pattern = format!("{}{}{}{}", if opts.match_case { "" } else { "(?i)" }, if opts.whole_words { r"\b" } else { "" }, body, if opts.whole_words { r"\b" } else { "" });
     let Ok(re) = regex::Regex::new(&pattern) else { return vec![] };
     let mut hits = Vec::new();
-    let clip = |s: &str, a: usize, b: usize| {
-        let mut a = a.saturating_sub(40);
-        while !s.is_char_boundary(a) {
-            a -= 1;
-        }
-        let mut b = (b + 40).min(s.len());
-        while !s.is_char_boundary(b) {
-            b += 1;
-        }
-        s[a..b].to_string()
+    // The matches with 40 characters around them, from the text as it is (folding keeps the
+    // number of characters, not of bytes).
+    let found = |text: &str, most: usize| -> Vec<String> {
+        let low = folded(text);
+        let chars: Vec<char> = text.chars().collect();
+        let (mut at, mut byte) = (0, 0);
+        re.find_iter(&low)
+            .take(most)
+            .map(|m| {
+                at += low[byte..m.start()].chars().count();
+                byte = m.start();
+                let end = at + m.as_str().chars().count();
+                format!("…{}…", chars[at.saturating_sub(40)..(end + 40).min(chars.len())].iter().collect::<String>())
+            })
+            .collect()
     };
     if opts.bookmarks {
         for b in crate::outline::list_bookmarks(doc) {
-            if re.is_match(&b.title) {
+            if re.is_match(&folded(&b.title)) {
                 hits.push(SearchHit { page: b.page.unwrap_or(1), snippet: format!("Bookmark: {}", b.title) });
             }
         }
     }
     if opts.comments {
         for a in crate::annotations::list_annotations(doc) {
-            if let Some(m) = re.find(&a.contents) {
-                hits.push(SearchHit { page: a.page, snippet: format!("Comment: …{}…", clip(&a.contents, m.start(), m.end())) });
+            if let Some(s) = found(&a.contents, 1).pop() {
+                hits.push(SearchHit { page: a.page, snippet: format!("Comment: {s}") });
             }
         }
     }
     for page in doc.get_pages().into_keys() {
         let text: String = crate::text::page_text(doc, page).split_whitespace().collect::<Vec<_>>().join(" ");
-        for m in re.find_iter(&text) {
-            hits.push(SearchHit { page, snippet: format!("…{}…", clip(&text, m.start(), m.end())) });
-            if hits.len() >= limit {
-                return hits;
-            }
+        hits.extend(found(&text, limit.saturating_sub(hits.len())).into_iter().map(|snippet| SearchHit { page, snippet }));
+        if hits.len() >= limit {
+            return hits;
         }
     }
     if opts.attachments {
@@ -338,9 +343,7 @@ pub fn search_with(doc: &Document, query: &str, opts: SearchOptions, limit: usiz
                 }
             } else if let Ok(text) = String::from_utf8(data) {
                 let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                for m in re.find_iter(&text).take(limit.saturating_sub(hits.len())) {
-                    hits.push(SearchHit { page: 1, snippet: format!("Attachment {}: …{}…", a.name, clip(&text, m.start(), m.end())) });
-                }
+                hits.extend(found(&text, limit.saturating_sub(hits.len())).into_iter().map(|s| SearchHit { page: 1, snippet: format!("Attachment {}: {s}", a.name) }));
             }
         }
     }
@@ -395,6 +398,26 @@ pub fn search_folder(dir: &std::path::Path, query: &str, limit: usize) -> (Vec<F
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crop_box_past_the_paper_is_cut_to_it() {
+        // Elsevier papers of 2000 to 2004: marks sat up to a line too low, pages were stretched.
+        let mut doc = crate::pages::blank_document(544.0, 779.0);
+        let id = doc.get_pages()[&1];
+        let set = |doc: &mut Document, b: [i64; 4]| doc.get_dictionary_mut(id).unwrap().set("CropBox", b.map(Object::Integer).to_vec());
+        set(&mut doc, [0, 36, 544, 800]);
+        assert_eq!(page_box(&doc, id, b"CropBox"), Some([0.0, 36.0, 544.0, 779.0]));
+        let p = &inspect_document(&doc).pages[0];
+        assert_eq!((p.width_pt, p.height_pt), (544.0, 743.0));
+        let (x, y) = crate::stamp::page_user_to_frac(&doc, 1, 0.0, 779.0).unwrap();
+        assert!(x.abs() < 1e-9 && y.abs() < 1e-9, "the paper's top is the top of the page: {y}");
+        // As the renderer has it.
+        let shot = crate::render::RenderSnapshot::from_document(&doc).unwrap().render_page(1, 1.0).unwrap();
+        assert_eq!((shot.width, shot.height), (544, 743));
+        // One beside the paper is no crop box.
+        set(&mut doc, [600, 0, 700, 100]);
+        assert_eq!((page_box(&doc, id, b"CropBox"), inspect_document(&doc).pages[0].height_pt), (None, 779.0));
+    }
 
     #[test]
     fn metadata_round_trips_non_ascii() {

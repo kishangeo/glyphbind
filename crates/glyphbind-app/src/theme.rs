@@ -43,7 +43,8 @@ pub fn muted(dark: bool) -> Color32 {
 }
 
 /// Inter (SIL Open Font License, see assets/fonts/LICENSE-Inter.txt) for the interface text;
-/// egui's own fonts stay behind it for symbols and emoji.
+/// egui's own fonts stay behind it for symbols and emoji, and Hack last: it alone has "∼" and
+/// other signs that papers use.
 const INTER: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
 
 /// Installs the interface font once.
@@ -52,6 +53,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     fonts.font_data.insert("Inter".into(), std::sync::Arc::new(egui::FontData::from_static(INTER)));
     if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
         list.insert(0, "Inter".into());
+        list.push("Hack".into());
     }
     ctx.set_fonts(fonts);
 }
@@ -112,7 +114,7 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         .into();
         // Touch screens (Android): controls about a fingertip high, a little more space between
         // them, and slightly larger text.
-        if cfg!(target_os = "android") {
+        if crate::ui::touch() {
             s.spacing.interact_size.y = 40.0;
             s.spacing.button_padding = egui::vec2(12.0, 9.0);
             s.spacing.item_spacing = egui::vec2(10.0, 9.0);
@@ -123,6 +125,17 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
             }
         }
     });
+}
+
+#[cfg(test)]
+#[test]
+fn signs_of_papers_are_in_the_fonts() {
+    let ctx = egui::Context::default();
+    install_fonts(&ctx);
+    ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+    let has = |c| ctx.fonts_mut(|f| f.has_glyph(&FontId::proportional(14.0), c));
+    let missing: String = "∼≈≤≥±×−°µμ∗·⋅≡∝∞∂∆√∑∫→←⇒′″‰ÅöüéαβγδεζηθκλνξπρστφχψωΓΔΘΛΣΦΨΩ₀₁₂₃₄²³⁺⁻".chars().filter(|c| !has(*c)).collect();
+    assert_eq!(missing, "");
 }
 
 /// The app logo (assets/logo/glyphbind-icon.svg rendered to PNG).

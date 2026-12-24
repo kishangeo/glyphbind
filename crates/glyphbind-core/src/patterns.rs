@@ -217,16 +217,24 @@ pub fn find_regex(glyphs: &[Glyph], page: u32, re: &Regex, isolated: bool, wrap:
     out
 }
 
+/// Hits on a page, those in the cropped-away part of a figure included: they are for redaction.
+fn hits_on(doc: &Document, page: u32, find: impl Fn(&[Glyph]) -> Vec<Hit>) -> Vec<Hit> {
+    let (seen, cropped) = crate::text::glyphs_and_cropped(doc, page).unwrap_or_default();
+    let mut hits = find(&seen);
+    hits.extend(find(&cropped));
+    hits
+}
+
 /// Hits of a built-in pattern on every page.
 pub fn find_pattern(doc: &Document, pattern: Pattern) -> Vec<Hit> {
     let re = pattern.regex();
-    (1..=doc.get_pages().len() as u32).flat_map(|p| page_glyphs(doc, p).map(|g| find_regex(&g, p, &re, pattern.isolated(), matches!(pattern, Pattern::Url | Pattern::Doi), |s| pattern.accept(s))).unwrap_or_default()).collect()
+    (1..=doc.get_pages().len() as u32).flat_map(|p| hits_on(doc, p, |g| find_regex(g, p, &re, pattern.isolated(), matches!(pattern, Pattern::Url | Pattern::Doi), |s| pattern.accept(s)))).collect()
 }
 
 /// Hits of a user's regular expression on every page.
 pub fn find_custom(doc: &Document, expr: &str) -> Result<Vec<Hit>> {
     let re = Regex::new(expr).map_err(|e| GlyphbindError::InvalidArgument(format!("Not a valid pattern: {e}")))?;
-    Ok((1..=doc.get_pages().len() as u32).flat_map(|p| page_glyphs(doc, p).map(|g| find_regex(&g, p, &re, false, false, |_| true)).unwrap_or_default()).collect())
+    Ok((1..=doc.get_pages().len() as u32).flat_map(|p| hits_on(doc, p, |g| find_regex(g, p, &re, false, false, |_| true))).collect())
 }
 
 /// Where a recognised address points.

@@ -29,6 +29,18 @@ pub struct Work {
     pub kind: String,
 }
 
+/// The DOI in one printed reference, also when a line break left a gap in it ("10.1016/j. epsl.2004. 08.018").
+pub fn reference_doi(text: &str) -> Option<String> {
+    static GAP: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let gap = GAP.get_or_init(|| regex::Regex::new(r"(10\.\d{4,9}/|10\.\d{4,9}/\S*[a-z]\.|10\.\d{4,9}/\S*\.\d{4}\.) ([a-z]+\.\d|\d\d\.\d{3})").unwrap());
+    let (mut t, mut n) = (text.to_string(), 0);
+    while n < 3 && gap.is_match(&t) {
+        t = gap.replace(&t, "$1$2").into_owned();
+        n += 1;
+    }
+    find_doi(&t)
+}
+
 /// The first DOI in `text` ("10.xxxx/…"), without trailing punctuation.
 pub fn find_doi(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
@@ -53,11 +65,54 @@ pub fn find_doi(text: &str) -> Option<String> {
         }
         // A link to a paper's supplement: "10.1073/pnas.2108736118/-/DCSupplemental".
         let doi = doi.split("/-/").next().unwrap_or(doi);
+        // A list of them ("10.1029/GM074p0073,doi:10.…"), and thousands separators a journal
+        // set in the number ("10.1029/2007JB005,010").
+        let doi = match doi.split_once(',') {
+            Some((a, b)) if b.len() == 3 && b.chars().all(|c| c.is_ascii_digit()) => format!("{a}{b}"),
+            Some((a, b)) if !b.starts_with(|c: char| c.is_ascii_digit()) => a.to_string(),
+            _ => doi.to_string(),
+        };
         if doi.len() > 8 + digits {
-            return Some(doi.to_string());
+            return Some(doi);
         }
     }
     None
+}
+
+/// Where a numbered reference list starts that has no heading on a line of its own, as in
+/// conference abstracts: "… [1] Author A. … [2] Author B. …".
+fn numbered_list(text: &str) -> Option<usize> {
+    let entry = |n: u32, from: usize| {
+        let mark = format!("[{n}]");
+        text[from..].match_indices(&mark).map(|(i, m)| (from + i, from + i + m.len())).find(|(_, e)| text[*e..].trim_start().starts_with(char::is_uppercase))
+    };
+    let mut from = 0;
+    while let Some((start, end)) = entry(1, from) {
+        if entry(2, end).is_some_and(|(second, _)| text[end..second].chars().count() < 600) {
+            return Some(start);
+        }
+        from = end;
+    }
+    None
+}
+
+/// A line with references of different years: a table's footnotes, a poster's small print.
+fn several_references(line: &str) -> bool {
+    let years: std::collections::HashSet<&str> = line.match_indices('(').filter_map(|(i, _)| line.get(i + 1..i + 6)).filter(|y| y.ends_with(')') && y[..4].parse::<u16>().is_ok_and(|n| (1800..2100).contains(&n))).collect();
+    years.len() > 1
+}
+
+/// The last DOI of Science in `text` that stands without "doi:" or a link before it.
+fn bare_science_doi(text: &str) -> Option<String> {
+    const START: &str = "10.1126/science.";
+    let (i, _) = text.match_indices(START).filter(|(i, _)| !text[..*i].trim_end().ends_with([':', '/'])).last()?;
+    find_doi(&text[i..])
+}
+
+/// The DOI in the line that ends a letter in Nature ("Received …; doi:10.1038/nature02413.").
+fn nature_doi(text: &str) -> Option<String> {
+    // (The line may be joined with the one beside it in the next column.)
+    text.lines().rev().filter_map(|l| l.find("Received ").map(|i| &l[i..])).find(|l| l.contains("accepted") && l.contains("10.1038/nature")).and_then(find_doi)
 }
 
 /// The document's DOI: from its metadata, else from the text of its first pages.
@@ -76,7 +131,27 @@ pub fn document_doi(doc: &Document) -> Option<String> {
             None => text.push_str(&page),
         }
     }
-    find_doi(&meta).or_else(|| find_doi(&text))
+    text.truncate(numbered_list(&text).unwrap_or(text.len()));
+    let text: String = text.lines().filter(|l| !several_references(l)).map(|l| format!("{l}\n")).collect();
+    // PNAS until 2009: the font of the footer has no "/" ("www.pnas.org cgi doi 10.1073 pnas.0405048101").
+    let text = text.replace("10.1073 pnas.", "10.1073/pnas.");
+    let found = find_doi(&meta).or_else(|| find_doi(&text));
+    // So did Nature with its letters: "Received 15 July; accepted 22 December 2003; doi:10.1038/nature02309."
+    if found.as_ref().is_some_and(|d| text.lines().any(|l| nature_doi(l).as_ref() == Some(d))) {
+        let pages = doc.get_pages().len() as u32;
+        return (1..=pages.min(12)).rev().find_map(|p| nature_doi(&crate::text::page_text(doc, p))).or(found);
+    }
+    // Science prints a report's DOI, bare, after its last line, often past the references; the
+    // first page may start with the end of the article before, and its DOI. The last one counts.
+    let science = match &found {
+        Some(d) => text.find(d.as_str()).is_some_and(|i| bare_science_doi(&text[..i + d.len()]).as_ref() == Some(d)),
+        None => text.contains("SCIENCE") || text.contains("sciencemag"),
+    };
+    if science {
+        let pages = doc.get_pages().len() as u32;
+        return (1..=pages.min(12)).rev().find_map(|p| bare_science_doi(&crate::text::page_text(doc, p))).or(found);
+    }
+    found
 }
 
 fn text_of(v: &Value) -> String {
@@ -169,48 +244,122 @@ fn to_ascii(s: &str) -> String {
         .collect()
 }
 
-/// The likely title: the largest text near the top of page 1 (for papers with no DOI printed).
+/// Letters and digits only, lower case: the same title however it is typeset.
+fn bare(t: &str) -> String {
+    t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// An article type, a journal's name or a date line, set as large as a title or larger.
+fn not_a_title(t: &str) -> bool {
+    static JOURNAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static VOLUME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let journal = JOURNAL.get_or_init(|| regex::Regex::new(r"^(the )?((american|european|international|canadian|australian) )?(journal|reviews|annals|proceedings|transactions|bulletin) (of|in) .{3,60}$|: an international journal|^supplementa(ry|l) (material|information)|^geochemistry,? geophysics").unwrap());
+    let low = t.trim().to_lowercase();
+    matches!(low.as_str(), "research letter" | "research article" | "research articles" | "article" | "articles" | "letter" | "letters" | "letters to nature" | "open" | "sciencedirect" | "advance publication article" | "accepted article" | "review" | "reviews" | "review article" | "report" | "reports" | "original paper" | "original article" | "publications" | "article in press" | "g model article in press" | "minerals" | "lithos" | "icarus" | "geology" | "abstract" | "contents" | "introduction" | "science china" | "astronomy astrophysics" | "astronomy & astrophysics" | "chemie der erde" | "computer programs" | "invited review")
+        || find_doi(t).is_some()
+        || low.starts_with("received")
+        || low.contains("publishing") || low.contains('©') || low.contains("all rights reserved")
+        // "Chemical Geology, 20 (1977) 325-343"
+        || VOLUME.get_or_init(|| regex::Regex::new(r"\d\s*\((19|20)\d\d\)\s*\d").unwrap()).is_match(&low)
+        // A conference abstract's running head: "45th Lunar and Planetary Science Conference (2014)".
+        || low.contains("lunar and planetary science conference")
+        || low.contains("meteoritical society meeting")
+        || low.contains("lpi contrib")
+        || low.split_whitespace().count() <= 10 && journal.is_match(&low)
+}
+
+/// "Jörg FRITZ1,*, Ansgar GRESHAKE2 and Vera A. FERNANDES2": names only, with an initial, a
+/// raised mark or an "and" between them.
+fn authors_only(t: &str) -> bool {
+    let words: Vec<&str> = t.split_whitespace().collect();
+    let name = |w: &&str| w.chars().find(|c| c.is_alphabetic()).is_none_or(|c| c.is_uppercase()) || matches!(*w, "and" | "de" | "von" | "van" | "der" | "den" | "di" | "la");
+    let mark = |w: &&str| {
+        let w = w.trim_end_matches([',', ';']);
+        let initial = w.ends_with('.') && w.chars().filter(|c| c.is_alphabetic()).count() <= 2;
+        initial || w.chars().next().is_some_and(char::is_alphabetic) && w.ends_with(['*', '†', '‡', '‹', '1', '2', '3']) && !w.contains(['(', '-'])
+            // Not a formula ("MgSiO3").
+            && !w.chars().zip(w.chars().skip(1)).any(|(a, b)| a.is_lowercase() && b.is_uppercase())
+    };
+    let pair = words.len() == 5 && words[2] == "and";
+    words.len() >= 2 && words.iter().all(|w| name(w)) && (pair || words.iter().any(|w| mark(w)))
+}
+
+/// The title: the one in the file's properties when page 1 shows it too, else the largest text
+/// near the top of page 1 that is not the journal's name.
 pub fn guess_title(doc: &Document) -> Option<String> {
     let glyphs = crate::text::page_glyphs(doc, 1).ok()?;
-    let lines = crate::text::reading_lines(&glyphs);
-    let max = lines.iter().filter(|l| l.text.chars().filter(|c| c.is_alphabetic()).count() >= 8).map(|l| l.size).fold(0.0, f64::max);
-    if max <= 0.0 {
-        return None;
+    let meta = crate::inspect::extract_metadata(doc).title;
+    let meta = meta.split_whitespace().collect::<Vec<_>>().join(" ");
+    let page = bare(&glyphs.iter().map(|g| g.text.as_str()).collect::<String>());
+    if meta.split(' ').count() >= 3 && !meta.contains("...") && !not_a_title(&meta) && page.contains(&bare(&meta)) {
+        return Some(meta);
     }
-    // Not an article type, a DOI or a date line set as large.
-    let label = |t: &str| {
-        let low = t.trim().to_lowercase();
-        matches!(low.as_str(), "research letter" | "research article" | "article" | "letter" | "letters" | "open" | "sciencedirect" | "advance publication article" | "accepted article" | "review" | "original paper")
-            || find_doi(t).is_some()
-            || low.starts_with("received")
-            || low.contains("publishing group")
-            // A conference abstract's running head: "45th Lunar and Planetary Science Conference (2014)".
-            || low.contains("lunar and planetary science")
-            || low.contains("lpi contrib")
-    };
-    let big: Vec<&crate::text::TextLine> = lines.iter().filter(|l| l.size >= max * 0.9 && l.text.chars().filter(|c| c.is_alphabetic()).count() >= 3).collect();
-    // A journal's banner set as large ("Lithos", "Earth and Planetary Science Letters") stands
-    // apart from the title: the first block of more than six words.
-    let mut blocks: Vec<Vec<&crate::text::TextLine>> = Vec::new();
-    for l in big {
+    // A line is as large as most of its letters (not as the big first letter of an article).
+    struct Line<'a> {
+        glyphs: Vec<&'a crate::text::Glyph>,
+        size: f64,
+        bbox: [f64; 4],
+        text: String,
+    }
+    let letters = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count();
+    let lines: Vec<Line> = crate::text::reading_glyph_lines(&glyphs)
+        .into_iter()
+        .filter_map(|l| {
+            let mut sizes: Vec<f64> = l.iter().map(|g| g.size).collect();
+            sizes.sort_by(f64::total_cmp);
+            let size = *sizes.get(sizes.len() / 2)?;
+            Some(Line { size, bbox: crate::citations::union(&l), text: crate::citations::line_string(&l).0, glyphs: l })
+        })
+        .filter(|l| letters(&l.text) >= 3 && !not_a_title(&l.text))
+        .collect();
+    let mut blocks: Vec<Vec<Line>> = Vec::new();
+    for l in lines {
         match blocks.last_mut() {
-            Some(b) if (b[b.len() - 1].bbox[1] - l.bbox[3]).abs() < 1.8 * max => b.push(l),
+            Some(b) if (b[0].size / l.size - 1.0).abs() < 0.07 && (b[b.len() - 1].bbox[1] - l.bbox[3]).abs() < 1.3 * l.size => b.push(l),
             _ => blocks.push(vec![l]),
         }
     }
-    for b in &mut blocks {
-        b.retain(|l| !label(&l.text));
-    }
-    blocks.retain(|b| !b.is_empty());
-    let words = |b: &Vec<&crate::text::TextLine>| b.iter().map(|l| l.text.split_whitespace().count()).sum::<usize>();
-    // A short block repeated in the running heads of the next pages is the journal's name.
-    let later: String = (2..=doc.get_pages().len().min(3) as u32).map(|p| crate::text::page_text(doc, p).to_lowercase()).collect();
-    let banner = |b: &Vec<&crate::text::TextLine>| words(b) <= 6 && later.contains(&b.iter().map(|l| l.text.trim().to_lowercase()).collect::<Vec<_>>().join(" "));
-    let best = blocks.iter().find(|b| words(b) > 6).or(blocks.iter().find(|b| !banner(b))).or(blocks.first()).cloned().unwrap_or_default();
-    let title: Vec<&str> = best.iter().map(|l| l.text.trim().trim_start_matches("RESEARCH LETTER").trim_start_matches("RESEARCH ARTICLE").trim_start_matches("OPEN ").trim()).collect();
+    let joined = |b: &[Line]| b.iter().map(|l| l.text.trim()).collect::<Vec<_>>().join(" ");
+    // A journal's name is followed by the volume somewhere: "Lithos 288–289 (2017) 1–12".
+    let heads: String = (1..=doc.get_pages().len().min(3) as u32).map(|p| crate::text::page_text(doc, p).to_lowercase() + "\n").collect();
+    let banner = |t: &str| {
+        let t = t.to_lowercase();
+        t.split_whitespace().count() <= 8 && heads.match_indices(&t).map(|(i, _)| heads[i + t.len()..].trim_start_matches([' ', ',', '.', ':']).trim_start_matches("vol. ")).any(|t| {
+            // (A title in a running head is followed by the page number alone.)
+            let rest = t.trim_start_matches(|c: char| c.is_ascii_digit());
+            rest.len() < t.len() && rest.trim_start_matches(' ').starts_with(['(', ',', ':', '–', '-'])
+        })
+    };
+    blocks.retain(|b| {
+        let t = joined(b);
+        letters(&t) >= 8 && !not_a_title(&t) && !banner(&t)
+    });
+    let max = blocks.iter().map(|b| b[0].size).fold(0.0, f64::max);
+    // Some journals set the authors as large as the title, or a little larger.
+    let title_at = blocks.iter().position(|b| b[0].size >= max * 0.95)?;
+    let title_at = if authors_only(&joined(&blocks[title_at])) { blocks[..title_at].iter().rposition(|b| b[0].size >= max * 0.75 && !authors_only(&joined(b))).unwrap_or(title_at) } else { title_at };
+    let best = blocks.swap_remove(title_at);
+    let title: Vec<String> = best
+        .iter()
+        .map(|l| {
+            // The digits of formulas ("MgSiO3") are small and lie off the line.
+            let mut gs = l.glyphs.clone();
+            for g in &glyphs {
+                let digit = g.size < l.size * 0.85 && !g.text.is_empty() && g.text.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '+' | '-' | '–'));
+                let mid = (g.bbox[1] + g.bbox[3]) / 2.0;
+                if digit && mid > l.bbox[1] - 0.35 * l.size && mid < (l.bbox[1] + l.bbox[3]) / 2.0 && g.bbox[0] > l.bbox[0] && g.bbox[0] < l.bbox[2] + 0.3 * l.size && !gs.iter().any(|o| std::ptr::eq(*o, g)) {
+                    gs.push(g);
+                }
+            }
+            gs.sort_by(|a, b| a.bbox[0].total_cmp(&b.bbox[0]));
+            let t = crate::citations::line_string(&gs).0;
+            ["RESEARCH LETTER", "RESEARCH ARTICLE", "OPEN "].iter().fold(t.trim(), |t, p| t.trim_start_matches(p)).trim().to_string()
+        })
+        .collect();
     let t = title.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
     let t = without_authors(&t).to_string();
-    (t.len() >= 10).then_some(t)
+    // (Fonts that cannot be read give signs, not words.)
+    (t.len() >= 10 && letters(&t) * 2 > t.chars().filter(|c| !c.is_whitespace()).count()).then_some(t)
 }
 
 /// A conference abstract's title in capitals runs straight into its authors, "… PHASE
@@ -234,6 +383,28 @@ fn without_authors(t: &str) -> &str {
         at += w.len() + 1;
     }
     t
+}
+
+#[test]
+fn dois_with_commas_and_gaps() {
+    assert_eq!(find_doi("doi:10.1029/2007JB005,010.").as_deref(), Some("10.1029/2007JB005010"));
+    assert_eq!(find_doi("10.1029/GM074p0073,doi:10.1029/GM074p0073,Earth").as_deref(), Some("10.1029/GM074p0073"));
+    assert_eq!(reference_doi("http://dx.doi.org/10.1016/j. chemgeo.2004.08.038.").as_deref(), Some("10.1016/j.chemgeo.2004.08.038"));
+    assert_eq!(reference_doi("https://doi.org/10.1016/j.epsl.2004. 08.018.").as_deref(), Some("10.1016/j.epsl.2004.08.018"));
+    assert_eq!(reference_doi("doi:10.1038/nature02413. 12 pp.").as_deref(), Some("10.1038/nature02413"));
+}
+
+#[test]
+fn authors_are_not_a_title() {
+    for a in ["Jo€rg FRITZ1,*, Ansgar GRESHAKE2, and Vera A. FERNANDES2", "Takashi Mouri and Masaki Enami", "William F. Bottke"] {
+        assert!(authors_only(a), "{a}");
+    }
+    for t in ["Shock Wave Data for Rocks", "Vapor Growth and Melting", "PHASES IN MgSiO3", "Lonar Crater, India"] {
+        assert!(!authors_only(t), "{t}");
+    }
+    assert!(not_a_title("Journal of Geophysical Research: Solid Earth") && not_a_title("doi:10.1016/j.epsl.2004.08.018"));
+    assert!(not_a_title("Chemical Geology, 20 (1977) 325-343") && not_a_title("© 1969 Nature Publishing Group"));
+    assert!(!not_a_title("Reviews of the shock stages in meteorites as seen by many authors over several decades of work"));
 }
 
 #[test]
@@ -515,6 +686,24 @@ mod tests {
         assert_eq!(find_doi("(doi:10.1130/2007.2421(05)).").as_deref(), Some("10.1130/2007.2421(05)"));
         assert_eq!(find_doi("www.pnas.org/lookup/suppl/doi:10.1073/pnas.2108736118/-/DCSupplemental").as_deref(), Some("10.1073/pnas.2108736118"));
         assert_eq!(find_doi("no identifier here"), None);
+    }
+
+    #[test]
+    fn a_list_without_a_heading_is_found() {
+        let t = "Ringwoodite grows in veins [1] and [2]. Olivine [1,2] melts. References: [1] Chen M. (2004) PNAS, doi:10.1073/pnas.0405048101. [2] Xie Z. (2006) GCA.";
+        assert_eq!(numbered_list(t), t.find("[1] Chen"));
+        assert_eq!(numbered_list("As shown in [1] Raman bands shift; see also [2] for the rest."), None);
+    }
+
+    #[test]
+    fn dois_of_other_papers_are_told_apart() {
+        assert!(several_references("a) Melosh (2007) MaPS 42, 2079. e) Luo (2002) GRL 29, doi:10.1029/2002GL015627, 2002."));
+        assert!(!several_references("Citation: Shaw C. S. J. (2013) MaPS, doi:10.1111/maps.12100 (2013)"));
+        let t = "end of a report\n10.1126/science.1254787\nDiscovery of bridgmanite\nThe Advanced 10.1126/science.1259369\nsee doi:10.1126/science.288.5472";
+        assert_eq!(bare_science_doi(t).as_deref(), Some("10.1126/science.1259369"));
+        assert_eq!(nature_doi("rise.\nReceived 15 July; accepted 22 December 2003; doi:10.1038/nature02309.\n1. Douglas").as_deref(), Some("10.1038/nature02309"));
+        assert_eq!(nature_doi("see doi:10.1038/nature02309"), None);
+        assert_eq!(bare_science_doi("https://www.science.org/doi/10.1126/science.abc1234"), None);
     }
 
     #[test]

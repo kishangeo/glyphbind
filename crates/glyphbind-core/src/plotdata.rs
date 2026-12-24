@@ -118,7 +118,7 @@ impl Walker<'_> {
                     }
                 }
                 "n" => subpaths.clear(),
-                "Do" if depth < 4 => {
+                "Do" if depth < 12 => {
                     let Some(name) = op.operands.first().and_then(|o| o.as_name().ok()) else { continue };
                     let Some(xo) = res.and_then(|r| r.get(b"XObject").ok()).map(|o| deref(self.doc, o)).and_then(|o| o.as_dict().ok()) else { continue };
                     let Some(Object::Stream(s)) = xo.get(name).ok().map(|o| deref(self.doc, o)) else { continue };
@@ -134,6 +134,15 @@ impl Walker<'_> {
             }
         }
     }
+}
+
+/// The boxes (user space) of everything drawn as lines and shapes on `page`.
+pub(crate) fn drawn_boxes(doc: &Document, page: u32) -> Vec<[f64; 4]> {
+    let Some(page_id) = doc.get_pages().get(&page).copied() else { return vec![] };
+    let res = crate::inspect::inherited_attr(doc, page_id, b"Resources").map(|o| deref(doc, o)).and_then(|o| o.as_dict().ok());
+    let mut w = Walker { doc, out: Vec::new() };
+    w.run(&doc.get_page_content(page_id), res, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0);
+    w.out.iter().map(|(_, _, pts)| pts.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)])).collect()
 }
 
 /// The data series drawn inside `area` (page fractions from the top-left: x0, y0, x1, y1) of

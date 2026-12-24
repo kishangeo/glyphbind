@@ -414,12 +414,14 @@ pub fn extract_photos(snap: &crate::render::RenderSnapshot, page: u32, dpi: f32)
         .collect()
 }
 
-/// A file name from the content: the Title in the document properties if it looks real,
-/// else the largest text on page 1 (usually the title). Safe for Windows file names.
+/// A file name from the content: the paper's title, else the Title in the document properties
+/// if it looks real, else the largest text on page 1. Safe for Windows file names.
 pub fn suggested_name(doc: &Document) -> Option<String> {
     let meta = crate::inspect::extract_metadata(doc).title;
-    let looks_real = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count() >= 6 && !t.to_lowercase().starts_with("microsoft word") && !t.to_lowercase().ends_with(".pdf") && !t.to_lowercase().ends_with(".doc");
-    let title = if looks_real(&meta) {
+    let looks_real = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count() >= 6 && !["microsoft ", "untitled", "doi:"].iter().any(|p| t.to_lowercase().starts_with(p)) && (t.contains(' ') || !t.contains('_')) && !t.to_lowercase().ends_with(".pdf") && !t.to_lowercase().ends_with(".doc");
+    let title = if let Some(t) = crate::reference::guess_title(doc) {
+        t
+    } else if looks_real(&meta) {
         meta
     } else {
         let glyphs = crate::text::page_glyphs(doc, 1).ok()?;
@@ -447,7 +449,9 @@ pub fn suggested_name(doc: &Document) -> Option<String> {
     }
     let clean = if short.is_empty() { clean.chars().take(120).collect() } else { short };
     let clean = clean.trim_end_matches(['.', ' ']).to_string();
-    (clean.chars().filter(|c| c.is_alphabetic()).count() >= 3).then_some(clean)
+    // (Fonts that cannot be read give signs, not words.)
+    let letters = clean.chars().filter(|c| c.is_alphanumeric()).count();
+    (letters >= 3 && letters * 2 > clean.chars().filter(|c| !c.is_whitespace()).count()).then_some(clean)
 }
 
 #[cfg(test)]

@@ -119,9 +119,9 @@ case "$(adb shell wm size)" in *1080x2400*)
   at() { adb shell input tap $(($1 * D / 160)) $(($2 * D / 160)); sleep "${3:-3}"; }
   at 371 863; at 188 670 4; shot 71-ocr-panel
   # Open the list of scripts, tick Russian, close the list, Recognize text, save.
-  at 100 701; shot 72-other-scripts
-  at 235 799; shot 73-russian-ticked
-  at 100 701; at 205 799 30; shot 74-russian-read
+  at 100 667; shot 72-other-scripts
+  at 235 765; shot 73-russian-ticked
+  at 100 667; at 205 765 30; shot 74-russian-read
   adb shell input keyevent 4; sleep 2
   at 62 118 8; shot 75-russian-saved
   adb pull /sdcard/Download/russian.pdf "$OUT/russian-saved.pdf"

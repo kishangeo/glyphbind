@@ -156,7 +156,7 @@ fn label(r: &Reference) -> String {
 pub fn check_references(doc: &Document, online: bool) -> crate::error::Result<Vec<RefIssue>> {
     let refs = reference_list(doc);
     if refs.entries.is_empty() {
-        return Err(crate::error::GlyphbindError::InvalidArgument("No reference list found (no \"References\" heading)".into()));
+        return Err(no_list(doc));
     }
     let mut cited = vec![false; refs.entries.len()];
     for p in 1..=doc.get_pages().len() as u32 {
@@ -179,13 +179,13 @@ pub fn check_references(doc: &Document, online: bool) -> crate::error::Result<Ve
             text.push(' ');
             text.push_str(&t[..cut]);
         }
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let text = crate::citations::plain(&text.split_whitespace().collect::<Vec<_>>().join(" "));
         for (r, c) in refs.entries.iter().zip(cited.iter_mut()) {
             if *c || r.author.is_empty() || r.year.is_empty() {
                 *c |= r.year.is_empty(); // no year to look for: not reported
                 continue;
             }
-            let pat = format!(r"\b{}\b.{{0,60}}?\b{}\b", regex::escape(&r.author), regex::escape(&r.year));
+            let pat = format!(r"(?:^|\PL){}\b.{{0,60}}?\b{}\b", regex::escape(&r.author).replace(' ', " ?"), regex::escape(&r.year));
             *c = regex::Regex::new(&pat).is_ok_and(|re| re.is_match(&text));
         }
     }
@@ -332,17 +332,174 @@ pub fn check_manuscript(doc: &Document) -> Vec<RefIssue> {
     out
 }
 
+/// Why there is no reference list: pages that are pictures have no text yet.
+fn no_list(doc: &Document) -> crate::error::GlyphbindError {
+    let pictures = (1..=doc.get_pages().len() as u32).any(|p| crate::ocr::needs_ocr(doc, p));
+    crate::error::GlyphbindError::InvalidArgument(if pictures { "No reference list found: some pages are pictures. Recognize their text (OCR) first." } else { "No reference list found (no \"References\" heading)" }.into())
+}
+
+/// The authors as BibTeX wants them: "Ai Y. and Lange R. A.", "Fei, Y., & Mao, H.-K." and
+/// "Lin, J.-F., D. L. Heinz" become "Ai, Y. and Lange, R. A."…
+fn bibtex_authors(text: &str) -> Option<String> {
+    static INITIALS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static AFTER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static BEFORE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let initials = INITIALS.get_or_init(|| regex::Regex::new(r"^(?:\p{Lu}[a-z]?\.?[ -]*){1,4}$").unwrap());
+    let after = AFTER.get_or_init(|| regex::Regex::new(r"^(\D+?) ((?:\p{Lu}[a-z]?\.[ -]*){1,4}|\p{Lu}{1,3})$").unwrap());
+    let before = BEFORE.get_or_init(|| regex::Regex::new(r"^((?:\p{Lu}[a-z]?\.[ -]*){1,4})(\D+)$").unwrap());
+    let text = text.replace(" and ", ", ").replace('&', ", ").replace("et al.", ", others").replace("et al", ", others");
+    let mut out: Vec<String> = Vec::new();
+    let mut bare = false; // the last one is a surname without initials
+    for piece in text.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()) {
+        if piece == "others" || piece == "Jr." {
+            if piece == "others" {
+                out.push("others".into());
+            }
+            bare = false;
+        } else if bare && initials.is_match(piece) {
+            let last = out.last_mut()?;
+            *last = format!("{last}, {piece}");
+            bare = false;
+        } else if let Some(c) = after.captures(piece) {
+            out.push(format!("{}, {}", &c[1], c[2].trim()));
+            bare = false;
+        } else if let Some(c) = before.captures(piece) {
+            out.push(format!("{}, {}", &c[2], c[1].trim()));
+            bare = false;
+        } else {
+            if bare || piece.split_whitespace().count() > 4 || !piece.chars().any(char::is_uppercase) {
+                return None; // not a list of names
+            }
+            out.push(piece.to_string());
+            bare = true;
+        }
+    }
+    (!out.is_empty() && !(bare && out.len() > 1)).then(|| out.join(" and "))
+}
+
+/// Author, title, journal, volume and pages of a reference printed as "Authors (year) Title.
+/// Journal volume, pages" or "Authors (year), Title, Journal, volume, pages"; None for others.
+fn printed_article(text: &str) -> Option<[String; 5]> {
+    static YEAR: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static PLACE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let year = YEAR.get_or_init(|| regex::Regex::new(r"[,.]? ?\(?\b(?:1[89]|20)\d\d[a-z]?\)?[.,:]* ").unwrap());
+    let place = PLACE.get_or_init(|| regex::Regex::new(r"[,.]? (?:v\. ?|[Vv]ol\. ?)?(\d{1,4}(?:[–-]\d{1,4})?|[A-Z]\d{1,3}) ?(?:\([^)]{1,12}\))?[,:] ?(?:pp?\. ?|no\. ?[\d-]+, p\. ?)?([A-Z]{0,2}\d[\d.]{0,9}(?: ?[–—^e-] ?[A-Z]{0,2}\d+)?)").unwrap());
+    let y = year.find(text)?;
+    let author = bibtex_authors(text[..y.start() + usize::from(y.as_str().starts_with('.'))].trim())?;
+    let rest = &text[y.end()..];
+    // (Astronomers print no title: "2017, Icar, 297, 134".)
+    let p = place.captures_iter(rest).find(|c| c.get(0).is_some_and(|m| m.start() > 15 || journal_alone(rest[..m.start()].trim())))?;
+    let head = rest[..p.get(0)?.start()].trim();
+    let (title, journal) = title_and_journal(head, &p[0])?;
+    let journal = journal.trim_end_matches(',').trim();
+    // A chapter in a book is no article; a name of a journal is short.
+    if journal.len() > 90 || journal.len() < 3 || journal.starts_with("In ") || journal.starts_with("In:") || journal.contains("(Ed") || title.split_whitespace().count() == 1 {
+        return None;
+    }
+    Some([author, title.trim_matches(['"', '“', '”', ' ']).to_string(), journal.to_string(), p[1].to_string(), bibtex_pages(&p[2])])
+}
+
+/// "217^218", "653e677" and "192–194." as BibTeX writes them: "217--218".
+fn bibtex_pages(p: &str) -> String {
+    p.replace(['–', '—', '^', 'e'], "-").replace(' ', "").trim_end_matches('.').replace('-', "--")
+}
+
+/// Shortened words of journal names: a full stop after them does not end a title.
+const JOURNAL_WORDS: [&str; 30] = [
+    "Phys", "Planet", "Geophys", "Geochim", "Cosmochim", "Geochem", "Mineral", "Miner", "Meteorit", "Contrib", "Geol", "Petrol", "Chem", "Rev", "Proc", "Trans", "Natl", "Acad", "Astron", "Astrophys", "Lett", "Sci", "Nucl",
+    "Instrum", "Annu", "Annual", "Philos", "Phil", "Soc", "Mater",
+];
+
+/// Whether text can be the name of a journal alone: no words in small letters, as in
+/// "Philos. Trans. R. Soc. Lond. A" (titles in these lists are sentences).
+fn journal_alone(s: &str) -> bool {
+    let small = |w: &str| w.starts_with(char::is_lowercase) && !matches!(w, "of" | "the" | "and" | "in" | "for" | "et" | "der" | "für" | "de");
+    s.len() > 2 && s.starts_with(char::is_uppercase) && !s.contains([',', ':', '"', '“']) && s.split_whitespace().count() <= 8 && !s.split_whitespace().any(small)
+}
+
+/// Splits "Title. Journal" or "Title, Journal"; `place` is the volume and pages after it.
+/// The title is empty where only the journal is printed.
+fn title_and_journal<'a>(head: &'a str, place: &str) -> Option<(&'a str, &'a str)> {
+    if journal_alone(head) {
+        return Some(("", head));
+    }
+    // The title ends at the first full stop after a word, or, where commas part all, at the last one.
+    let stop = head.match_indices(['.', '?']).map(|(i, _)| i).find(|i| {
+        let word = head[..*i].rsplit([' ', '(', '-']).next().unwrap_or("");
+        let next = head[i + 1..].strip_prefix(' ');
+        word.chars().count() > 2 && !JOURNAL_WORDS.contains(&word) && next.is_some_and(|n| n.starts_with(char::is_uppercase)) && head[..*i].contains(' ')
+    });
+    let comma = head.rfind(", ").filter(|i| head[i + 2..].starts_with(char::is_uppercase));
+    let colon = head.rfind(": ").filter(|_| place.contains("v."));
+    Some(match (stop, comma) {
+        _ if colon.is_some() => (&head[..colon?], &head[colon? + 2..]),
+        (Some(s), c) if c.is_none_or(|c| {
+            // A comma within the title ("… from Kankan, Guinea. Earth …") does not end it; the one
+            // before an abbreviated journal ("…, J. Geophys. Res.") does.
+            let between = head.get(c + 2..s).unwrap_or("");
+            s < c || head[c..].contains(')') && !head[c..].contains('(') || !between.contains('.') && (between.contains(' ') || !place.starts_with(','))
+        }) => (head[..=s].trim_end_matches('.'), &head[s + 2..]),
+        (_, Some(c)) => (&head[..c], &head[c + 2..]),
+        // "… at 300 K. Phys. Earth Planet. Inter."
+        _ => head.match_indices(". ").find(|(i, _)| journal_alone(&head[i + 2..])).map(|(i, _)| (&head[..i], &head[i + 2..]))?,
+    })
+}
+
+/// As `printed_article`, for lists with the year last: "Authors, Title, Journal 280 (1979) 217–218",
+/// "Authors, Title. Journal 173, 307–330 (2017)", "Authors, Journal 1977, 286, 453" and
+/// "Authors, Title, Journal, 85, 6304–6318, 1980". The title is empty where none is printed.
+fn year_last_article(text: &str) -> Option<[String; 5]> {
+    static RES: std::sync::OnceLock<(Vec<regex::Regex>, regex::Regex, regex::Regex)> = std::sync::OnceLock::new();
+    let (places, name, number) = RES.get_or_init(|| {
+        let (vol, pages, year) = (r"(?:[Vv]ol\. ?)?(?P<v>\d{1,4}(?:[–-]\d{1,4})?|[A-Z]\d{1,3})", r"(?:pp?\. ?)?(?P<p>[A-Z]{0,2}\d[\d.]{0,9}(?: ?[–—^e-] ?[A-Z]{0,2}\d+)?)", r"(?:1[89]|20)\d\d");
+        let part = r" ?(?:\([^)]{1,12}\))?";
+        let surname = r"(?:(?:[Vv][ao]n|[Dd]e[rn]?|[Dd]el|[Dd]i|[Ll][ae]|El|zu|ter) )*(?:[dO]['’])?\p{Lu}[\p{L}'’-]+(?: Jr\.?)?";
+        let initials = r"(?:\p{Lu}[a-z]?\.[ -]*)";
+        (
+            [format!(r"[, ]{vol}{part}, {pages} ?\({year}\)"), format!(r"[, ]{vol} ?\({year}\),? {pages}"), format!(r"[, ]{year}, {vol},(?: \d+,)? {pages}"), format!(r"[, ]{vol}{part}, {pages}, {year}\b")].iter().map(|r| regex::Regex::new(r).unwrap()).collect(),
+            regex::Regex::new(&format!(r"^(?:(?P<i>{initials}{{1,4}})(?P<s>{surname})|(?P<t>{surname}),? (?P<j>{initials}{{1,4}})|(?P<o>et al\.?))(?P<sep>,? ?(?:and|&) |[,;] ?(?:and |& )?|[.:]? ?)")).unwrap(),
+            regex::Regex::new(r"^\s*[\[(]?\d{1,3}[\]).]*\s+").unwrap(),
+        )
+    });
+    let text = &text[number.find(text).map_or(0, |m| m.end())..];
+    let p = places.iter().filter_map(|r| r.captures(text)).min_by_key(|c| c.get(0).unwrap().start())?;
+    let mut rest = &text[..p.get(0)?.start()];
+    let mut authors: Vec<String> = Vec::new();
+    while let Some(n) = name.captures(rest) {
+        let get = |k: &str| n.name(k).map_or("", |m| m.as_str().trim());
+        authors.push(if n.name("o").is_some() { "others".into() } else { format!("{}{}, {}{}", get("s"), get("t"), get("i"), get("j")) });
+        rest = &rest[n[0].len()..];
+        if !n["sep"].contains([',', ';', '&']) && !n["sep"].contains("and") && !rest.starts_with("et al") {
+            break;
+        }
+    }
+    let rest = rest.trim().trim_end_matches(',').trim_start_matches([',', '.', ':', ' ']);
+    if authors.is_empty() || rest.len() < 3 || rest.starts_with(|c: char| c.is_ascii_digit()) || [" eds", "(Ed", "(ed", " ed.", "Eds."].iter().any(|e| rest.contains(e)) {
+        return None;
+    }
+    let (title, journal) = if let Some((t, j)) = rest.strip_prefix(['"', '“']).and_then(|r| r.split_once(['"', '”'])) {
+        (t.trim_end_matches([',', '.']), j.trim_start_matches([',', ' ']))
+    } else {
+        title_and_journal(rest, &p[0])?
+    };
+    let journal = journal.trim();
+    if journal.len() > 90 || journal.len() < 3 || journal.starts_with("In ") || journal.starts_with("in ") || journal.starts_with("In:") {
+        return None;
+    }
+    Some([authors.join(" and "), title.trim().to_string(), journal.to_string(), p["v"].to_string(), bibtex_pages(&p["p"])])
+}
+
 /// The paper's reference list as BibTeX (for Zotero, JabRef, LaTeX). With `online`, entries
-/// with a DOI are filled from Crossref; the rest become `@misc` entries holding the text as
-/// printed, so nothing is lost.
+/// with a DOI are filled from Crossref. The rest are read from the print: articles with their
+/// fields, others as `@misc`; each holds the text as printed, so nothing is lost.
 pub fn references_bibtex(doc: &Document, online: bool) -> crate::error::Result<String> {
     let refs = reference_list(doc);
     if refs.entries.is_empty() {
-        return Err(crate::error::GlyphbindError::InvalidArgument("No reference list found (no \"References\" heading)".into()));
+        return Err(no_list(doc));
     }
     let mut out = String::new();
     for (i, r) in refs.entries.iter().enumerate() {
-        let doi = crate::reference::find_doi(&r.text);
+        let doi = crate::reference::reference_doi(&r.text);
         if let (true, Some(d)) = (online, &doi) {
             if let Ok(w) = crate::reference::lookup(d) {
                 out.push_str(&w.bibtex());
@@ -352,14 +509,20 @@ pub fn references_bibtex(doc: &Document, online: bool) -> crate::error::Result<S
         }
         let key = format!("{}{}_{}", r.author.replace([' ', '\''], ""), r.year, i + 1);
         let esc = |s: &str| s.replace('&', "\\&").replace('%', "\\%").replace(['{', '}'], "");
-        let mut fields = vec![format!("  note = {{{}}}", esc(&r.text))];
+        let article = printed_article(&r.text).or_else(|| year_last_article(&r.text));
+        let mut fields = vec![];
+        if let Some(a) = &article {
+            // (Doubled braces keep the capitals of formulas and names.)
+            fields.extend(["author", "title", "journal", "volume", "pages"].iter().zip(a).filter(|(_, v)| !v.is_empty()).map(|(k, v)| if *k == "title" { format!("  title = {{{{{}}}}}", esc(v)) } else { format!("  {k} = {{{}}}", esc(v)) }));
+        }
+        fields.push(format!("  {} = {{{}}}", if article.is_some() { "annote" } else { "note" }, esc(&r.text)));
         if !r.year.is_empty() {
             fields.push(format!("  year = {{{}}}", r.year.trim_end_matches(char::is_alphabetic)));
         }
         if let Some(d) = doi {
             fields.push(format!("  doi = {{{d}}}"));
         }
-        out.push_str(&format!("@misc{{{key},\n{}\n}}\n\n", fields.join(",\n")));
+        out.push_str(&format!("@{}{{{key},\n{}\n}}\n\n", if article.is_some() { "article" } else { "misc" }, fields.join(",\n")));
     }
     Ok(out)
 }
@@ -380,6 +543,43 @@ pub fn retraction(crossref_json: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn printed_references_become_articles() {
+        let f = |t: &str| printed_article(t).unwrap_or_else(|| panic!("not read: {t}"));
+        let a = f("Xie X. and Sharp T. G. (2004) Majorite in shock veins from Kankan, Guinea. Earth Planet. Sci. Lett. 304(1–2), 257–270. http://dx.doi.org/10.1/x");
+        assert_eq!(a, ["Xie, X. and Sharp, T. G.", "Majorite in shock veins from Kankan, Guinea", "Earth Planet. Sci. Lett", "304", "257--270"].map(String::from));
+        let a = f("Lin, J.-F., D. L. Heinz, and H. K. Mao (2003), Stability of magnesiowustite, J. Geophys. Res., 108, B12345.");
+        assert_eq!(a, ["Lin, J.-F. and Heinz, D. L. and Mao, H. K.", "Stability of magnesiowustite", "J. Geophys. Res.", "108", "B12345"].map(String::from));
+        let a = f("Ohta, K., et al., 2012. Conductivity of (Mg, Fe)O solid solutions. Nature 439, 192–194.");
+        assert_eq!((a[0].as_str(), a[1].as_str(), a[2].as_str()), ("Ohta, K. and others", "Conductivity of (Mg, Fe)O solid solutions", "Nature"));
+        let a = f("Raymond, S. N., & Izidoro, A. 2017, Icar, 297, 134");
+        assert_eq!(a, ["Raymond, S. N. and Izidoro, A.", "", "Icar", "297", "134"].map(String::from));
+        let a = f("Shim, S.H., Shen, G., 2000. The equation of state of CaSiO3 perovskite to 108 GPa at 300 K. Phys. Earth Planet. Inter. 120, 327–338.");
+        assert_eq!(a[2], "Phys. Earth Planet. Inter");
+        assert_eq!(f("Xie, X., and Sharp, T.G., 2002, Fayalite in the Umbarger chondrite: Geology, v. 30, p. 18–59.")[2], "Geology");
+        // Books, chapters and lists with the year last are not of this kind.
+        for t in ["Lay, T., Wallace, T.C., 1995. Modern Global Seismology. Academic Press.", "Davies, G. F., Mechanics of subducted lithosphere, J. Geophys. Res., 85, 6304-6318, 1980."] {
+            assert_eq!(printed_article(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn references_with_the_year_last_become_articles() {
+        let f = |t: &str| year_last_article(t).unwrap_or_else(|| panic!("not read: {t}"));
+        for (text, want) in [
+            ("[2]  A. Putnis, G.D. Price, High-pressure (Mg,Fe)2SiO4 phases in the Tenham chondritic meteorite, Nature 280 (1979) 217^218.", ["Putnis, A. and Price, G.D.", "High-pressure (Mg,Fe)2SiO4 phases in the Tenham chondritic meteorite", "Nature", "280", "217--218"]),
+            ("17. W. von Engelhardt, J. Arndt, Shock metamorphism in lunar samples. Science 167, 669–670 (1970).", ["von Engelhardt, W. and Arndt, J.", "Shock metamorphism in lunar samples", "Science", "167", "669--670"]),
+            ("6. Terasaki, H., Frost, D. J. & Langenhorst, F. Percolative core formation in planetesimals. Earth Planet. Sci. Lett. 273, 132–137 (2008).", ["Terasaki, H. and Frost, D. J. and Langenhorst, F.", "Percolative core formation in planetesimals", "Earth Planet. Sci. Lett.", "273", "132--137"]),
+            ("[5]  V. Buchwald, Philos. Trans. R. Soc. Lond. A 1977, 286, 453.", ["Buchwald, V.", "", "Philos. Trans. R. Soc. Lond. A", "286", "453"]),
+            ("7. M. Murakami et al., Geophys. Res. Lett. 32, L03304 (2005).", ["Murakami, M. and others", "", "Geophys. Res. Lett.", "32", "L03304"]),
+            ("[11]  L. Gautron, M. Madon, A study of the stability of anorthite in the transition zone, Earth Planet. Sci. Lett. 125 (1994) 281^291.", ["Gautron, L. and Madon, M.", "A study of the stability of anorthite in the transition zone", "Earth Planet. Sci. Lett.", "125", "281--291"]),
+            ("Davies, G. F., Mechanics of subducted lithosphere, J. Geophys. Res., 85, 6304-6318, 1980.", ["Davies, G. F.", "Mechanics of subducted lithosphere", "J. Geophys. Res.", "85", "6304--6318"]),
+        ] {
+            assert_eq!(f(text), want.map(String::from), "{text}");
+        }
+        assert_eq!(year_last_article("[22] R.A.F. Grieve, M.R. Dence, Impact and Explosion Cratering, eds. D.J. Roddy (Pergamon, New York, 1977) p. 791."), None);
+    }
 
     #[test]
     fn lines_tags_and_retractions() {

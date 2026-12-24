@@ -1809,6 +1809,14 @@ fn security_policy_with_passwords_is_refused_clearly_off_windows() {
 /// The page panel folds away with « and comes back with » from the thin strip it leaves.
 #[test]
 fn page_panel_collapses_and_reopens() {
+    for touch in [false, true] {
+        crate::ui::TOUCH_TEST.set(touch);
+        page_panel_folds();
+    }
+    crate::ui::TOUCH_TEST.set(false);
+}
+
+fn page_panel_folds() {
     let mut h = Harness::new();
     h.open_paper("c.pdf", &["Collapsible panel"]);
     h.frame();
@@ -1939,7 +1947,8 @@ fn clicking_a_citation_goes_to_its_reference_in_every_view() {
         glyphbind_core::pages::insert_blank_page(&mut doc, p, 595.0, 842.0).unwrap();
     }
     let st = glyphbind_core::stamp::TextStyle { size: 14.0, ..Default::default() };
-    let body = vec!["as shown by Sharp et al. (1999) in shock veins.".to_string()];
+    // The citation is broken over two lines; its second half is clicked.
+    let body = vec!["as was shown before by Sharp et".to_string(), "al. (1999) in shock veins.".to_string()];
     glyphbind_core::stamp::add_text_block(&mut doc, 1, 0.1, 0.6, &body, &st, 24.0).unwrap();
     let refs: Vec<String> = ["References", "Chen M, Sharp TG (2004) Shock vein minerals. Nature 375:1-3", "Sharp TG, El Goresy A, Wopenka B (1999) A post-stishovite", "   SiO2 polymorph. Science 284:1511-1513"].iter().map(|s| s.to_string()).collect();
     glyphbind_core::stamp::add_text_block(&mut doc, 6, 0.1, 0.1, &refs, &st, 20.0).unwrap();
@@ -1955,7 +1964,7 @@ fn clicking_a_citation_goes_to_its_reference_in_every_view() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(h.app.cites.is_some(), "the reference list was never found");
-    let spot = h.app.page_citations(1).into_iter().next().expect("no citation found on page 1");
+    let spot = h.app.page_citations(1).into_iter().nth(1).expect("no broken citation found on page 1");
     let (s, doc) = (&h.app.session, &h.app.session.as_ref().unwrap().document);
     let _ = s;
     let a = glyphbind_core::stamp::page_user_to_frac(doc, 1, spot.bbox[0], spot.bbox[1]).unwrap();
@@ -2586,6 +2595,24 @@ fn touch_screens_need_no_keys() {
         crate::ui::sidebar::tap_select(&mut h.app, p);
     }
     assert_eq!(h.app.selection.iter().copied().collect::<Vec<u32>>(), vec![2, 3]);
+}
+
+/// Phones: the tool sheet is pulled up by its handle, and its main button is in sight.
+#[test]
+fn the_tool_sheet_follows_a_finger() {
+    crate::ui::TOUCH_TEST.set(true);
+    let mut h = Harness::new();
+    h.screen = Vec2::new(411.0, 860.0);
+    h.open_paper("s.pdf", &["One"]);
+    h.app.tool = Tool::Ocr;
+    h.frames(6);
+    let title = |h: &Harness| h.find_text("Show page", None).unwrap().top();
+    let before = title(&h);
+    let handle = Pos2::new(205.0, before - 11.0);
+    h.drag(handle, handle - Vec2::new(0.0, 150.0));
+    h.frames(4);
+    assert!(title(&h) < before - 100.0, "{before} {}", title(&h));
+    crate::ui::TOUCH_TEST.set(false);
 }
 
 /// Touch screens: a finger drawn up the page scrolls it (the page took the drag for itself, and
