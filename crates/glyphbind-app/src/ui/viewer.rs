@@ -175,7 +175,7 @@ fn image_at(app: &GlyphbindApp, page: u32, f: Frac) -> Option<(usize, [f64; 4])>
             return Some((op, b));
         }
     }
-    imgs.iter().rev().filter(|i| i.op_index.is_some() && inside(&i.bbox)).map(|i| (i.op_index.unwrap(), i.bbox)).next()
+    imgs.iter().rev().filter(|i| i.op_index.is_some() && inside(&i.shown)).map(|i| (i.op_index.unwrap(), i.bbox)).next()
 }
 
 /// Selected image as a screen rect, and whether `p` grabs its resize handle.
@@ -557,9 +557,11 @@ fn picture_areas(app: &GlyphbindApp, page: u32) {
     let areas = glyphbind_core::media::page_images(doc, page)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|i| {
-            let a = page_user_to_frac(doc, page, i.bbox[0], i.bbox[1]).ok()?;
-            let b = page_user_to_frac(doc, page, i.bbox[2], i.bbox[3]).ok()?;
+        .map(|i| i.shown)
+        .filter(|s| s[0] < s[2] && s[1] < s[3])
+        .filter_map(|s| {
+            let a = page_user_to_frac(doc, page, s[0], s[1]).ok()?;
+            let b = page_user_to_frac(doc, page, s[2], s[3]).ok()?;
             Some([a.0.min(b.0) as f32, a.1.min(b.1) as f32, a.0.max(b.0) as f32, a.1.max(b.1) as f32])
         })
         .collect();

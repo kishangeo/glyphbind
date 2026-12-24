@@ -4,7 +4,6 @@
 
 use lopdf::Document;
 
-use crate::error::Result;
 use crate::render::{RenderSnapshot, RenderedPage};
 use crate::text::TextLine;
 
@@ -29,7 +28,7 @@ impl Figure {
 }
 
 /// "Fig. 3", "Figure 12", "FIG. 2" at the start of a line.
-fn caption_label(line: &str) -> Option<String> {
+pub(crate) fn caption_label(line: &str) -> Option<String> {
     let t = line.trim_start();
     let lower = t.to_lowercase();
     let plen = ["figure", "fig.", "fig"].iter().find(|p| lower.starts_with(*p))?.len();
@@ -74,17 +73,54 @@ fn caption_label(line: &str) -> Option<String> {
     Some(t[..label_len].trim_end_matches(['.', ':', ' ']).to_string())
 }
 
+fn in_a_caption(l: &TextLine, captions: &[(String, String, [f64; 4])]) -> bool {
+    captions.iter().any(|(_, _, c)| l.bbox[1] >= c[1] - 1.0 && l.bbox[3] <= c[3] + 1.0 && l.bbox[0] >= c[0] - 1.0 && l.bbox[2] <= c[2] + 1.0)
+}
+
+/// The lines of a page that are running text.
+fn paragraphs<'a>(lines: &'a [TextLine], captions: &[(String, String, [f64; 4])]) -> Vec<&'a [f64; 4]> {
+    // Running text: long lines of words (labels in a figure are short).
+    let body: Vec<&[f64; 4]> = lines.iter().filter(|l| !in_a_caption(l, captions) && l.text.split_whitespace().filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2).count() > 5 && l.bbox[2] - l.bbox[0] > 150.0).map(|l| &l.bbox).collect();
+    // … in paragraphs: a line on its own is a row of labels.
+    body.iter().copied().filter(|b| body.iter().any(|o| *o != *b && overlaps_x(o, b) && (o[1] - b[1]).abs() < 2.0 * (b[3] - b[1]).max(o[3] - o[1]) && (o[1] - b[1]).abs() > 3.0)).collect()
+}
+
+/// The area of a figure's pictures with the axis numbers, titles and labels set around them.
+fn with_labels(pictures: [f64; 4], others: &[[f64; 4]], lines: &[TextLine], captions: &[(String, String, [f64; 4])], drawn: &[[f64; 4]], page: [f64; 4], head: f64) -> [f64; 4] {
+    let touch = |a: &[f64; 4], b: &[f64; 4], by: f64| a[0] - by < b[2] && b[0] - by < a[2] && a[1] - by < b[3] && b[1] - by < a[3];
+    let body = paragraphs(lines, captions);
+    let margin = (page[3] - page[1]) * 0.07;
+    let free = |b: &[f64; 4]| {
+        b[0] >= page[0] && b[2] <= page[2] && b[1] >= page[1] + margin && b[3] <= page[3] - head && !body.iter().copied().chain(captions.iter().map(|c| &c.2)).chain(others).any(|t| touch(t, b, 0.0))
+    };
+    // (Not a rule across the column.)
+    let shapes = drawn.iter().filter(|b| b[3] - b[1] > 1.5 || b[2] - b[0] < 60.0);
+    let words = lines.iter().filter(|l| !in_a_caption(l, captions) && l.text.chars().count() <= 40).map(|l| &l.bbox);
+    let mut left: Vec<&[f64; 4]> = shapes.chain(words).filter(|b| free(b)).collect();
+    let mut area = pictures;
+    // (Raised and lowered letters reach over their line's box.)
+    let room = |a: [f64; 4]| [0, 1, 2, 3].map(|i| if a[i] == pictures[i] { a[i] } else if i < 2 { a[i] - 2.0 } else { a[i] + 2.0 });
+    loop {
+        let (add, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(|b| touch(&area, b, 8.0));
+        // Nor so far that it takes in what is not the figure's.
+        let wider = add.iter().fold(area, |a: [f64; 4], b: &&[f64; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+        let far = (pictures[0] - wider[0]).max(wider[2] - pictures[2]).max(pictures[1] - wider[1]).max(wider[3] - pictures[3]);
+        if wider == area || far > 45.0 || body.iter().copied().chain(captions.iter().map(|c| &c.2)).chain(others).any(|t| touch(t, &wider, -1.0) && !touch(t, &pictures, -1.0)) {
+            return room(area);
+        }
+        area = wider;
+        left = rest;
+    }
+}
+
 /// The area of a figure drawn as lines and shapes, or on a scanned page (`scan`): between its
 /// caption and the running text above it, else below it.
-fn drawn_area(cap: &[f64; 4], lines: &[TextLine], captions: &[(String, String, [f64; 4])], drawn: &[[f64; 4]], scan: bool, page: [f64; 4]) -> Option<[f64; 4]> {
-    let in_caption = |l: &TextLine| captions.iter().any(|(_, _, c)| l.bbox[1] >= c[1] - 1.0 && l.bbox[3] <= c[3] + 1.0 && l.bbox[0] >= c[0] - 1.0 && l.bbox[2] <= c[2] + 1.0);
-    // Running text: long lines of words (labels in a figure are short).
-    let body: Vec<&[f64; 4]> = lines.iter().filter(|l| !in_caption(l) && l.text.split_whitespace().filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2).count() > 5 && l.bbox[2] - l.bbox[0] > 150.0).map(|l| &l.bbox).collect();
-    // … in paragraphs: a line on its own is a row of labels.
-    let body: Vec<&[f64; 4]> = body.iter().copied().filter(|b| body.iter().any(|o| *o != *b && overlaps_x(o, b) && (o[1] - b[1]).abs() < 2.0 * (b[3] - b[1]).max(o[3] - o[1]) && (o[1] - b[1]).abs() > 3.0)).collect();
+fn drawn_area(cap: &[f64; 4], lines: &[TextLine], captions: &[(String, String, [f64; 4])], drawn: &[[f64; 4]], scan: bool, page: [f64; 4], head: f64) -> Option<[f64; 4]> {
+    let (in_caption, body) = (|l: &TextLine| in_a_caption(l, captions), paragraphs(lines, captions));
     let stops: Vec<&[f64; 4]> = body.iter().copied().chain(captions.iter().map(|c| &c.2)).filter(|b| *b != cap && overlaps_x(b, cap)).collect();
     let above = (cap[3], stops.iter().filter(|b| b[1] >= cap[3] - 2.0).map(|b| b[1]).fold(page[3], f64::min));
     let below = (stops.iter().filter(|b| b[3] <= cap[1] + 2.0).map(|b| b[3]).fold(page[1], f64::max), cap[1]);
+    let labels: Vec<&[f64; 4]> = lines.iter().filter(|l| !in_caption(l) && !body.contains(&&l.bbox)).map(|l| &l.bbox).collect();
     [above, below, (page[1], page[3])].into_iter().enumerate().find_map(|(i, (y0, y1))| {
         // (On a scan nothing tells an empty band below from a figure.)
         if y1 - y0 < 40.0 || scan && i > 0 {
@@ -94,7 +130,11 @@ fn drawn_area(cap: &[f64; 4], lines: &[TextLine], captions: &[(String, String, [
             // The width of the column (or of the caption, when it is wider).
             let x = stops.iter().fold((cap[0], cap[2]), |x, b| (x.0.min(b[0]), x.1.max(b[2])));
             // (The running head is not part of it.)
-            [x.0, y0, x.1, y1.min(page[3] - (page[3] - page[1]) * 0.07)]
+            // … or of the labels, when no text stands beside.
+            let columns = body.iter().any(|b| b[0] >= cap[2] - 2.0 || b[2] <= cap[0] + 2.0);
+            let x = labels.iter().filter(|b| !columns && b[1] >= y0 && b[3] <= y1.min(page[3] - head)).fold(x, |x, b| (x.0.min(b[0] - 5.0), x.1.max(b[2] + 5.0)));
+            // (The caption's letters reach over the box that text recognition gave them.)
+            [x.0, y0 + 4.0, x.1, y1.min(page[3] - head)]
         } else {
             // What is drawn over the caption, and all that touches it.
             let mut left: Vec<&[f64; 4]> = drawn.iter().filter(|b| b[1] >= y0 - 2.0 && b[3] <= y1 + 2.0 && b[0] >= page[0] && b[2] <= page[2]).collect();
@@ -157,14 +197,51 @@ fn number(label: &str) -> &str {
     label.trim_start_matches(|c: char| !c.is_ascii_digit())
 }
 
+/// Where the running head of each page ends that has one: a line near the top that stands at the
+/// same height on another page, but for its numbers.
+pub(crate) fn running_heads(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashMap<u32, f64> {
+    running(pages, false)
+}
+
+/// The same at the foot of the pages: where the repeated line starts.
+pub(crate) fn running_feet(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashMap<u32, f64> {
+    running(pages, true)
+}
+
+fn running(pages: &[(u32, Vec<TextLine>)], foot: bool) -> std::collections::HashMap<u32, f64> {
+    let mut seen: std::collections::HashMap<String, Vec<(u32, [f64; 4])>> = Default::default();
+    for (page, lines) in pages {
+        let top = lines.iter().map(|l| l.bbox[3]).fold(f64::MIN, f64::max);
+        let bottom = lines.iter().map(|l| l.bbox[1]).fold(f64::MAX, f64::min);
+        for l in lines.iter().filter(|l| if foot { l.bbox[3] < bottom + 45.0 } else { l.bbox[1] > top - 30.0 }) {
+            let letters = |l: &TextLine| l.text.chars().filter(|c| c.is_alphabetic()).collect::<String>();
+            let words = letters(l);
+            // (Words that come again on their own page are a column of a table.)
+            if words.chars().count() >= if foot { 4 } else { 6 } && lines.iter().filter(|o| letters(o) == words).count() == 1 {
+                seen.entry(words).or_default().push((*page, l.bbox));
+            }
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    for places in seen.values() {
+        for (page, b) in places.iter().filter(|(p, b)| places.iter().any(|(o, c)| o != p && (c[1] - b[1]).abs() < 2.0)) {
+            let end = out.entry(*page).or_insert(if foot { b[3] } else { b[1] });
+            *end = if foot { b[3].max(*end) } else { b[1].min(*end) };
+        }
+    }
+    out
+}
+
 /// Captions and figure areas on every page.
 pub fn find_figures(doc: &Document) -> Vec<Figure> {
     let mut out = Vec::new();
     let pages: Vec<(u32, Vec<TextLine>)> = (1..=doc.get_pages().len() as u32).filter_map(|p| Some((p, crate::text::reading_lines(&crate::text::page_glyphs(doc, p).ok()?)))).collect();
     // The figures with a caption beyond doubt: other lines with their number may be sentences.
     let captioned: std::collections::HashSet<String> = pages.iter().flat_map(|(_, lines)| (0..lines.len()).filter(|i| !runs_on(lines, *i)).filter_map(|i| caption_label(&lines[i].text))).map(|l| number(&l).to_string()).collect();
+    let heads = running_heads(&pages);
     for (page, lines) in pages {
-        let images: Vec<[f64; 4]> = crate::text::page_images(doc, page).unwrap_or_default().into_iter().filter(|i| (i.bbox[2] - i.bbox[0]) > 30.0 && (i.bbox[3] - i.bbox[1]) > 30.0).map(|i| i.bbox).collect();
+        let head = heads.get(&page).copied();
+        let images: Vec<[f64; 4]> = crate::text::page_images(doc, page).unwrap_or_default().into_iter().map(|i| i.shown).filter(|b| b[2] - b[0] > 30.0 && b[3] - b[1] > 30.0).collect();
         let mut i = 0;
         let mut captions: Vec<(String, String, [f64; 4])> = Vec::new();
         while i < lines.len() {
@@ -219,12 +296,26 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
                 chosen[k] = (0..images.len()).filter(|i| { let b = &images[*i]; !claimed.contains(i) && !overlaps_x(b, cap) && b[1] < cap[3] && cap[1] < b[3] }).collect();
             }
             let mut area = (!chosen[k].is_empty()).then(|| chosen[k].iter().map(|i| images[*i]).fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]));
-            if area.is_none() {
+            {
                 let id = doc.get_pages().get(&page).copied().unwrap_or_default();
                 let size = crate::inspect::page_box(doc, id, b"CropBox").or_else(|| crate::inspect::page_box(doc, id, b"MediaBox")).unwrap_or([0.0, 0.0, 612.0, 792.0]);
+                // The page ends below its running head, and the rule under that.
+                let (size, head) = match head {
+                    Some(h) => ([size[0], size[1], size[2], size[3].min(h - 3.0)], 0.0),
+                    None => (size, (size[3] - size[1]) * 0.07),
+                };
                 let scan = images.iter().any(|b| b[0] <= cap[0] && b[1] <= cap[1] && b[2] >= cap[2] && b[3] >= cap[3]);
                 let drawn = drawn.get_or_insert_with(|| crate::plotdata::drawn_boxes(doc, page));
-                area = drawn_area(cap, &lines, &captions, drawn, scan, size);
+                // (Nor the rule under the running head.)
+                drawn.retain(|b| b[3] - b[1] > 4.0 || b[2] - b[0] < 60.0 || b[1] < size[3] - 10.0);
+                area = match area {
+                    Some(a) if !scan => {
+                        let others: Vec<[f64; 4]> = (0..images.len()).filter(|i| !chosen[k].contains(i)).map(|i| images[i]).collect();
+                        Some(with_labels(a, &others, &lines, &captions, drawn, size, head))
+                    }
+                    None => drawn_area(cap, &lines, &captions, drawn, scan, size, head),
+                    a => a,
+                };
             }
             out.push(Figure { page, label: label.clone(), caption: caption.clone(), area });
         }
@@ -232,15 +323,40 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
     out
 }
 
-/// The figure's area rendered as a picture (`dpi` dots per inch), including anything
-/// drawn over the images (labels, arrows, scale bars).
-pub fn render_figure(doc: &Document, snapshot: &RenderSnapshot, fig: &Figure, dpi: f32) -> Result<Option<RenderedPage>> {
-    let Some(a) = fig.area else { return Ok(None) };
-    let img = snapshot.render_page(fig.page, dpi / 72.0)?;
+/// Each figure's area rendered as a picture (`dpi` dots per inch), including anything drawn over
+/// the images (labels, arrows, scale bars), and what `make` turns it into. `None` for a figure
+/// without a picture, or on a page that cannot be drawn. Every page is drawn once, a few at the same time.
+pub fn render_figures<T: Send>(doc: &Document, snapshot: &RenderSnapshot, figs: &[Figure], dpi: f32, make: impl Fn(&Figure, RenderedPage) -> T + Sync) -> Vec<Option<T>> {
+    let mut pages: Vec<u32> = figs.iter().filter(|f| f.area.is_some()).map(|f| f.page).collect();
+    pages.sort_unstable();
+    pages.dedup();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::Mutex::new(figs.iter().map(|_| None).collect::<Vec<Option<T>>>());
+    // (Four pages at 600 dpi are already half a gigabyte.)
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 4).min(pages.len());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                while let Some(page) = pages.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let Ok(img) = snapshot.render_page(*page, dpi / 72.0) else { continue };
+                    for (i, f) in figs.iter().enumerate().filter(|(_, f)| f.page == *page) {
+                        let made = cut_out(doc, &img, f).map(|cut| make(f, cut));
+                        done.lock().unwrap()[i] = made;
+                    }
+                }
+            });
+        }
+    });
+    done.into_inner().unwrap()
+}
+
+/// The figure's part of its page's picture.
+fn cut_out(doc: &Document, img: &RenderedPage, fig: &Figure) -> Option<RenderedPage> {
+    let a = fig.area?;
     let corners = [(a[0], a[1]), (a[2], a[3]), (a[0], a[3]), (a[2], a[1])];
     let fr: Vec<(f64, f64)> = corners.iter().filter_map(|(x, y)| crate::stamp::page_user_to_frac(doc, fig.page, *x, *y).ok()).collect();
     if fr.len() < 4 {
-        return Ok(None);
+        return None;
     }
     let (w, h) = (img.width as f64, img.height as f64);
     let x0 = (fr.iter().map(|f| f.0).fold(f64::MAX, f64::min) * w).floor().clamp(0.0, w) as u32;
@@ -248,14 +364,14 @@ pub fn render_figure(doc: &Document, snapshot: &RenderSnapshot, fig: &Figure, dp
     let y0 = (fr.iter().map(|f| f.1).fold(f64::MAX, f64::min) * h).floor().clamp(0.0, h) as u32;
     let y1 = (fr.iter().map(|f| f.1).fold(f64::MIN, f64::max) * h).ceil().clamp(0.0, h) as u32;
     if x1 <= x0 + 4 || y1 <= y0 + 4 {
-        return Ok(None);
+        return None;
     }
     let mut rgba = Vec::with_capacity(((x1 - x0) * (y1 - y0) * 4) as usize);
     for y in y0..y1 {
         let row = (y * img.width) as usize * 4;
         rgba.extend_from_slice(&img.rgba[row + x0 as usize * 4..row + x1 as usize * 4]);
     }
-    Ok(Some(RenderedPage { width: x1 - x0, height: y1 - y0, rgba, scale: img.scale }))
+    Some(RenderedPage { width: x1 - x0, height: y1 - y0, rgba, scale: img.scale })
 }
 
 /// Captions as Markdown, linking each exported picture (file names from `files`).
@@ -275,6 +391,41 @@ pub fn figures_markdown(figs: &[Figure], files: &[Option<String>], title: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn running_heads_are_told_from_labels() {
+        let line = |text: &str, y: f64| TextLine { text: text.into(), bbox: [50.0, y, 250.0, y + 10.0], size: 10.0 };
+        let pages = vec![
+            (1, vec![line("Journal of Petrology, 2024", 750.0), line("Pressure (GPa)", 735.0)]),
+            (2, vec![line("2 Journal of Petrology, 2024", 751.0), line("Pressure (GPa)", 400.0)]),
+            (3, vec![line("Temperature", 750.0)]),
+        ];
+        let heads = running_heads(&pages);
+        assert_eq!((heads.get(&1), heads.get(&2), heads.get(&3)), (Some(&750.0), Some(&751.0), None));
+        let feet = running_feet(&[(1, vec![line("Text", 700.0), line("Published by Elsevier 1", 40.0)]), (2, vec![line("Text", 700.0), line("Published by Elsevier 2", 40.0)])]);
+        assert_eq!((feet.get(&1), feet.get(&2)), (Some(&50.0), Some(&50.0)));
+        let column = |page| (page, vec![line("Carroll (2008)", 750.0), line("Carroll (2008)", 735.0)]);
+        assert!(running_heads(&[column(1), column(2)]).is_empty());
+    }
+
+    #[test]
+    fn a_picture_brings_its_axis_labels() {
+        let line = |text: &str, bbox: [f64; 4]| TextLine { text: text.into(), bbox, size: 8.0 };
+        let caption = [100.0, 280.0, 300.0, 290.0];
+        let words = "running text of the paper goes on here in long lines";
+        let lines = vec![
+            line("2000", [80.0, 490.0, 97.0, 498.0]),
+            line("Time (s)", [180.0, 293.0, 215.0, 299.0]),
+            line("Fig. 1. Cooling", caption),
+            line(words, [100.0, 512.0, 300.0, 520.0]),
+            line(words, [100.0, 524.0, 300.0, 532.0]),
+            line("far", [20.0, 400.0, 40.0, 408.0]),
+        ];
+        let captions = vec![("Fig. 1".to_string(), "Fig. 1. Cooling".to_string(), caption)];
+        let (picture, beside) = ([100.0, 300.0, 300.0, 505.0], [306.0, 300.0, 500.0, 505.0]);
+        let drawn = [[96.0, 300.0, 100.0, 301.0], [302.0, 400.0, 310.0, 402.0]];
+        assert_eq!(with_labels(picture, &[beside], &lines, &captions, &drawn, [0.0, 0.0, 600.0, 800.0], 56.0), [78.0, 291.0, 300.0, 505.0]);
+    }
 
     #[test]
     fn caption_labels() {
@@ -344,7 +495,7 @@ mod tests {
         assert_eq!(figs[0].label, "Fig. 1");
         assert_eq!(figs[0].caption, "Fig. 1 Red test square used to check figure export");
         let snap = RenderSnapshot::from_document(&doc).unwrap();
-        let img = render_figure(&doc, &snap, &figs[0], 72.0).unwrap().unwrap();
+        let img = render_figures(&doc, &snap, &figs, 72.0, |_, img| img).remove(0).unwrap();
         // The square image fitted (aspect kept) into a 240 × 200 pt box: 200 × 200 px at 72 dpi.
         assert!((img.width as i32 - 200).abs() <= 2 && (img.height as i32 - 200).abs() <= 2, "{}x{}", img.width, img.height);
         let red = img.rgba.chunks(4).filter(|p| p[0] > 150 && p[1] < 80).count();

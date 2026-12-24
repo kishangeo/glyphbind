@@ -193,7 +193,7 @@ pub fn remove_covered_images(doc: &mut Document) -> Result<usize> {
             let imgs = crate::media::page_images(doc, page)?;
             let opaque = |i: &crate::text::PlacedImage| i.id.and_then(|id| doc.get_object(id).ok()).and_then(|o| o.as_stream().ok()).is_some_and(|s| !s.dict.has(b"SMask") && !s.dict.has(b"Mask") && !s.dict.has(b"ImageMask"));
             let inside = |a: [f64; 4], b: [f64; 4]| a[0] >= b[0] - 0.5 && a[1] >= b[1] - 0.5 && a[2] <= b[2] + 0.5 && a[3] <= b[3] + 0.5;
-            let hidden = imgs.iter().enumerate().find(|(i, a)| a.op_index.is_some() && imgs[i + 1..].iter().any(|b| b.op_index.is_some() && opaque(b) && inside(a.bbox, b.bbox)));
+            let hidden = imgs.iter().enumerate().find(|(i, a)| a.op_index.is_some() && imgs[i + 1..].iter().any(|b| b.op_index.is_some() && b.solid && opaque(b) && inside(a.shown, b.shown)));
             let Some((_, a)) = hidden else { break };
             crate::media::delete_image(doc, page, a.op_index.unwrap())?;
             removed += 1;
@@ -286,5 +286,24 @@ mod tests {
         assert_eq!(crate::media::page_images(&d, 1).unwrap().len(), 2);
         let (boxes, other) = transparency_areas(&d, 1).unwrap();
         assert!(boxes.is_empty() && !other);
+        // Nor is one removed that shows beside a cropped picture, or through a pale one.
+        for (before, stays) in [("", 1), ("0 0 20 20 re W n", 2), ("0 0 m 90 0 l 0 90 l h W n", 2), ("/Pale gs", 2)] {
+            let mut d = pages(1);
+            crate::media::add_image(&mut d, 1, (0.3, 0.3), (0.4, 0.4), &png).unwrap();
+            crate::media::add_image(&mut d, 1, (0.2, 0.2), (0.6, 0.6), &png).unwrap();
+            let (id, mut ops, mut res) = crate::text::page_content(&d, 1).unwrap();
+            res.set("ExtGState", dictionary! { "Pale" => dictionary! { "ca" => 0.5 } });
+            d.get_dictionary_mut(id).unwrap().set("Resources", res);
+            let last = ops.iter().rposition(|o| o.operator == "Do").unwrap();
+            ops.splice(last..last, lopdf::content::Content::decode(before.as_bytes()).unwrap().operations);
+            // (The clip is given in points: before the picture's own matrix.)
+            let cm = ops[..last].iter().rposition(|o| o.operator == "cm").unwrap();
+            let matrix = ops.remove(cm);
+            let at = ops.iter().rposition(|o| o.operator == "Do").unwrap();
+            ops.insert(at, matrix);
+            crate::text::set_page_content(&mut d, id, ops).unwrap();
+            remove_covered_images(&mut d).unwrap();
+            assert_eq!(crate::media::page_images(&d, 1).unwrap().len(), stays, "{before}");
+        }
     }
 }

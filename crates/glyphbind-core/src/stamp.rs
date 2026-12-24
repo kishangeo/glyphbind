@@ -144,9 +144,27 @@ pub fn page_frac_rect(doc: &Document, page: u32, a: (f64, f64), b: (f64, f64)) -
     Ok([ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)])
 }
 
-/// Encodes text for a WinAnsiEncoding font; characters it cannot represent become '?'.
+/// Encodes text for a WinAnsiEncoding font; characters it cannot represent become the one they
+/// look like ("−" a hyphen), a power "10⁻⁶" becomes "10^-6", and others '?'.
 pub(crate) fn win_ansi(text: &str) -> Vec<u8> {
-    text.chars()
+    let raised = |c: char| "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺".contains(c);
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(raised) {
+        let end = rest[at..].find(|c| !raised(c)).map_or(rest.len(), |n| at + n);
+        plain.push_str(&rest[..at]);
+        // (The font has ¹, ² and ³.)
+        if rest[at..end].chars().all(|c| "¹²³".contains(c)) {
+            plain.push_str(&rest[at..end]);
+        } else {
+            plain.push('^');
+            plain.extend(rest[at..end].chars().map(crate::text::alike));
+        }
+        rest = &rest[end..];
+    }
+    plain.push_str(rest);
+    plain
+        .chars()
         .map(|c| match c {
             '€' => 0x80,
             '‚' => 0x82,
@@ -161,9 +179,19 @@ pub(crate) fn win_ansi(text: &str) -> Vec<u8> {
             '”' => 0x94,
             '™' => 0x99,
             c if (c as u32) < 0x80 || (0xA0..=0xFF).contains(&(c as u32)) => c as u8,
-            _ => b'?',
+            c => match crate::text::alike(c) {
+                a if a.is_ascii() || a == 'µ' => a as u8,
+                _ => b'?',
+            },
         })
         .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn win_ansi_keeps_values() {
+    let shown = |t: &str| win_ansi(t).iter().map(|b| *b as char).collect::<String>();
+    assert_eq!(shown("−5 μm, 10⁻⁶ and 10¹⁴ m², ∼3 Ω"), "-5 µm, 10^-6 and 10^14 m², ~3 ?");
 }
 
 /// Helvetica advance widths (AFM, 1/1000 em) for ASCII 32..=126.

@@ -63,6 +63,9 @@ pub struct Glyph {
     pub space_after: bool,
     /// Drawn in no colour (text mode 3): the hidden text layer over a scan.
     pub invisible: bool,
+    /// Lies outside the frame of the figure it belongs to: a figure cut out of a whole page often
+    /// brings the rest of that page along, unseen.
+    pub cropped: bool,
 }
 
 impl Glyph {
@@ -723,6 +726,10 @@ struct TextState {
     font: Vec<u8>,
     /// Text rendering mode.
     mode: i64,
+    /// What is drawn shows only inside this box. (Rectangular clips; others are not followed.)
+    clip: Option<[f64; 4]>,
+    /// Drawn as it is: no transparency, blending or clip that is not followed.
+    solid: bool,
 }
 
 /// What to remove while walking: glyphs and images touching any of these rects.
@@ -737,6 +744,11 @@ struct Redact<'r> {
 
 fn intersects(a: &[f64; 4], b: &[f64; 4]) -> bool {
     a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+/// The part of `b` inside the clip `a`. (Nothing of it: an empty box.)
+fn within(a: Option<[f64; 4]>, b: [f64; 4]) -> [f64; 4] {
+    a.map_or(b, |a| [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])])
 }
 
 /// Whether a mark takes out a glyph drawn with matrix `m`: it touches it, and not only by the
@@ -810,6 +822,10 @@ struct Walker<'a, 'r> {
     originals: Vec<ObjectId>,
     /// Current page-level operator index.
     top: usize,
+    /// The clip a form is drawn in.
+    clip: Option<[f64; 4]>,
+    /// Drawn as it is: no transparency, blending or clip that is not followed.
+    solid: bool,
 }
 
 /// An image drawn on a page.
@@ -820,6 +836,11 @@ pub struct PlacedImage {
     pub id: Option<ObjectId>,
     /// Axis-aligned box on the page (user space).
     pub bbox: [f64; 4],
+    /// The part of the box that is not cropped away.
+    pub shown: [f64; 4],
+    /// Fills that part whole, whatever lies under it: upright, not see-through or blended, and
+    /// not in a clip of another shape. (Its own mask is not looked at.)
+    pub solid: bool,
     /// The transformation that maps the image's unit square onto the page.
     pub ctm: [f64; 6],
     /// Index of its `Do` in the page's own content; None inside a form XObject
@@ -860,10 +881,12 @@ impl<'a> Walker<'a, '_> {
     /// Walks `ops`, collecting glyphs; returns the ops with redacted glyphs/images removed.
     fn run(&mut self, ops: Vec<Operation>, res: &'a Dictionary, ctm: Mat, depth: usize) -> Vec<Operation> {
         let mut fonts: HashMap<Vec<u8>, Font<'a>> = HashMap::new();
-        let mut st = TextState { ctm, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, size: 0.0, font: vec![], mode: 0 };
+        let mut st = TextState { ctm, tc: 0.0, tw: 0.0, th: 1.0, tl: 0.0, rise: 0.0, size: 0.0, font: vec![], mode: 0, clip: self.clip, solid: self.solid };
         let mut stack: Vec<TextState> = Vec::new();
         let (mut tm, mut tlm) = (IDENTITY, IDENTITY);
         let mut out = Vec::with_capacity(ops.len());
+        // The path being made, if it is one rectangle, and whether it is to clip.
+        let (mut path, mut points, mut clips) = (None, 0, false);
         // Open marked content: its "actual text" and where its glyphs start.
         let mut marked: Vec<(Option<String>, usize)> = Vec::new();
 
@@ -873,6 +896,28 @@ impl<'a> Walker<'a, '_> {
             }
             let a = &op.operands;
             match op.operator.as_str() {
+                "re" if a.len() == 4 => {
+                    let [x, y, w, h] = [0, 1, 2, 3].map(|i| num(&a[i]));
+                    path = Some(bbox_of(&[(x, y), (x + w, y), (x + w, y + h), (x, y + h)].map(|(x, y)| apply(&st.ctm, x, y))));
+                    points += 1;
+                }
+                "m" | "l" | "c" | "v" | "y" => points += 2,
+                "W" | "W*" => clips = true,
+                "n" | "f" | "F" | "f*" | "S" | "s" | "B" | "B*" | "b" | "b*" => {
+                    match (path, points, clips) {
+                        (Some(p), 1, true) => st.clip = Some(within(st.clip, p)),
+                        (_, _, true) => st.solid = false,
+                        _ => {}
+                    }
+                    (path, points, clips) = (None, 0, false);
+                }
+                "gs" if !a.is_empty() => {
+                    let state = a[0].as_name().ok().and_then(|n| resolve_dict(self.doc, res, b"ExtGState", n)).and_then(|o| o.as_dict().ok());
+                    let plain = |k: &[u8], name: &[u8]| state.and_then(|d| d.get(k).ok()).map(|o| deref(self.doc, o)).is_none_or(|o| o.as_name().is_ok_and(|n| n == name));
+                    let alpha = state.and_then(|d| d.get(b"ca").ok()).map_or(1.0, |o| num(deref(self.doc, o)));
+                    // (Once see-through, taken for so until the "Q".)
+                    st.solid &= alpha >= 1.0 && plain(b"BM", b"Normal") && plain(b"SMask", b"None");
+                }
                 "BMC" => marked.push((None, 0)),
                 "BDC" => marked.push((a.get(1).and_then(|o| actual_text(self.doc, res, o)), self.glyphs.len())),
                 "EMC" => {
@@ -967,7 +1012,15 @@ impl<'a> Walker<'a, '_> {
                                 if let Ok(c) = crate::content::decode(&data) {
                                     let before = self.removed();
                                     let outer = std::mem::take(&mut self.changed);
-                                    let new_ops = self.run(c.operations, inner_res, mul(&m, &st.ctm), depth + 1);
+                                    let m = mul(&m, &st.ctm);
+                                    let frame = xs.dict.get(b"BBox").ok().and_then(|o| deref(self.doc, o).as_array().ok()).filter(|v| v.len() == 4).map(|v| {
+                                        let [a, b, c, d] = [0, 1, 2, 3].map(|i| num(deref(self.doc, &v[i])));
+                                        bbox_of(&[(a, b), (c, b), (c, d), (a, d)].map(|(x, y)| apply(&m, x, y)))
+                                    });
+                                    let clip = frame.map(|f| within(st.clip, f)).or(st.clip);
+                                    let around = (std::mem::replace(&mut self.clip, clip), std::mem::replace(&mut self.solid, st.solid));
+                                    let new_ops = self.run(c.operations, inner_res, m, depth + 1);
+                                    (self.clip, self.solid) = around;
                                     let inner = std::mem::replace(&mut self.changed, outer);
                                     if self.removed() != before {
                                         self.originals.extend(xobject_id(self.doc, res, &name));
@@ -988,6 +1041,8 @@ impl<'a> Walker<'a, '_> {
                                     name: name.clone(),
                                     id,
                                     bbox: bb,
+                                    shown: within(st.clip, bb),
+                                    solid: st.solid && (st.ctm[1].abs() + st.ctm[2].abs() < 1e-3 || st.ctm[0].abs() + st.ctm[3].abs() < 1e-3),
                                     ctm: st.ctm,
                                     op_index: (depth == 0).then_some(idx),
                                     width: dim(b"Width"),
@@ -1093,7 +1148,9 @@ impl<'a> Walker<'a, '_> {
                             kept.extend_from_slice(code_bytes);
                             let len = (trm[0] * trm[0] + trm[1] * trm[1]).sqrt().max(1e-9);
                             let dir = if fs * st.th < 0.0 { (-trm[0] / len, -trm[1] / len) } else { (trm[0] / len, trm[1] / len) };
-                            self.glyphs.push(Glyph { text, bbox: bb, size: scale, dir, op: self.top, font: font.and_then(|f| f.id), code: code_bytes.to_vec(), width: w0, space_before: false, space_after: false, invisible: st.mode == 3 });
+                            // (Letters that the frame's edge runs through count as seen.)
+                            let cropped = st.clip.is_some_and(|c| !intersects(&c, &bb));
+                            self.glyphs.push(Glyph { text, bbox: bb, size: scale, dir, op: self.top, font: font.and_then(|f| f.id), code: code_bytes.to_vec(), width: w0, space_before: false, space_after: false, invisible: st.mode == 3, cropped });
                         }
                         *tm = mul(&[1.0, 0.0, 0.0, 1.0, tx, 0.0], tm);
                     }
@@ -1141,7 +1198,7 @@ fn page_ops(doc: &Document, id: ObjectId) -> Result<(Vec<Operation>, Dictionary)
 pub fn page_images(doc: &Document, page: u32) -> Result<Vec<PlacedImage>> {
     let id = page_id(doc, page)?;
     let (ops, res) = page_ops(doc, id)?;
-    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0 };
+    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0, clip: None, solid: true };
     w.run(ops, &res, IDENTITY, 0);
     Ok(w.images)
 }
@@ -1175,28 +1232,41 @@ pub(crate) fn mat_mul(a: &[f64; 6], b: &[f64; 6]) -> [f64; 6] {
     mul(a, b)
 }
 
-/// Every visible glyph on a page, in content order.
+/// Every glyph on a page that is not cropped away, in content order.
 pub fn page_glyphs(doc: &Document, page: u32) -> Result<Vec<Glyph>> {
+    Ok(glyphs_and_cropped(doc, page)?.0)
+}
+
+/// The glyphs of a page, and apart from them those in the cropped-away part of a figure: nobody
+/// sees these, but they are in the file, so a search for what to redact has to look there too.
+pub fn glyphs_and_cropped(doc: &Document, page: u32) -> Result<(Vec<Glyph>, Vec<Glyph>)> {
     let id = page_id(doc, page)?;
     let (ops, res) = page_ops(doc, id)?;
-    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0 };
+    let mut w = Walker { doc, glyphs: Vec::new(), redact: None, changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0, clip: None, solid: true };
     w.run(ops, &res, IDENTITY, 0);
-    let blank: Vec<bool> = w.glyphs.iter().map(|g| g.text.trim().is_empty()).collect();
-    let strings = blank.iter().filter(|b| **b).count() * 50 < blank.len() && a_string_a_word(&w.glyphs);
+    let (mut cropped, mut seen): (Vec<Glyph>, Vec<Glyph>) = w.glyphs.into_iter().partition(|g| g.cropped);
+    finish(&mut seen);
+    finish(&mut cropped);
+    Ok((seen, cropped))
+}
+
+/// Marks the spaces between glyphs, and makes maths letters and accents plain.
+fn finish(glyphs: &mut Vec<Glyph>) {
+    let blank: Vec<bool> = glyphs.iter().map(|g| g.text.trim().is_empty()).collect();
+    let strings = blank.iter().filter(|b| **b).count() * 50 < blank.len() && a_string_a_word(glyphs);
     // A space, or the end of a string that is a word, between a glyph and the next.
-    let parted: Vec<bool> = (1..blank.len()).map(|i| blank[i - 1] || blank[i] || (strings && w.glyphs[i].op != w.glyphs[i - 1].op)).collect();
-    for (i, g) in w.glyphs.iter_mut().enumerate() {
+    let parted: Vec<bool> = (1..blank.len()).map(|i| blank[i - 1] || blank[i] || (strings && glyphs[i].op != glyphs[i - 1].op)).collect();
+    for (i, g) in glyphs.iter_mut().enumerate() {
         g.space_before = i > 0 && parted[i - 1];
         g.space_after = parted.get(i).copied().unwrap_or(false);
     }
-    for g in &mut w.glyphs {
+    for g in glyphs.iter_mut() {
         if g.text.chars().any(|c| plain_letter(c) != c) {
             g.text = g.text.chars().map(plain_letter).collect();
             g.font = None; // its code is the maths letter's
         }
     }
-    join_accents(&mut w.glyphs);
-    Ok(w.glyphs)
+    join_accents(glyphs);
 }
 
 /// The accents drawn as signs of their own, the letters they go with and the two as one.
@@ -1268,7 +1338,11 @@ fn join_accents(glyphs: &mut [Glyph]) {
 /// print, and "Stoffler" is to find "Stöffler". Always one character for one.
 pub(crate) fn alike(c: char) -> char {
     match c {
-        '−' | '–' | '‐' | '‑' => '-',
+        '−' | '–' | '‐' | '‑' | '⁻' => '-',
+        '⁺' => '+',
+        '¹' => '1',
+        '²' | '³' => (c as u32 as u8 - 0xB2 + b'2') as char,
+        '⁰' | '⁴'..='⁹' => (b'0' + (c as u32 - 0x2070) as u8) as char,
         'μ' => 'µ',
         '∼' | '˜' => '~',
         '’' | '‘' => '\'',
@@ -1387,7 +1461,97 @@ fn bucket_lines<'g>(glyphs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
             _ => lines.push((vec![g], c)),
         }
     }
-    lines.into_iter().map(|(l, _)| in_order(l, f)).collect()
+    let mut lines: Vec<Vec<&Glyph>> = lines.into_iter().map(|(l, _)| in_order(l, f)).collect();
+    indices_to_their_lines(&mut lines, f);
+    lines
+}
+
+/// The small digits of a formula or power may lie so far below or above the middle of their line
+/// that they make a line of their own ("KAlSi O" and then "3 8"), or go with a line of the next
+/// column: each goes back to the line with a larger letter right beside it.
+fn indices_to_their_lines<'g>(lines: &mut Vec<Vec<&'g Glyph>>, f: &Frame) {
+    let mut moved = vec![false; lines.len()];
+    for i in 0..lines.len() {
+        let near = i.saturating_sub(4)..(i + 5).min(lines.len());
+        let size = |l: &[&Glyph]| l.iter().map(|g| g.size).fold(0.0, f64::max);
+        // Most lines have no letters smaller than those around them.
+        let least = lines[i].iter().map(|g| g.size).fold(f64::MAX, f64::min);
+        if !near.clone().any(|j| least < size(&lines[j]) * 0.85) {
+            continue;
+        }
+        let line = std::mem::take(&mut lines[i]);
+        let (mut left, mut a) = (Vec::new(), 0);
+        for b in 1..=line.len() {
+            if b < line.len() && f.span(line[b]).0 - f.span(line[b - 1]).1 < line[b].size * 0.3 {
+                continue;
+            }
+            let run = &line[a..b];
+            a = b;
+            let (x0, x1, y, h) = (f.span(run[0]).0, f.span(run[run.len() - 1]).1, f.key(run[0]).1, size(run));
+            // How far the run is from a larger letter that it touches; none if it lies under one.
+            let beside = |l: &[&Glyph]| {
+                // (More than twice as large is the first letter of a chapter.)
+                let large = || l.iter().filter(|g| h < g.size * 0.85 && h > g.size * 0.45 && (f.key(g).1 - y).abs() < g.size * 0.75);
+                let mid = (x0 + x1) / 2.0;
+                if large().any(|g| f.span(g).0 < mid && mid < f.span(g).1) {
+                    return None;
+                }
+                let touch = |g: &&&Glyph| (x0 - f.span(g).1).abs().min((f.span(g).0 - x1).abs()) < g.size * 0.25;
+                large().filter(touch).map(|g| (f.key(g).1 - y).abs()).min_by(f64::total_cmp)
+            };
+            let to = if run.len() > 8 { None } else { near.clone().filter(|j| *j != i).filter_map(|j| Some((j, beside(&lines[j])?))).min_by(|a, b| a.1.total_cmp(&b.1)) };
+            match to {
+                Some((j, _)) => {
+                    lines[j].extend_from_slice(run);
+                    moved[j] = true;
+                }
+                None => left.extend_from_slice(run),
+            }
+        }
+        lines[i] = left;
+    }
+    for i in (0..lines.len()).filter(|i| moved[*i]) {
+        lines[i] = in_order(std::mem::take(&mut lines[i]), f);
+    }
+    lines.retain(|l| !l.is_empty());
+}
+
+/// Which glyphs of a line are the power, or the note mark, of the number before them: smaller
+/// digits, or a sign and digits, raised after a digit. Read as plain digits they would change the
+/// value ("10³" is not 103, nor "45.2¹" 45.21).
+pub(crate) fn raised_digits(line: &[&Glyph]) -> Vec<bool> {
+    let f = Frame::of(line);
+    let digit = |g: &Glyph| g.text.ends_with(|c: char| c.is_ascii_digit());
+    let mut out = vec![false; line.len()];
+    let mut base: Option<&Glyph> = None;
+    for i in 0..line.len() {
+        let (g, before) = (line[i], i.checked_sub(1).map(|k| line[k]));
+        let raised = |g: &Glyph| base.is_some_and(|b| digit(b) && g.size < b.size * 0.85 && f.key(g).1 > f.key(b).1 + b.size * 0.12);
+        let sign = |g: &Glyph| matches!(g.text.as_str(), "-" | "−" | "–" | "+");
+        let close = before.is_some_and(|p| f.span(g).0 - f.span(p).1 < g.size * 0.3);
+        out[i] = close && raised(g) && {
+            let follows = i > 0 && (out[i - 1] || base.is_some_and(|b| std::ptr::eq(b, line[i - 1])));
+            let plain = !g.text.is_empty() && g.text.chars().all(|c| c.is_ascii_digit() || "-−–+".contains(c));
+            // A sign only with its digits: "5+" is no power.
+            follows && plain && (!sign(g) || line.get(i + 1).is_some_and(|n| digit(n) && raised(n)))
+        };
+        if !out[i] {
+            base = Some(g);
+        }
+    }
+    out
+}
+
+/// "-3" as "⁻³".
+pub(crate) fn as_raised(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '0'..='9' => "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().nth(c as usize - '0' as usize).unwrap_or(c),
+            '-' | '−' | '–' => '⁻',
+            '+' => '⁺',
+            c => c,
+        })
+        .collect()
 }
 
 fn drawn_again(a: &Glyph, b: &Glyph, f: &Frame) -> bool {
@@ -1441,13 +1605,13 @@ fn make_line(gs: &[&Glyph], f: &Frame) -> TextLine {
     let mut bbox = gs[0].bbox;
     let mut prev: Option<&Glyph> = None;
     let visible = word_gap(gs);
-    for g in gs {
+    for (g, raised) in gs.iter().zip(raised_digits(gs)) {
         if let Some(p) = prev {
             if g.starts_word(p, f.span(g).0 - f.span(p).1, visible) && !text.ends_with(' ') && !g.text.starts_with(' ') {
                 text.push(' ');
             }
         }
-        text.push_str(&g.text);
+        if raised { text.push_str(&as_raised(&g.text)) } else { text.push_str(&g.text) }
         bbox = [bbox[0].min(g.bbox[0]), bbox[1].min(g.bbox[1]), bbox[2].max(g.bbox[2]), bbox[3].max(g.bbox[3])];
         prev = Some(g);
     }
@@ -1828,7 +1992,7 @@ fn redact_with(doc: &mut Document, page: u32, rects: &[[f64; 4]], fill: Option<[
     let id = page_id(doc, page)?;
     let (ops, res) = page_ops(doc, id)?;
     let (new_ops, changed, glyphs, images, images_removed, originals) = {
-        let mut w = Walker { doc, glyphs: Vec::new(), redact: Some(Redact { rects, glyphs: 0, images: 0, images_removed: 0, text_only }), changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0 };
+        let mut w = Walker { doc, glyphs: Vec::new(), redact: Some(Redact { rects, glyphs: 0, images: 0, images_removed: 0, text_only }), changed: Vec::new(), images: Vec::new(), copies: 0, originals: Vec::new(), top: 0, clip: None, solid: true };
         let new_ops = w.run(ops, &res, IDENTITY, 0);
         let r = w.redact.take().unwrap();
         (new_ops, w.changed, r.glyphs, r.images, r.images_removed, w.originals)
@@ -2178,6 +2342,25 @@ mod tests {
     }
 
     #[test]
+    fn small_digits_stay_with_their_line() {
+        // "KAlSi3O8 at 10⁻⁶ or 45.2¹ of 3He" (Courier: 6 a letter at 10 pt, 3.6 at 6 pt), with
+        // the lowered digits so low, and the raised so high, that they make lines of their own.
+        let at = |t: &str, x: f64, up: f64, size: f64| format!("1 0 0 1 {x} {} Tm /F1 {size} Tf ({t}) Tj ", 700.0 + up);
+        let s = [
+            at("KAlSi", 72.0, 0.0, 10.0), at("3", 102.0, -4.0, 6.0), at("O", 105.6, 0.0, 10.0), at("8", 111.6, -4.0, 6.0), at("at 10", 121.2, 0.0, 10.0), at("-6", 151.2, 5.5, 6.0),
+            at("or 45.2", 164.4, 0.0, 10.0), at("1", 206.4, 5.5, 6.0), at("of", 216.0, 0.0, 10.0), at("3", 234.0, 5.5, 6.0), at("He", 237.6, 0.0, 10.0),
+        ];
+        let d = page(&format!("BT {} ET", s.concat()), courier());
+        assert_eq!(page_text(&d, 1).trim(), "KAlSi3O8 at 10⁻⁶ or 45.2¹ of 3He");
+        let g = page_glyphs(&d, 1).unwrap();
+        assert_eq!(find_on_page(&g, "KAlSi3O8").len(), 1);
+        for q in ["10-6", "10⁻⁶"] {
+            assert_eq!(crate::inspect::search_text(&d, q, 5).len(), 1, "{q}");
+            assert_eq!(find_on_page(&g, q).len(), 1, "{q}");
+        }
+    }
+
+    #[test]
     fn maths_letters_are_plain_letters() {
         let plain = |s: &str| s.chars().map(plain_letter).collect::<String>();
         assert_eq!(plain("𝑇 𝑎𝑧 𝐀𝐙 ℎ 𝜇m 𝛼𝜔 𝛀 𝜕 𝟎𝟗 𝝈"), "T az AZ h μm αω Ω ∂ 09 σ");
@@ -2388,6 +2571,37 @@ mod tests {
         redact(&mut d, 1, &[[90.0, 690.0, 160.0, 720.0]], None).unwrap();
         let t = page_text(&d, 1);
         assert!(!t.contains("Secret") && t.contains("olivine") && t.contains("data"), "{t}");
+    }
+
+    /// A figure cut out of a whole page: the rest of that page is not read, but redaction finds it.
+    #[test]
+    fn text_cropped_away_from_a_figure_is_not_read() {
+        let mut d = doc();
+        let pid = d.get_pages()[&1];
+        let res = d.get_dictionary(pid).unwrap().get(b"Resources").unwrap().as_dict().unwrap().clone();
+        let text = b"BT /F1 10 Tf 100 700 Td (Fig label) Tj 0 -300 Td (mail a.b@example.org) Tj ET".to_vec();
+        let form = |b: [i64; 4]| dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => b.map(Object::from).to_vec(), "Resources" => res.clone() };
+        for (frame, content) in [([90, 690, 200, 720], "/F Do"), ([0, 0, 612, 792], "q 90 690 110 30 re W n /F Do Q")] {
+            let f = d.add_object(Stream::new(form(frame), text.clone()));
+            let c = d.add_object(Stream::new(dictionary! {}, content.as_bytes().to_vec()));
+            let p = d.get_dictionary_mut(pid).unwrap();
+            p.set("Contents", c);
+            p.set("Resources", dictionary! { "XObject" => dictionary! { "F" => f } });
+            assert_eq!(page_text(&d, 1).trim(), "Fig label", "{content}");
+            let hits = crate::patterns::find_pattern(&d, crate::patterns::Pattern::Email);
+            assert_eq!(hits.len(), 1, "{content}");
+            redact(&mut d, 1, &hits[0].rects, None).unwrap();
+            assert!(crate::patterns::find_pattern(&d, crate::patterns::Pattern::Email).is_empty(), "{content}");
+            assert_eq!(page_text(&d, 1).trim(), "Fig label", "{content}");
+        }
+        // A clip ends with its "Q", and one that is no rectangle is not followed.
+        for content in ["q 0 0 9 9 re W n Q BT /F1 10 Tf 100 700 Td (seen) Tj ET", "0 0 m 9 0 l 9 9 l h W n BT /F1 10 Tf 100 700 Td (seen) Tj ET"] {
+            let c = d.add_object(Stream::new(dictionary! {}, content.as_bytes().to_vec()));
+            let p = d.get_dictionary_mut(pid).unwrap();
+            p.set("Contents", c);
+            p.set("Resources", res.clone());
+            assert_eq!(page_text(&d, 1).trim(), "seen", "{content}");
+        }
     }
 
     /// Replacing a word of a scan's hidden text layer writes text that can be seen.

@@ -1809,6 +1809,14 @@ fn security_policy_with_passwords_is_refused_clearly_off_windows() {
 /// The page panel folds away with « and comes back with » from the thin strip it leaves.
 #[test]
 fn page_panel_collapses_and_reopens() {
+    for touch in [false, true] {
+        crate::ui::TOUCH_TEST.set(touch);
+        page_panel_folds();
+    }
+    crate::ui::TOUCH_TEST.set(false);
+}
+
+fn page_panel_folds() {
     let mut h = Harness::new();
     h.open_paper("c.pdf", &["Collapsible panel"]);
     h.frame();

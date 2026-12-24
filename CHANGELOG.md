@@ -28,6 +28,16 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 - Papers saved from Wiley's web reader, whose pages are pictures with only a "Downloaded from" stamp as text, are seen as needing OCR. (Glyphbind took the stamp for the page's text and skipped them.)
 - The OCR panel no longer slows Glyphbind down with long papers. (It looked at every page again for every frame: over a second each with 60 pages.)
 - Rename from the title finds the title more often: right for 402 of 415 papers tried, 320 before. Journal names, "doi:…" and enlarged first letters are no longer taken for it, and formulas keep their digits (MgSiO3).
+- Small digits stay on their line when text is copied, searched or exported: "KAlSi3O8" was split over two lines in many papers. Powers keep their value ("10⁻⁶", not "10-6"), and are found by typing 10-6 too.
+- Tables beside a column of text, or with a note under them, are exported whole more often, instead of in pieces. (In 370 papers, 225 tables were in pieces, 404 before.)
+- Text that a cropped figure hides is no longer read. Some papers' figures bring along the rest of the page they were cut from, unseen: whole paragraphs were copied, searched and exported with hidden text mixed in. (8 of 497 papers.) Redaction still finds and removes such hidden text.
+- Tables: chart labels, book indexes, numbered equations and bulleted lists are no longer exported as tables; rows joined by a tall brace stay apart; tables with sums printed between their rows are found; and the same paper always gives the same file.
+- Tables: columns of numbers set close together are separate cells ("5.48 (1.43) 32.5" was one), and program listings are no longer exported as tables.
+- Export figures: the numbers, titles and panel letters around a picture are exported with it. Many graphs came without their axes. What is cropped away from a picture no longer counts, so its figure isn't exported with the paragraph above it.
+- Export to Word: tables become Word tables, and figures come as pictures above their captions; both were lost or turned into loose lines before. Section names (Introduction, Results, References…) and numbered heads (2.1 Samples) are headings; text in large print no longer is. The text runs on from column to column and page to page, without the page numbers and repeated headers and footers.
+- Export figures: takes about a third less time, as each page is drawn once and several at a time. The journal's running head is no longer part of a figure at the top of a page, figures on scanned pages end before their caption, and wide ones are no longer cut to the width of a short caption.
+- Discard hidden pictures leaves a picture that shows through or beside the one over it (cropped, see-through or rotated).
+- Text typed or rewritten in a standard font keeps minus signs, µ and powers ("10^-6") instead of "?".
 - Android: the tool sheet can be pulled up by its handle, and opens tall enough to show the whole Recognize text button.
 
 ## 0.3.16 - 2026-12-22

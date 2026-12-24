@@ -46,8 +46,12 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     // Narrow screens: a sheet along the bottom, so the page stays in sight above it; drag its top
     // edge to make it taller or shorter.
     let phone = super::compact(ctx);
+    let grab = root.style().interaction.resize_grab_radius_side;
     let panel = if phone {
         let h = root.available_height();
+        // Its edge, with the handle, is caught by a finger. (Only here: the side panels have
+        // buttons that near to their edges.)
+        root.style_mut().interaction.resize_grab_radius_side = 14.0;
         egui::Panel::bottom("tool_sheet").resizable(true).default_size(h * 0.6).min_size(140.0).max_size((h - 120.0).max(160.0))
     } else {
         egui::Panel::right("tool_panel").resizable(true).default_size(320.0).min_size(280.0).max_size(max_w)
@@ -116,6 +120,7 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
             ui.set_min_width((rows.content_size.x + 6.0).min(max_w - 20.0));
         }
     });
+    root.style_mut().interaction.resize_grab_radius_side = grab;
     // Narrow screens: a tool that works on the page (sticky note, highlight, measure…) was
     // chosen: show the page to use it on.
     if super::compact(ctx) && app.click_tool != click_tool && app.click_tool != ClickTool::None {
@@ -1826,7 +1831,7 @@ fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if wide(&mut c[1], "XML…").on_hover_text("XML 1.0 following the document's tags (or its paragraphs when untagged)").clicked() {
             export_doc(ctx, app, "xml");
         }
-        if wide(&mut c[0], "📄 Word (.docx)…").clicked() {
+        if wide(&mut c[0], "📄 Word (.docx)…").on_hover_text("Text with headings, tables, and figures above their captions").clicked() {
             export_doc(ctx, app, "docx");
         }
         if wide(&mut c[1], "📊 Excel (.xlsx)…").clicked() {
@@ -1989,7 +1994,7 @@ fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {
     let doc = s.document.clone();
     let title = actions::stem(app);
     app.spawn_job(ctx, "Exporting figures", move || {
-        use glyphbind_core::figures::{figures_markdown, find_figures, render_figure};
+        use glyphbind_core::figures::{figures_markdown, find_figures, render_figures};
         let figs = find_figures(&doc);
         if figs.is_empty() {
             return JobResult::Status("No figure captions (\"Fig. 1 …\") found.".into());
@@ -1998,15 +2003,15 @@ fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {
             Ok(s) => s,
             Err(e) => return JobResult::Status(format!("⚠ {e}")),
         };
-        let mut files = Vec::new();
-        for f in &figs {
+        let saved = render_figures(&doc, &snap, &figs, 200.0, |f, img| {
             let name = f.file_name();
-            let png = render_figure(&doc, &snap, f, 200.0).ok().flatten().and_then(|img| img.to_png().ok());
-            if let Some(Err(e)) = png.as_ref().map(|png| std::fs::write(dir.join(&name), png)) {
-                return JobResult::Status(format!("⚠ Could not save {name}: {e}"));
-            }
-            files.push(png.map(|_| name));
-        }
+            let Ok(png) = img.to_png() else { return Ok(None) };
+            std::fs::write(dir.join(&name), png).map(|_| Some(name.clone())).map_err(|e| format!("⚠ Could not save {name}: {e}"))
+        });
+        let files: Vec<Option<String>> = match saved.into_iter().map(|f| f.unwrap_or(Ok(None))).collect() {
+            Ok(files) => files,
+            Err(e) => return JobResult::Status(e),
+        };
         let pictures = files.iter().flatten().count();
         let md = figures_markdown(&figs, &files, &title);
         JobResult::Status(match std::fs::write(dir.join(format!("{title}_figures.md")), md) {
@@ -2092,8 +2097,8 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
                 let q = app.search_query.clone();
                 let mut marks = Vec::new();
                 for p in 1..=app.page_count() {
-                    if let Ok(g) = glyphbind_core::text::page_glyphs(&s.document, p) {
-                        marks.extend(glyphbind_core::text::find_on_page(&g, &q).into_iter().map(|r| (p, [r[0] - 0.5, r[1] - 0.5, r[2] + 0.5, r[3] + 0.5])));
+                    if let Ok((seen, cropped)) = glyphbind_core::text::glyphs_and_cropped(&s.document, p) {
+                        marks.extend([seen, cropped].iter().flat_map(|g| glyphbind_core::text::find_on_page(g, &q)).map(|r| (p, [r[0] - 0.5, r[1] - 0.5, r[2] + 0.5, r[3] + 0.5])));
                     }
                 }
                 app.status_message = format!("Marked {} occurrence(s) of \"{}\"", marks.len(), q.trim());

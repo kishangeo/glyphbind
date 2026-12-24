@@ -118,8 +118,6 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
             s.spacing.interact_size.y = 40.0;
             s.spacing.button_padding = egui::vec2(12.0, 9.0);
             s.spacing.item_spacing = egui::vec2(10.0, 9.0);
-            // The edge of the tool sheet, with its handle, is caught by a finger.
-            s.interaction.resize_grab_radius_side = 14.0;
             s.spacing.icon_width = 20.0;
             s.spacing.icon_width_inner = 12.0;
             for (style, size) in [(TextStyle::Body, 15.5), (TextStyle::Button, 15.5), (TextStyle::Small, 13.0), (TextStyle::Heading, 21.0)] {
