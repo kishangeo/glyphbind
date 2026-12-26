@@ -75,6 +75,9 @@ at 335 118 6; keyboard gestures-search
 adb shell input keyevent 111; sleep 3
 at 200 165 5; keyboard gestures-search-again
 adb shell input keyevent 111; sleep 2; at 18 165 3
+# A field inside a tool's panel: Redact, "Word or phrase".
+tool redact-field 332 578; at 84 728 6; keyboard panel-field
+adb shell input keyevent 111; sleep 3; at 380 446 3
 adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 8; shot sideways
 at 838 95 6; keyboard sideways-search
 adb shell input keyevent 111; sleep 2
