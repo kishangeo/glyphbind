@@ -1203,6 +1203,23 @@ pub fn page_images(doc: &Document, page: u32) -> Result<Vec<PlacedImage>> {
     Ok(w.images)
 }
 
+/// Where the pictures of a page are shown. A scan stored as many low strips, one under the
+/// other, is one picture.
+pub(crate) fn picture_areas(images: &[PlacedImage]) -> Vec<[f64; 4]> {
+    let strip = |b: &[f64; 4]| b[3] - b[1] < (b[2] - b[0]) / 4.0;
+    let (mut strips, mut out): (Vec<[f64; 4]>, Vec<_>) = images.iter().map(|i| i.shown).partition(strip);
+    strips.sort_by(|a, b| b[3].total_cmp(&a[3]));
+    let mut joined: Vec<[f64; 4]> = Vec::new();
+    for s in strips {
+        match joined.iter_mut().find(|j| (j[0] - s[0]).abs() < 1.0 && (j[2] - s[2]).abs() < 1.0 && (j[1] - s[3]).abs() < 1.0) {
+            Some(j) => j[1] = s[1],
+            None => joined.push(s),
+        }
+    }
+    out.extend(joined);
+    out
+}
+
 /// The page's content operations (all content streams, decoded) and resources.
 pub(crate) fn page_content(doc: &Document, page: u32) -> Result<(ObjectId, Vec<Operation>, Dictionary)> {
     let id = page_id(doc, page)?;
@@ -1837,6 +1854,7 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
     let Some(gx) = gutter else {
         return lines;
     };
+    let lines = close_columns_apart(lines, f, gx, &crosses);
 
     let mut out = Vec::new();
     // Above the first two-column line (title, abstract), a sidebar beside the abstract.
@@ -1867,6 +1885,37 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
     out.append(&mut left);
     out.append(&mut right);
     out
+}
+
+/// The columns of a scan may stand so close that the gap between them looks like a word's: such a
+/// line is parted at the gutter `gx` when its right half starts where that column does, and no other
+/// gap is as wide or the line above or below is parted there too.
+fn close_columns_apart<'g>(lines: Vec<Vec<&'g Glyph>>, f: &Frame, gx: f64, crosses: &dyn Fn(f64, &[&Glyph]) -> bool) -> Vec<Vec<&'g Glyph>> {
+    let at = |l: &[&Glyph]| l.windows(2).position(|w| f.span(w[0]).1 <= gx + 0.5 && f.span(w[1]).0 >= gx - 0.5);
+    let both: Vec<(f64, f64)> = lines.iter().filter(|l| !crosses(gx, l)).filter_map(|l| at(l).map(|i| (f.span(l[i]).1, f.span(l[i + 1]).0))).collect();
+    // Where most right halves start, and how close to it the longest left ones end.
+    let near = |x: f64| both.iter().filter(|b| (b.1 - x).abs() <= 2.0).count();
+    let Some(edge) = both.iter().map(|b| b.1).max_by_key(|x| near(*x)).filter(|x| near(*x) >= 5) else { return lines };
+    let mut ends: Vec<f64> = both.iter().map(|b| b.0).collect();
+    ends.sort_by(f64::total_cmp);
+    if edge - ends[ends.len() * 4 / 5] > 11.0 {
+        return lines;
+    }
+    let starts = |l: &[&Glyph]| at(l).filter(|i| (f.span(l[i + 1]).0 - edge).abs() < 2.5);
+    let parted = |k: usize| lines.get(k).is_some_and(|l| !crosses(gx, l) && l.iter().map(|g| f.span(g).0).find(|x| *x >= gx - 0.5).is_some_and(|x| (x - edge).abs() < 2.5));
+    let cut = |k: usize, l: &[&Glyph]| {
+        let gap = |w: &[&Glyph]| f.span(w[1]).0 - f.span(w[0]).1;
+        // (Running text, not the units over a wide table.)
+        let letters = l.iter().flat_map(|g| g.text.chars()).filter(|c| c.is_alphabetic()).count() * 9 > l.len() * 5;
+        starts(l).filter(|i| {
+            let wide = gap(&l[*i..i + 2]);
+            letters && crosses(gx, l) && wide > l[i + 1].size * 0.35 && (parted(k + 1) || k > 0 && parted(k - 1) || l.windows(2).enumerate().all(|(n, w)| n == *i || gap(w) < wide))
+        })
+    };
+    lines.iter().enumerate().flat_map(|(k, l)| match cut(k, l) {
+        Some(i) => vec![l[..=i].to_vec(), l[i + 1..].to_vec()],
+        None => vec![l.clone()],
+    }).collect()
 }
 
 /// Full-width lines of a first page where a narrow sidebar ("Article info", keywords)
@@ -2345,6 +2394,15 @@ mod tests {
 
     /// Word gaps as old scans and tight digital papers have them (all Courier, 6 pt a letter).
     #[test]
+    fn a_scan_in_strips_is_one_picture() {
+        let at = |b: [f64; 4]| PlacedImage { name: vec![], id: None, bbox: b, shown: b, solid: true, ctm: IDENTITY, op_index: None, width: 100, height: 100 };
+        // Out of order, as they are stored; and a figure on its own.
+        let page = [at([0.0, 766.0, 576.0, 792.0]), at([0.0, 0.0, 576.0, 26.0]), at([50.0, 100.0, 150.0, 200.0]), at([0.0, 26.0, 576.0, 766.0 - 700.0]), at([0.0, 66.0, 576.0, 166.0]), at([0.0, 166.0, 576.0, 266.0])];
+        let areas = picture_areas(&page);
+        assert_eq!(areas, vec![[50.0, 100.0, 150.0, 200.0], [0.0, 766.0, 576.0, 792.0], [0.0, 0.0, 576.0, 266.0]]);
+    }
+
+    #[test]
     fn words_stay_apart_in_scans_and_tight_lines() {
         let read = |c: &str| page_text(&page(c, courier()), 1);
         // Hidden words wider than the printed ones: each overlaps the next, with its own space.
@@ -2789,6 +2847,19 @@ mod tests {
         let lines: Vec<String> = reading_lines(&page_glyphs(&page_of(c), 1).unwrap()).into_iter().map(|l| l.text).collect();
         assert_eq!(lines[20], "left column body text line 0 here", "{lines:?}");
         assert_eq!(lines[32], "right column text line 0 here too");
+    }
+
+    #[test]
+    fn columns_of_a_scan_set_close_together_are_read_apart() {
+        let mut c = String::new();
+        for i in 0..14 {
+            let y = 700 - i * 12;
+            // (Two lines of the left column reach nearly to the right one.)
+            let x = if i == 5 || i == 9 { 175 } else { 165 };
+            c.push_str(&format!("BT /F1 10 Tf {x} {y} Td (left body text line {i:02} here) Tj ET BT /F1 10 Tf 300 {y} Td (right body text line {i:02} here) Tj ET "));
+        }
+        let lines: Vec<String> = reading_lines(&page_glyphs(&page_of(c), 1).unwrap()).into_iter().map(|l| l.text).collect();
+        assert_eq!((lines.len(), lines[5].as_str(), lines[23].as_str()), (28, "left body text line 05 here", "right body text line 09 here"), "{lines:?}");
     }
 
     #[test]

@@ -164,9 +164,12 @@ public class MainActivity extends NativeActivity {
         }
     }
 
+    private static volatile boolean wantKeyboard;
+
     /** Shows or hides the on-screen keyboard. */
     public static void keyboard(final boolean show) {
         final MainActivity a = current;
+        wantKeyboard = show;
         if (a == null) return;
         a.runOnUiThread(new Runnable() {
             public void run() {
@@ -175,13 +178,25 @@ public class MainActivity extends NativeActivity {
                 if (show) {
                     a.typing.requestFocus();
                     m.restartInput(a.typing);
-                    m.showSoftInput(a.typing, 0);
+                    a.show(m, 20);
                 } else {
                     m.hideSoftInputFromWindow(a.typing.getWindowToken(), 0);
                     a.typing.clearFocus();
                 }
             }
         });
+    }
+
+    // Android refuses the keyboard until it has taken note that the view has the focus, which
+    // takes a moment on some phones: ask again until it accepts, for a second at most.
+    private void show(final InputMethodManager m, final int tries) {
+        if (!wantKeyboard || m.showSoftInput(typing, 0) || tries == 0) return;
+        typing.postDelayed(new Runnable() {
+            public void run() {
+                typing.requestFocus();
+                show(m, tries - 1);
+            }
+        }, 50);
     }
 
     /** Puts the app in the background, as Back does on a start screen. */

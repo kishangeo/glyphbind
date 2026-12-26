@@ -84,7 +84,12 @@ pub(crate) fn plain(text: &str) -> String {
 
 fn first_surname(text: &str) -> String {
     let word = |t: &str| t.chars().take_while(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’')).collect::<String>();
+    static INITIALS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let mut t = text.trim_start();
+    // "D. E. Cox, B. H. Toby": the initials may come first.
+    if let Some(m) = INITIALS.get_or_init(|| regex::Regex::new(r"^(?:\p{Lu}[a-z]?\.[\s-]*)+").unwrap()).find(t) {
+        t = &t[m.end()..];
+    }
     let mut name = String::new();
     loop {
         let w = word(t);
@@ -331,7 +336,9 @@ pub fn reference_list(doc: &Document) -> References {
     let mut entries: Vec<Reference> = Vec::new();
     let push_line = |entries: &mut Vec<Reference>, l: &TextLine| {
         if let Some(e) = entries.last_mut() {
-            if e.text.ends_with('-') {
+            if doi_goes_on(&e.text, l.text.trim()) {
+                // (With its hyphen, if it has one.)
+            } else if e.text.ends_with('-') {
                 e.text.pop();
             } else {
                 e.text.push(' ');
@@ -393,6 +400,16 @@ pub fn reference_list(doc: &Document) -> References {
             entries.clear();
         }
     }
+    // After the last one the text of the next article may follow, or the end of the page.
+    if let (Some(longest), true) = (entries.iter().rev().skip(1).map(|e| e.text.chars().count()).max(), entries.len() > 5) {
+        let last = &mut entries.last_mut().expect("more than five").text;
+        if let Some((cut, _)) = last.char_indices().nth(longest * 2) {
+            last.truncate(last[..cut].rfind(' ').unwrap_or(cut));
+        }
+        if let Some(cut) = ["Acknowledg", "ACKNOWLEDG", "Supplementary Information"].iter().filter_map(|w| last.find(w)).filter(|c| *c > 30).min() {
+            last.truncate(last[..cut].trim_end().len());
+        }
+    }
     for e in &mut entries {
         close_doi_gaps(&mut e.text);
         e.year = year_in(&e.text);
@@ -402,6 +419,28 @@ pub fn reference_list(doc: &Document) -> References {
         return References::default();
     }
     References { entries, numbered, start: Some((hp, start_top)), column }
+}
+
+/// Whether the DOI at the end of a line goes on at the start of the next ("10.1016/j.pepi." over
+/// "2010.02.002."): cut there, it would be another paper's or nobody's.
+fn doi_goes_on(line: &str, next: &str) -> bool {
+    let last = line.rsplit(' ').next().unwrap_or(line);
+    let next = next.split(' ').next().unwrap_or(next);
+    let more = next.starts_with(|c: char| c.is_ascii_alphanumeric());
+    if last.ends_with("doi.") && next.starts_with("org/") || last.ends_with("doi.org/") && next.starts_with("10.") {
+        return true;
+    }
+    let Some(at) = last.find("10.").filter(|at| *at == 0 || last[..*at].ends_with(['/', ':'])) else { return false };
+    let doi = &last[at..];
+    let Some((_, name)) = doi.split_once('/') else { return more && doi == "10." && next.contains('/') };
+    let numbers = name.split('.').filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())).count();
+    match last.chars().last() {
+        Some('/' | '-' | '_' | '(') => more,
+        // A full stop may end the reference: it goes on when the DOI has no number yet, or is
+        // Elsevier's "j.epsl.2014.01.056" without all of its three.
+        Some('.') => next.starts_with(|c: char| c.is_ascii_digit()) && (!name.contains(|c: char| c.is_ascii_digit()) || name.starts_with("j.") && numbers < 3),
+        _ => next.starts_with('.') && next[1..].starts_with(|c: char| c.is_ascii_digit()),
+    }
 }
 
 /// Springer prints a reference's DOI with spaces to break it at ("https:// doi. org/ 10. 1016/j.
@@ -808,6 +847,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dois_go_on_over_a_line() {
+        for (a, b) in [
+            ("8–153. http://dx.doi.org/10.1016/j.pepi.", "2010.02.002."),
+            ("186. http://dx.doi.org/10.1016/j.epsl.2014.", "01.056."),
+            ("doi:10.1016/S0031-", "9201(02)00063-8."),
+            ("380. http://dx.doi.org/10.1038/", "nature03825."),
+            ("m. 79. http://dx.doi.org/10.", "1063/1.2902506. 045110."),
+            ("52:1–45. https://doi.org/10.1111/maps.", "12912."),
+            ("52:1–45. https://doi.", "org/10.1111/maps.12912."),
+            ("doi:10.1126/science.273", ".5281.1528."),
+        ] {
+            assert!(doi_goes_on(a, b), "{a} {b}");
+        }
+        for (a, b) in [
+            ("http://dx.doi.org/10.1016/j.epsl.2008.02.001.", "2 more"),
+            ("http://dx.doi.org/10.1029/2004GL021956.", "3304."),
+            ("doi:10.1126/science.1095932", "Accessed 3 May"),
+            ("pressures of 10.", "5 GPa"),
+            ("high-", "pressure"),
+        ] {
+            assert!(!doi_goes_on(a, b), "{a} {b}");
+        }
+    }
+
+    #[test]
     fn doi_gaps_are_closed() {
         for (a, b) in [
             ("Acta 107:299–315. https:// doi. org/ 10. 1016/j. gca. 2012. 12. 021", "Acta 107:299–315. https://doi.org/10.1016/j.gca.2012.12.021"),
@@ -822,6 +886,9 @@ mod tests {
 
     #[test]
     fn parsing_helpers() {
+        assert_eq!(first_surname("D. E. Cox, B. H. Toby"), "cox");
+        assert_eq!(first_surname("J.-A.\u{a0}Barrat et al."), "barrat");
+        assert_eq!(first_surname("Mg. Van Schmus"), "van schmus");
         assert_eq!(numbered_prefix("12. S. K. Saxena, Science"), Some((12, "S. K. Saxena, Science")));
         assert_eq!(numbered_prefix("[3] Chao E.C.T."), Some((3, "Chao E.C.T.")));
         assert_eq!(numbered_prefix("1999 was"), None);

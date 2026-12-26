@@ -8,6 +8,8 @@ use crate::state::{ClickTool, GlyphbindApp, Tool};
 
 struct Harness {
     screen: Vec2,
+    /// A phone's bars and on-screen keyboard.
+    gaps: egui::epaint::MarginF32,
     ctx: egui::Context,
     app: GlyphbindApp,
     last: Option<egui::FullOutput>,
@@ -55,12 +57,12 @@ impl Harness {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!("glyphbind-uitest-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
-        Harness { ctx, app, last: None, dir, screen: SCREEN, _serial }
+        Harness { ctx, app, last: None, dir, screen: SCREEN, gaps: Default::default(), _serial }
     }
 
     fn frame_with(&mut self, events: Vec<Event>, modifiers: Modifiers) -> &egui::FullOutput {
         let events = std::iter::once(Event::ModifiersChanged(modifiers)).chain(events).collect();
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)), events, time: Some(self.ctx.input(|i| i.time) + 0.1), ..Default::default() };
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.screen)), events, time: Some(self.ctx.input(|i| i.time) + 0.1), safe_area_insets: Some(egui::SafeAreaInsets(self.gaps)), ..Default::default() };
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| app.frame(ui));
         // Nothing is drawn here, so the texture updates are dropped on purpose.
@@ -850,7 +852,7 @@ fn area_outline_closes_on_the_first_point_double_click_or_enter() {
     let img = h.app.page_rect.unwrap().1;
     let at = |fx: f32, fy: f32| img.min + img.size() * Vec2::new(fx, fy);
     let outline = |h: &mut Harness| {
-        for (x, y) in [(0.2, 0.2), (0.6, 0.2), (0.6, 0.5)] {
+        for (x, y) in [(0.2, 0.2), (0.6, 0.2), (0.6, 0.4)] {
             h.click(at(x, y));
         }
         assert_eq!(h.app.poly_points.len(), 3);
@@ -868,7 +870,7 @@ fn area_outline_closes_on_the_first_point_double_click_or_enter() {
     assert_eq!(h.app.measurements.len(), 2);
     // A double-click sets the last point and closes it.
     outline(&mut h);
-    let p = at(0.2, 0.5);
+    let p = at(0.2, 0.4);
     h.move_to(p);
     for pressed in [true, false, true, false] {
         h.button(p, PointerButton::Primary, pressed);
@@ -1831,11 +1833,19 @@ fn page_panel_folds() {
     h.frame();
     assert!(h.app.show_left);
     let left = egui::Rect::from_min_max(egui::pos2(0.0, 80.0), egui::pos2(500.0, 200.0));
+    let (close, last) = (h.find_text("«", Some(left)).unwrap(), h.find_text("🔍", Some(left)).unwrap());
+    assert!(close.left() - last.right() > 8.0, "the Search tab lies over the button: {last:?} {close:?}");
     h.click_text("«", Some(left));
     assert!(!h.app.show_left, "« collapses the panel");
     h.frame();
     h.click_text("»", Some(left));
     assert!(h.app.show_left, "» opens it again");
+    // Also at its narrowest.
+    let edge = h.find_text("«", Some(left)).unwrap().right() + 8.0;
+    h.drag(Pos2::new(edge, 500.0), Pos2::new(100.0, 500.0));
+    h.frames(3);
+    h.click_text("«", Some(left));
+    assert!(!h.app.show_left, "« collapses the narrowest panel");
 }
 
 /// As in Acrobat: tabs narrow to share the bar as more files open, at most 14 at a time; past
@@ -2604,6 +2614,127 @@ fn touch_screens_need_no_keys() {
         crate::ui::sidebar::tap_select(&mut h.app, p);
     }
     assert_eq!(h.app.selection.iter().copied().collect::<Vec<u32>>(), vec![2, 3]);
+}
+
+/// Touch screens: the page panel's close button is in sight and as big as a fingertip in every
+/// layout, closes the panel, and opening the panel does not change the page.
+#[test]
+fn the_page_panel_closes_on_touch_screens() {
+    crate::ui::TOUCH_TEST.set(true);
+    for screen in [Vec2::new(340.0, 740.0), Vec2::new(412.0, 892.0), Vec2::new(892.0, 412.0), Vec2::new(800.0, 1200.0), Vec2::new(1280.0, 800.0)] {
+        let mut h = Harness::new();
+        h.screen = screen;
+        let path = h.open_paper("p.pdf", &["One"]);
+        let mut doc = lopdf::Document::load(&path).unwrap();
+        for i in 1..=9 {
+            glyphbind_core::pages::insert_blank_page(&mut doc, i, 595.0, 842.0).unwrap();
+        }
+        doc.save(&path).unwrap();
+        h.app.close_tab();
+        h.app.open_path(path);
+        h.settle();
+        h.app.view_mode = crate::state::ViewMode::Continuous;
+        h.app.select_page(3);
+        h.frames(20);
+        let phone = crate::ui::compact(&h.ctx);
+        for _ in 0..2 {
+            crate::ui::sidebar::set_phone_pages(&h.ctx, true);
+            h.app.show_left = true;
+            h.frames(20);
+            assert!(!phone || h.app.selected_page == 3, "{screen}: opening the panel changed the page");
+            let sign = h.find_text(if phone { "×" } else { "«" }, None).expect("the close button is drawn");
+            assert!(sign.right() < screen.x - 4.0 && sign.height() > 14.0, "{screen}: {sign:?}");
+            // Its edge is enough: the button is larger than its sign.
+            h.click(sign.center() + Vec2::new(-12.0, 10.0));
+            h.frames(20);
+            let open = if phone { crate::ui::sidebar::phone_pages(&h.ctx) } else { h.app.show_left };
+            assert!(!open, "{screen}: still open");
+        }
+        assert!(!phone || h.app.selected_page == 3, "{screen}");
+    }
+}
+
+/// Every field of every tool, with all sections open: when the keyboard comes up, the field keeps
+/// the focus and is in sight above the keyboard, on a phone held upright and sideways.
+#[test]
+fn fields_stay_above_the_keyboard() {
+    crate::ui::TOUCH_TEST.set(true);
+    let mut bad = Vec::new();
+    let mut fields = 0;
+    for (screen, bars, keyboard) in [(Vec2::new(412.0, 892.0), 20.0, 330.0), (Vec2::new(892.0, 412.0), 0.0, 200.0)] {
+        for tool in Tool::ALL.into_iter().filter(|t| t.here()) {
+            let mut h = Harness::new();
+            h.screen = screen;
+            h.gaps = egui::epaint::MarginF32 { left: 0.0, right: 0.0, top: 28.0, bottom: bars };
+            h.open_paper("k.pdf", &["Olivine and ringwoodite"]);
+            h.app.tool = tool;
+            h.ctx.memory_mut(|m| m.set_everything_is_visible(true));
+            h.frames(8);
+            let mut seen = std::collections::HashSet::new();
+            for _ in 0..200 {
+                h.key(egui::Key::Tab);
+                let Some(id) = h.ctx.memory(|m| m.focused()) else { continue };
+                if !seen.insert(id) {
+                    break;
+                }
+                if !h.ctx.text_edit_focused() {
+                    continue;
+                }
+                fields += 1;
+                h.gaps.bottom = keyboard;
+                h.frames(9);
+                let now = h.ctx.memory(|m| m.focused());
+                let at = h.ctx.read_response(id).map(|r| (r.rect, r.interact_rect));
+                match at {
+                    _ if now != Some(id) => bad.push(format!("{screen} {}: a field lost the focus", tool.label())),
+                    Some((r, seen)) if seen.height() > r.height().min(60.0) * 0.8 && seen.bottom() <= screen.y - keyboard + 1.0 => {}
+                    _ => bad.push(format!("{screen} {}: a field is out of sight: {at:?}", tool.label())),
+                }
+                h.gaps.bottom = bars;
+                h.frames(3);
+                h.ctx.memory_mut(|m| m.request_focus(id));
+                h.frame();
+            }
+        }
+    }
+    assert!(fields > 60, "{fields} fields");
+    assert!(bad.is_empty(), "{} of {fields}: {bad:#?}", bad.len());
+}
+
+/// The keyboard is asked for while a field is typed in, again when the field is tapped (the user
+/// may have put it away), and egui-winit gets no request of its own.
+#[test]
+fn the_keyboard_comes_with_a_field() {
+    let ctx = egui::Context::default();
+    let (mut text, mut up, mut t) = (String::new(), false, 0.0);
+    let mut pass = |events: Vec<egui::Event>, up: &mut bool| {
+        t += 0.1;
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.0))), time: Some(t), events, ..Default::default() };
+        let (mut field, mut tapped) = (Rect::NOTHING, false);
+        let mut out = ctx.run_ui(raw, |ui| {
+            field = ui.text_edit_singleline(&mut text).rect;
+            let (now, tap) = crate::ui::keyboard_wanted(ui.ctx(), *up);
+            (*up, tapped) = (now, tapped || tap);
+        });
+        out.textures_delta.clear();
+        assert!(out.platform_output.ime.is_none(), "egui-winit would hide the keyboard");
+        (field, tapped)
+    };
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let field = pass(vec![], &mut up).0;
+    assert!(!up);
+    for again in [false, true] {
+        let at = field.center();
+        pass(vec![egui::Event::PointerMoved(at), button(at, true)], &mut up);
+        let (_, tapped) = pass(vec![button(at, false)], &mut up);
+        assert!(tapped || !again);
+        assert!(!pass(vec![], &mut up).1 && up);
+    }
+    let away = Pos2::new(200.0, 250.0);
+    pass(vec![egui::Event::PointerMoved(away), button(away, true)], &mut up);
+    pass(vec![button(away, false)], &mut up);
+    pass(vec![], &mut up);
+    assert!(!up, "tapping elsewhere puts it away");
 }
 
 /// Phones: the tool sheet is pulled up by its handle, and its main button is in sight.

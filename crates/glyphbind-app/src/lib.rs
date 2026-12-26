@@ -40,14 +40,18 @@ pub(crate) fn startup_mark(what: &str) {
 impl eframe::App for GlyphbindApp {
     /// Android: what the on-screen keyboard typed.
     #[cfg(target_os = "android")]
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         raw.events.extend(android::typed());
+        raw.safe_area_insets = Some(egui::SafeAreaInsets(system_bar_gaps(ctx)));
     }
 
     /// The steps of a film (see demo.rs).
     #[cfg(all(feature = "demo", not(target_os = "android")))]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         demo::play(ctx, raw);
+        if demo::touch() {
+            raw.safe_area_insets = Some(egui::SafeAreaInsets(demo::insets(ctx)));
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -199,15 +203,22 @@ impl GlyphbindApp {
         if self.palette.is_none() {
             ui::shortcuts(ctx, self);
         }
-        // Android draws the app under the status bar and the navigation bar / taskbar: keep the
-        // app between them.
-        let (top, bottom) = system_bar_gaps(ctx);
+        // Android draws the app under the status bar, the navigation bar / taskbar, the camera's
+        // hole and the on-screen keyboard: keep the app between them. (Windows and menus keep out
+        // of there by themselves.)
+        let gaps = ctx.input(|i| i.safe_area_insets()).0;
         let fill = egui::Frame::NONE.fill(ctx.global_style().visuals.panel_fill);
-        if top > 0.0 {
-            egui::Panel::top("system_status_bar").exact_size(top).frame(fill).show_separator_line(false).show(root, |_| {});
-        }
-        if bottom > 0.0 {
-            egui::Panel::bottom("system_navigation_bar").exact_size(bottom).frame(fill).show_separator_line(false).show(root, |_| {});
+        for (panel, size) in [
+            (egui::Panel::top("system_status_bar"), gaps.top),
+            (egui::Panel::bottom("system_navigation_bar"), gaps.bottom),
+            (egui::Panel::left("system_left"), gaps.left),
+            (egui::Panel::right("system_right"), gaps.right),
+        ] {
+            // (On a phone also with no gap: a panel that comes with the keyboard would give the
+            // fields after it other ids, and the field typed in would lose the focus.)
+            if size > 0.0 || ui::touch() {
+                panel.exact_size(size).resizable(false).frame(fill).show_separator_line(false).show(root, |_| {});
+            }
         }
         ui::topbar::show(ctx, root, self);
         ui::rail::bottom_bar(ctx, root, self);
@@ -239,12 +250,16 @@ impl GlyphbindApp {
         }
         #[cfg(target_os = "android")]
         android::tick(ctx, self);
+        #[cfg(all(feature = "demo", not(target_os = "android")))]
+        if demo::touch() {
+            demo::keyboard(ctx);
+        }
     }
 }
 
-/// Where the system's own bars cover the window, in pixels from the top and bottom (Android):
-/// set by the Android app from the window's content rectangle.
-pub type SystemBarsFn = dyn Fn() -> Option<(f32, f32)> + Send + Sync;
+/// Where the system's own bars cover the window, in pixels from the left, top, right and bottom
+/// (Android): set by the Android app from the window's content rectangle.
+pub type SystemBarsFn = dyn Fn() -> Option<[f32; 4]> + Send + Sync;
 static SYSTEM_BARS: std::sync::OnceLock<Box<SystemBarsFn>> = std::sync::OnceLock::new();
 
 /// Tells the app how to find the system bars' size (called once, by the Android app).
@@ -252,16 +267,17 @@ pub fn set_system_bars(f: Box<SystemBarsFn>) {
     let _ = SYSTEM_BARS.set(f);
 }
 
-/// The gaps to leave at the top and bottom, in points.
-fn system_bar_gaps(ctx: &egui::Context) -> (f32, f32) {
+/// The gaps to leave at the edges, in points.
+#[cfg(target_os = "android")]
+fn system_bar_gaps(ctx: &egui::Context) -> egui::epaint::MarginF32 {
     let ppp = ctx.pixels_per_point();
-    match SYSTEM_BARS.get().and_then(|f| f()) {
+    let [left, top, right, bottom] = match SYSTEM_BARS.get().and_then(|f| f()) {
         // At the bottom also the on-screen keyboard, about half the screen.
-        Some((t, b)) => ((t / ppp).clamp(0.0, 120.0), (b / ppp).clamp(0.0, 600.0)),
-        // Android before the content rectangle is known: about a status bar's height.
-        None if cfg!(target_os = "android") => (30.0, 0.0),
-        None => (0.0, 0.0),
-    }
+        Some([l, t, r, b]) => [(l / ppp).clamp(0.0, 120.0), (t / ppp).clamp(0.0, 120.0), (r / ppp).clamp(0.0, 120.0), (b / ppp).clamp(0.0, 600.0)],
+        // Before the content rectangle is known: about a status bar's height.
+        None => [0.0, 30.0, 0.0, 0.0],
+    };
+    egui::epaint::MarginF32 { left, right, top, bottom }
 }
 
 /// The desktop program: hands a forward search or a glyphbind:// link to a window that is already

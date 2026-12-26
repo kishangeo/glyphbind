@@ -62,11 +62,11 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     glyphbind_app::set_system_bars(Box::new(move || {
         let window = bars.native_window()?;
         let r = bars.content_rect();
-        let h = window.height();
-        if r.bottom <= r.top || h <= 0 {
+        let (w, h) = (window.width(), window.height());
+        if r.bottom <= r.top || r.right <= r.left || w <= 0 || h <= 0 {
             return None;
         }
-        Some((r.top.max(0) as f32, (h - r.bottom).max(0) as f32))
+        Some([r.left, r.top, w - r.right, h - r.bottom].map(|v| v.max(0) as f32))
     }));
     let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
     // Standard error goes to Android's log (logcat): a start that fails says why.

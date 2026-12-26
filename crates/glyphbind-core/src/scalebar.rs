@@ -145,7 +145,8 @@ fn text_labels(doc: &Document, page: u32, to_px: &dyn Fn(f64, f64) -> (f64, f64)
 /// everything else white: a label over mixed backgrounds (gray image, black data bar,
 /// white page) otherwise misreads ("50" as "90"). `zoom` enlarges the area first.
 /// `thick` thickens the strokes first: dot-matrix data-bar fonts read as noise otherwise.
-fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink: Option<(u8, bool)>, thick: bool) -> Vec<Label> {
+/// `clear` blanks what runs off the edge of the area (see `clear_border`).
+fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink: Option<(u8, bool)>, thick: bool, clear: bool) -> Vec<Label> {
     let mut out = Vec::new();
     let (x0, y0) = (r[0].max(0.0) as u32, r[1].max(0.0) as u32);
     let (x1, y1) = ((r[2].max(0.0) as u32).min(img.width), (r[3].max(0.0) as u32).min(img.height));
@@ -167,7 +168,10 @@ fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink:
         Some((ink, true)) => vec![gray.iter().map(|v| (v.abs_diff(ink) as u32 * 2).min(255) as u8).collect()],
         None => vec![gray.clone(), gray.iter().map(|v| 255 - v).collect()],
     };
-    for px in passes {
+    for mut px in passes {
+        if clear {
+            clear_border(&mut px, w as usize, h as usize);
+        }
         let px = if thick { darkest_around(&px, w, h, zoom.max(1)) } else { px };
         let found = ocr_words(tesseract, &px, w, h);
         for i in 0..found.len() {
@@ -192,6 +196,22 @@ fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink:
         }
     }
     out
+}
+
+/// Blanks the dark shapes that run off the edge of a crop: a bright crack or the white page beside
+/// a label has the label's colour, but a label lies inside the crop whole.
+fn clear_border(px: &mut [u8], w: usize, h: usize) {
+    let edge = (0..w).flat_map(|x| [x, (h - 1) * w + x]).chain((0..h).flat_map(|y| [y * w, y * w + w - 1]));
+    let mut todo: Vec<usize> = edge.collect();
+    while let Some(i) = todo.pop() {
+        // (The faint rim of a shape goes with it.)
+        if px[i] >= 200 {
+            continue;
+        }
+        px[i] = 255;
+        let (x, y) = (i % w, i / w);
+        todo.extend([(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)].into_iter().flatten());
+    }
 }
 
 /// Each pixel becomes the darkest within `r` pixels (a min filter): thickens dark text.
@@ -281,7 +301,7 @@ fn bars_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, max_
             }
             rows.push(runs);
         }
-        // Stack rows whose runs share both ends (±1 px) into bars.
+        // Stack rows whose runs share both ends (±2 px: the first and last row can be frayed) into bars.
         let mut used: Vec<Vec<bool>> = rows.iter().map(|r| vec![false; r.len()]).collect();
         for r in 0..rows.len() {
             for k in 0..rows[r].len() {
@@ -290,11 +310,15 @@ fn bars_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, max_
                 }
                 let (a, b) = rows[r][k];
                 let mut end = r;
+                let mut runs = vec![(a, b)];
                 while end + 1 < rows.len() {
-                    let Some(j) = rows[end + 1].iter().position(|&(c, d)| c.abs_diff(a) <= 1 && d.abs_diff(b) <= 1) else { break };
+                    let Some(j) = rows[end + 1].iter().position(|&(c, d)| c.abs_diff(a) <= 2 && d.abs_diff(b) <= 2) else { break };
                     used[end + 1][j] = true;
                     end += 1;
+                    runs.push(rows[end][j]);
                 }
+                // The length is that of the middle row.
+                let (a, b) = runs[runs.len() / 2];
                 let thick = (end - r + 1) as u32;
                 let len = b - a + 1;
                 if thick <= max_thick && len >= 4 * thick {
@@ -313,16 +337,16 @@ fn bars_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, max_
                     // Nor the side of a box or the margin under a label in one: it turns the same way at both ends.
                     // (Farther than the short end strokes of a bracket-shaped bar.)
                     let turns = |step: i64| {
-                        [a, b].iter().all(|x| {
-                            (x.saturating_sub(4)..=(x + 4).min(img.width - 1)).any(|x| {
-                                // (Thin lines are gray rather than black.)
-                                let line = |k: &i64| {
-                                    let y = if step < 0 { y0 as i64 - k } else { y1 as i64 + k };
-                                    (0..img.height as i64).contains(&y) && if dark && thick <= 4 { lum(x, y as u32) < 150 } else { on(x, y as u32) }
-                                };
-                                (1..=40i64).filter(line).count() >= 34
-                            })
-                        })
+                        let upright = |x: u32| {
+                            // (Thin lines are gray rather than black.)
+                            let line = |k: &i64| {
+                                let y = if step < 0 { y0 as i64 - k } else { y1 as i64 + k };
+                                (0..img.height as i64).contains(&y) && if dark && thick <= 4 { lum(x, y as u32) < 150 } else { on(x, y as u32) }
+                            };
+                            (1..=40i64).filter(line).count() >= 34
+                        };
+                        // (Under the middle of the bar as well: that is the white page below a figure.)
+                        [a, b].iter().all(|x| (x.saturating_sub(4)..=(x + 4).min(img.width - 1)).any(upright)) && (dark || ![a + len / 3, a + len / 2, b - len / 3].into_iter().all(upright))
                     };
                     let side = turns(-1) || turns(1);
                     if !piece && !side && (y0 < 2 || open(y0 - 1) || open(y0 - 2)) && (y1 + 2 >= img.height || open(y1 + 1) || open(y1 + 2)) {
@@ -367,8 +391,8 @@ fn bar_for(img: &RenderedPage, l: &Label, region: [f64; 4], text_boxes: &[[f64; 
     let bars = bars_in(img, win, (0.8 * h).max(0.5 * (l.bbox[2] - l.bbox[0])).max(8.0) as u32, (1.2 * h).max(3.0) as u32, max_len);
     let (cx, cy) = ((l.bbox[0] + l.bbox[2]) / 2.0, (l.bbox[1] + l.bbox[3]) / 2.0);
     bars.into_iter()
-        // Not the label's own letters (an underline-like stroke inside the text box).
-        .filter(|b| !(b.y0 as f64 >= l.bbox[1] && b.y1 as f64 <= l.bbox[3] && b.x0 as f64 >= l.bbox[0] - 1.0 && b.x1 as f64 <= l.bbox[2] + 1.0))
+        // (A bar may lie inside the box read around its label; the ground of the letters may too.)
+        .filter(|b| !l.from_image || !is_ground(img, &l.bbox, b))
         // Not a dash, underline or rule inside a line of text.
         .filter(|b| !text_boxes.iter().any(|t| (b.x0 as f64) < t[2] && (b.x1 as f64) > t[0] && (b.y0 as f64) < t[3] && (b.y1 as f64) > t[1]))
         .min_by(|a, b| {
@@ -384,6 +408,23 @@ fn bar_for(img: &RenderedPage, l: &Label, region: [f64; 4], text_boxes: &[[f64; 
             };
             d(a).total_cmp(&d(b))
         })
+}
+
+/// Whether `b`, a stroke in the label's box or just off it, is the ground between or under the letters
+/// ("µm" with its tail) rather than a bar: its colour fills most of that box, that of letters does not.
+fn is_ground(img: &RenderedPage, l: &[f64; 4], b: &Bar) -> bool {
+    let near = 0.5 * (l[3] - l[1]);
+    if b.y0 as f64 >= l[3] + near || b.y1 as f64 <= l[1] - near || b.x0 as f64 >= l[2] || b.x1 as f64 <= l[0] {
+        return false;
+    }
+    let lum = |x: u32, y: u32| {
+        let i = ((y * img.width + x) * 4) as usize;
+        ((img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10) as u8
+    };
+    let ink = lum((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+    let (xs, ys) = (l[0].max(0.0) as u32..(l[2].max(0.0) as u32).min(img.width), l[1].max(0.0) as u32..(l[3].max(0.0) as u32).min(img.height));
+    let all = xs.len() * ys.len();
+    ys.flat_map(|y| xs.clone().map(move |x| (x, y))).filter(|&(x, y)| lum(x, y).abs_diff(ink) < 70).count() * 2 > all
 }
 
 /// Whether a bar spanning `b` lies where a label would be put for it: the label beside it on the
@@ -405,9 +446,9 @@ fn sits_at(l: &[f64; 4], b: &Bar) -> bool {
 /// Of two lines near the same label, whether `a` is rather its bar than `b`: the edge of the box
 /// around a label and its bar, or of the panel, reaches past the bar at both ends; else the nearer.
 fn rather(l: &[f64; 4], a: &Bar, b: &Bar) -> bool {
-    // A scratch in the picture at the label's end is no bar beside a longer, thicker line.
+    // A scratch in the picture beside the label is no bar when there is a much thicker line.
     let thick = |b: &Bar| b.y1 - b.y0 + 1;
-    let scratch = |b: &Bar, o: &Bar| thick(b) <= 2 && thick(o) >= 3 * thick(b) && o.x1 - o.x0 > b.x1 - b.x0 && !(l[0]..=l[2]).contains(&((b.x0 + b.x1) as f64 / 2.0));
+    let scratch = |b: &Bar, o: &Bar| thick(b) <= 2 && thick(o) >= 3 * thick(b) && !(l[0]..=l[2]).contains(&((b.x0 + b.x1) as f64 / 2.0));
     if scratch(a, b) || scratch(b, a) {
         return scratch(b, a);
     }
@@ -448,11 +489,12 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
     let (w, h) = (img.width as f64, img.height as f64);
     let to_px = |x: f64, y: f64| crate::stamp::page_user_to_frac(doc, page, x, y).map(|(fx, fy)| (fx * w, fy * h)).unwrap_or((0.0, 0.0));
     let to_user = |px: f64, py: f64| crate::stamp::page_frac_to_user(doc, page, px / w, py / h);
-    let regions: Vec<[f64; 4]> = crate::text::page_images(doc, page)?
+    let mut pictures = crate::text::page_images(doc, page)?;
+    pictures.retain(|i| i.width >= 32);
+    let regions: Vec<[f64; 4]> = crate::text::picture_areas(&pictures)
         .iter()
-        .filter(|i| i.width >= 32 && i.height >= 32)
         .map(|i| {
-            let (a, b) = (to_px(i.bbox[0], i.bbox[1]), to_px(i.bbox[2], i.bbox[3]));
+            let (a, b) = (to_px(i[0], i[1]), to_px(i[2], i[3]));
             [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
         })
         .filter(|r| r[2] - r[0] > 40.0 && r[3] - r[1] > 40.0)
@@ -478,7 +520,7 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
     });
     if let Some(t) = tesseract {
         for r in &regions {
-            labels.extend(ocr_labels(&img, *r, t, 1, None, false).into_iter().map(|l| Label { zoom: 0, ..l }));
+            labels.extend(ocr_labels(&img, *r, t, 1, None, false, false).into_iter().map(|l| Label { zoom: 0, ..l }));
         }
     }
     let whole = [0.0, 0.0, w, h];
@@ -528,6 +570,8 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
             jobs.extend(located.into_iter().chain(cands.into_iter().map(|b| (b, None))).take(12).map(|(b, l)| (*r, b, l)));
         }
         let read = |&(r, b, label): &([f64; 4], Bar, Option<[f64; 4]>)| -> Vec<(Label, Bar)> {
+            // (A box that holds the bar too does not tell the label's height.)
+            let label = label.filter(|lb: &[f64; 4]| !(b.y0 as f64 >= lb[1] && b.y1 as f64 <= lb[3] && b.x0 as f64 >= lb[0] - 1.0 && b.x1 as f64 <= lb[2] + 1.0));
             let mut found: Vec<(Label, Bar)> = Vec::new();
             {
                 let crop = match label {
@@ -552,16 +596,42 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
                 // Unknown label: a first reading at 1× tells its height.
                 // Failing that, the strips below and above the bar alone, with thickened strokes: a
                 // white micrograph over a white-on-black data bar reads as one block of "ink".
-                let label = label.or_else(|| ocr_labels(&img, crop, t, 1, Some((ink, true)), false).first().map(|l| l.bbox)).or_else(|| {
+                let mut clear = false;
+                let label = label.or_else(|| ocr_labels(&img, crop, t, 1, Some((ink, true)), false, false).first().map(|l| l.bbox)).or_else(|| {
                     let below = [crop[0], b.y0 as f64 - 1.0, crop[2], crop[3]];
                     let above = [crop[0], crop[1], crop[2], b.y1 as f64 + 1.0];
                     [below, above].into_iter().find_map(|half| {
-                        let lb = ocr_labels(&img, half, t, 1, Some((ink, true)), true).first().map(|l| l.bbox)?;
+                        let lb = ocr_labels(&img, half, t, 1, Some((ink, true)), true, false).first().map(|l| l.bbox)?;
                         crop = half;
                         Some(lb)
                     })
                     // ... or the crop as it is (see the data-bar note below).
-                    .or_else(|| ocr_labels(&img, crop, t, 1, None, false).first().map(|l| l.bbox))
+                    .or_else(|| ocr_labels(&img, crop, t, 1, None, false, false).first().map(|l| l.bbox))
+                    // ... or with a bright crack or the page beside the label blanked.
+                    // (These two for strokes of a point or more: thin ones are mostly scratches, and reading takes time.)
+                    .or_else(|| {
+                        if b.y1 - b.y0 < 3 {
+                            return None;
+                        }
+                        let lb = ocr_labels(&img, crop, t, 1, Some((ink, true)), false, true).first().map(|l| l.bbox)?;
+                        clear = true;
+                        Some(lb)
+                    })
+                    // ... or a label beside the bar, cut off by the crop: the bar's own strip, 40 points to each side.
+                    .or_else(|| {
+                        if b.y1 - b.y0 < 3 {
+                            return None;
+                        }
+                        let (side, up) = (40.0 * PX_PER_PT as f64, 5.0 * PX_PER_PT as f64);
+                        let strip = [(b.x0 as f64 - side).max(r[0]), (b.y0 as f64 - up).max(r[1]), (b.x1 as f64 + side).min(r[2]), (b.y1 as f64 + up).min(r[3])];
+                        let lb = ocr_labels(&img, strip, t, 2, Some((ink, true)), false, false).first().map(|l| l.bbox)?;
+                        let (mid, h) = ((b.y0 + b.y1) as f64 / 2.0, lb[3] - lb[1]);
+                        if mid < lb[1] + 0.2 * h || mid > lb[3] - 0.2 * h {
+                            return None;
+                        }
+                        crop = strip;
+                        Some(lb)
+                    })
                 });
                 let Some(lb) = label else { return found };
                 let z = (40.0 / (lb[3] - lb[1]).max(1.0)).round().clamp(1.0, 4.0) as u32;
@@ -586,7 +656,7 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
                     }
                     // The crop was made around this bar: a label read in it belongs to it, when the
                     // label is within a few label heights of the bar.
-                    for l in ocr_labels(&img, crop, t, zoom, Some((ink, smooth)), thick) {
+                    for l in ocr_labels(&img, crop, t, zoom, Some((ink, smooth)), thick, clear) {
                         let lh = (l.bbox[3] - l.bbox[1]).max(6.0);
                         // A label running to the crop's edge may have lost a digit there: "0.2 mm" was
                         // read as "2 mm". (At the picture's own edge nothing is cut.)
@@ -623,7 +693,7 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
                 if !settled && (point || found.iter().all(|(l, _)| Some(l.value) == number)) {
                     let pad = 0.6 * (lb[3] - lb[1]);
                     let alone = [(lb[0] - pad).max(r[0]), (lb[1] - pad).max(r[1]), (lb[2] + pad).min(r[2]), (lb[3] + pad).min(r[3])];
-                    let plain: Vec<Label> = [1, 2].into_iter().flat_map(|zoom| ocr_labels(&img, alone, t, zoom, None, false)).collect();
+                    let plain: Vec<Label> = [1, 2].into_iter().flat_map(|zoom| ocr_labels(&img, alone, t, zoom, None, false, false)).collect();
                     if plain.len() >= 3 && plain.iter().all(|l| same(l, &plain[0]) && near(l, (l.bbox[3] - l.bbox[1]).max(6.0))) && number.is_none_or(|n| n == plain[0].value) {
                         found = plain.into_iter().map(|l| (l, b)).collect();
                     }
@@ -649,10 +719,16 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
         found.extend(done.into_inner().unwrap().into_iter().flatten());
     }
     found.retain(|(l, _)| !l.from_image || l.zoom > 0);
+    // A label well read beside a stroke that is not its bar: its own is looked for.
+    for (l, b) in &mut found {
+        if l.from_image && is_ground(&img, &l.bbox, b) {
+            *b = bar_for(&img, l, region_of(l), &text_boxes).unwrap_or(*b);
+        }
+    }
     // "100 m" burned into a picture, on a page that speaks of µm or of microscopes, is "100 µm" with the µ lost.
     let page_text = crate::text::page_text(doc, page);
     let micro = ["µm", "μm", "micrograph", "microscop", "BSE", "SEM ", "TEM "].iter().any(|w| page_text.contains(w));
-    found.retain(|(l, b)| !l.from_image || ((l.unit != "m" || !micro) && sits_at(&l.bbox, b)));
+    found.retain(|(l, b)| !l.from_image || ((l.unit != "m" || !micro) && sits_at(&l.bbox, b) && !is_ground(&img, &l.bbox, b)));
     // Under 6.5 points it is a stroke of a letter in small print.
     found.retain(|(l, b)| !l.from_image || (b.x1 - b.x0) as f32 >= 6.5 * PX_PER_PT);
     // Image readings at the same spot that disagree ("710 µm" here, "410 µm" there) cancel out.
@@ -813,10 +889,34 @@ mod tests {
         };
         // The last row of a bar is frayed: not a second, shorter bar.
         assert_eq!(bars(&[[40, 60, 140, 68], [70, 68, 140, 69]]), [(40, 139)]);
+        // Both edge rows frayed, two pixels at an end: still one bar, as long as its middle.
+        assert_eq!(bars(&[[40, 60, 140, 61], [40, 61, 142, 67], [40, 67, 140, 68]]), [(40, 141)]);
         // A thin box around a label and its bar: only the bar.
         assert_eq!(bars(&[[20, 30, 200, 31], [20, 100, 200, 101], [20, 30, 21, 101], [199, 30, 200, 101], [70, 80, 150, 83]]), [(70, 149)]);
         // End strokes, as on a bracket, do not make a box of it.
         assert_eq!(bars(&[[40, 80, 180, 83], [40, 66, 43, 83], [177, 66, 180, 83]]), [(40, 179)]);
+    }
+
+    #[test]
+    fn the_ground_of_a_label_is_no_bar() {
+        // Dark letters on white: a stroke of the letters' colour is a bar, one of the ground's is not.
+        let (width, height) = (120u32, 60u32);
+        let mut rgba = vec![255u8; (width * height * 4) as usize];
+        for (x, y) in (10..40).step_by(4).flat_map(|x| (10..30).map(move |y| (x, y))).chain((10..60).flat_map(|x| (32..36).map(move |y| (x, y)))) {
+            rgba[((y * width + x) * 4) as usize..][..3].fill(0);
+        }
+        let img = RenderedPage { width, height, rgba, scale: PX_PER_PT };
+        let label = [10.0, 10.0, 60.0, 34.0];
+        assert!(!is_ground(&img, &label, &Bar { x0: 10, x1: 59, y0: 32, y1: 35 }));
+        assert!(is_ground(&img, &label, &Bar { x0: 41, x1: 70, y0: 26, y1: 30 }) && is_ground(&img, &label, &Bar { x0: 41, x1: 70, y0: 37, y1: 39 }), "in the box; just under it");
+        assert!(!is_ground(&img, &label, &Bar { x0: 70, x1: 100, y0: 26, y1: 30 }), "beside the label");
+        // What runs off the edge of a crop goes, a letter inside stays.
+        let mut px = vec![255u8; 100];
+        for i in [3, 13, 23, 45, 55] {
+            px[i] = 0;
+        }
+        clear_border(&mut px, 10, 10);
+        assert_eq!(px.iter().enumerate().filter(|(_, v)| **v == 0).map(|(i, _)| i).collect::<Vec<_>>(), [45, 55]);
     }
 
     #[test]

@@ -580,7 +580,7 @@ pub fn needs_ocr(doc: &Document, page: u32) -> bool {
         x > b[0] + 0.08 * w && x < b[2] - 0.08 * w && y > b[1] + 0.08 * h && y < b[3] - 0.08 * h
     };
     shown().filter(|g| inside(g)).count() < 10
-        && crate::text::page_images(doc, page).is_ok_and(|v| v.iter().any(|i| (i.bbox[2].min(b[2]) - i.bbox[0].max(b[0])) * (i.bbox[3].min(b[3]) - i.bbox[1].max(b[1])) > 0.5 * w * h))
+        && crate::text::page_images(doc, page).is_ok_and(|v| crate::text::picture_areas(&v).iter().any(|i| (i[2].min(b[2]) - i[0].max(b[0])) * (i[3].min(b[3]) - i[1].max(b[1])) > 0.5 * w * h))
 }
 
 #[cfg(test)]

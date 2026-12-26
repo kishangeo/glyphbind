@@ -5,6 +5,20 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## Unreleased
+- Android: the on-screen keyboard comes up, and stays, in every field. On phones without a button bar at the bottom the field lost its focus as soon as the keyboard came, and the keyboard went again; tapping the field also brings back a keyboard that was put away. The field typed in is scrolled above the keyboard.
+- Android: the page panel has a close button that can be seen and tapped (it was squeezed to a sliver at the edge), and opening the panel no longer jumps to another page.
+- Android: a phone held sideways gets the phone's layout, with the tool beside the page, and nothing lies under the camera's hole or the button bar at the side. Long button labels are no longer cut off, and names in the command list no longer overlap.
+- Scale bars: more are found, and fewer strokes are taken for one. Bars with ragged edges, under a figure's last row, beside a label the first reading missed, or with a bright crack near the label are found; the ground under the letters "µm", the edge of the label's box and scratches in the picture are left out.
+- DOIs broken over two lines in a reference list ("10.1016/j.pepi." / "2010.02.002") are read whole. They were cut short or not seen, so Check references and the BibTeX export missed them.
+- Tables: entries set close together in groups are rows of their own again; two or three of them were put into one row.
+- Columns set close together (scans, some older journals) are read one after the other also where a line reaches almost to the next column; text, Word export, references and figure captions ran across both there.
+- BibTeX: the number of a reference ("[1]", "8.") no longer becomes part of the first author's name, and initials such as "C. M. O'D.", "H-K." and "HStC" are told from the surname.
+- Figures: those of scans stored in strips, of scans whose hidden text is stretched past the page, those that fill the page before or after their caption, and drawn ones beside their caption are exported. On scans the figure is cut out, where the whole page was exported before.
+- Tables: a heading set over the middle of a wide column no longer makes an empty column of its own, so long lists with such heads become one table; words of the next text column are kept out of tables in scans.
+- References printed with the initials first ("D. E. Cox") get the surname in BibTeX keys and in Check references; "We thank …" among the numbered notes is no longer taken for a reference, nor the text after the list for part of the last one.
+- The command box (Ctrl+K) finds figures, Word export, highlights and scale bars; the "Use" buttons beside the scale bars found are no longer cut off.
+
 ## 0.5.0 - 2026-12-26
 - New: Export → Export tables finds the tables of a paper by itself, shows each one, and saves those you tick to Excel, Word or CSV. When a table is missing or cut, type the pages it is on and it is read there.
 - Tables keep their format: caption, heads over several columns as merged cells, bold and italic, raised and lowered letters, ruled lines and notes. In Excel, numbers are numbers and show the decimals printed (38.20 stays 38.20).

@@ -109,7 +109,7 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
                 ui.label("Looking for tables…");
             });
         } else if list.is_empty() {
-            ui.label("No tables were found by themselves. Name the pages they are on below.");
+            ui.label("No tables were found by themselves. Name the pages they are on below. Scanned pages need text recognition (OCR) first.");
         } else {
             super::row(ui, |ui| {
                 ui.label(RichText::new(format!("{} table(s) found", list.len())).strong());

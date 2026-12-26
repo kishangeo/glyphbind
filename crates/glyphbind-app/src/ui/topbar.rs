@@ -729,7 +729,9 @@ pub fn recent_window(ctx: &Context, app: &mut GlyphbindApp) {
 
 pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     super::commands::take_pin_request(ctx, app);
-    egui::Panel::top("menu_bar").show(root, |ui| {
+    // (Typing on a phone held sideways leaves no room for it.)
+    let menu_bar = !(super::lying(ctx) && super::typing(ctx));
+    if menu_bar { egui::Panel::top("menu_bar").show(root, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             // Phones: the five menus fold into one, so the row has room for the file's name.
             let phone = super::compact(ctx);
@@ -750,7 +752,18 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
                     let dirty = if app.is_dirty() { "  ●" } else { "" };
                     let text = RichText::new(format!("{name}{dirty}")).strong();
                     if phone {
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(text).truncate()));
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            // A phone held sideways has no status bar: its message is here.
+                            if super::lying(ctx) {
+                                ui.add(egui::Label::new(text));
+                                if !app.jobs.is_empty() {
+                                    ui.spinner();
+                                }
+                                ui.add(egui::Label::new(RichText::new(super::readable(&app.status_message)).small()).truncate());
+                            } else {
+                                ui.add(egui::Label::new(text).truncate());
+                            }
+                        });
                     } else {
                         ui.label(text);
                     }
@@ -759,7 +772,9 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
                 }
             });
         });
-    });
+    }); } else {
+        super::hidden_panel(root, egui::Panel::top("menu_bar"));
+    }
     egui::Panel::top("tool_bar")
         .frame(egui::Frame::side_top_panel(&ctx.global_style()).inner_margin(egui::Margin::symmetric(8, 5)))
         .show(root, |ui| {

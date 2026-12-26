@@ -44,6 +44,10 @@ pub fn touch() -> bool {
     if TOUCH_TEST.get() {
         return true;
     }
+    #[cfg(feature = "demo")]
+    if crate::demo::touch() {
+        return true;
+    }
     cfg!(target_os = "android")
 }
 
@@ -51,6 +55,21 @@ pub fn touch() -> bool {
 thread_local! {
     /// Set by a test to run the app as on a touch screen.
     pub static TOUCH_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the on-screen keyboard belongs on the screen (`was`: it is there now), and whether the
+/// field was tapped just now: that brings back a keyboard the user has put away.
+/// The request is taken out of the frame's output. Otherwise egui-winit asks Android for the
+/// keyboard too: it hides it at each touch of a field and shows it for a view that takes no text,
+/// so on a quick phone the keyboard was gone as soon as it came.
+#[cfg_attr(not(any(test, feature = "demo", target_os = "android")), allow(dead_code))]
+pub fn keyboard_wanted(ctx: &Context, was: bool) -> (bool, bool) {
+    let ime = ctx.output_mut(|o| o.ime.take());
+    // (The request's own rectangle holds the text only, not the whole field.)
+    let field = ime.as_ref().and_then(|_| ctx.memory(|m| m.focused())).and_then(|id| ctx.read_response(id));
+    let tapped = field.is_some_and(|f| ctx.input(|x| x.pointer.any_released() && x.pointer.interact_pos().is_some_and(|p| f.interact_rect.contains(p))));
+    // A field that the keyboard's coming pushed out of sight is still being typed in.
+    (ime.is_some() || was && ctx.text_edit_focused(), tapped)
 }
 
 /// A small button; on a touch screen as high as the others, so a finger can hit it.
@@ -108,15 +127,57 @@ pub fn keys(text: &str) -> std::borrow::Cow<'_, str> {
     if cfg!(target_os = "macos") && text.contains("Ctrl+") { text.replace("Ctrl+", "⌘").replace("⌘Tab", "Ctrl+Tab").replace("⌘Shift+Tab", "Ctrl+Shift+Tab").into() } else { text.into() }
 }
 
-/// A full-width secondary button.
 /// A narrow screen (phones, narrow windows): no tool rail or page sidebar, tool panels take the
 /// whole width, the start screen is one column.
 pub fn compact(ctx: &Context) -> bool {
-    ctx.content_rect().width() < 700.0
+    ctx.content_rect().width() < 700.0 || lying(ctx)
 }
 
+/// A phone held sideways: as compact, but with the tool panel beside the page.
+pub fn lying(ctx: &Context) -> bool {
+    let window = ctx.viewport_rect();
+    touch() && window.height() < 500.0 && window.width() > window.height()
+}
+
+/// The on-screen keyboard is up (it takes far more room than the system's bars): the bars that
+/// are not needed for typing make way for the field.
+pub fn typing(ctx: &Context) -> bool {
+    touch() && ctx.input(|i| i.safe_area_insets()).0.bottom > 120.0
+}
+
+/// A bar left out while typing keeps its place in the order: the ids of the fields after it, and
+/// with them the focus, depend on it.
+pub fn hidden_panel(root: &mut Ui, panel: egui::Panel) {
+    panel.exact_size(0.0).resizable(false).frame(egui::Frame::NONE).show_separator_line(false).show(root, |_| {});
+}
+
+/// In a scrolled panel: when the keyboard comes up, the field typed in is scrolled above it.
+pub fn keep_field_in_sight(ui: &Ui) {
+    let id = ui.scope_id().with("keyboard_up");
+    let up = typing(ui.ctx());
+    // For a few frames: the panel is still changing its size.
+    let left = ui.data(|d| d.get_temp::<(bool, u8)>(id)).map_or(4, |(was, left)| if was { left } else { 4 });
+    ui.data_mut(|d| d.insert_temp(id, (up, left.saturating_sub(1))));
+    if up && left > 0 {
+        if let Some(r) = ui.memory(|m| m.focused()).and_then(|f| ui.ctx().read_response(f)) {
+            ui.scroll_to_rect(r.rect, Some(egui::Align::Center));
+        }
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The button that closes a panel, big enough for a finger on a touch screen.
+pub fn close_button(ui: &mut Ui, sign: &str, tip: &str) -> bool {
+    let text = RichText::new(sign).size(if touch() { 24.0 } else { 16.0 });
+    let b = egui::Button::new(text);
+    let b = if touch() { b.min_size(egui::vec2(44.0, 40.0)) } else { b.frame(false) };
+    ui.add(b).on_hover_text(tip).clicked()
+}
+
+/// A full-width secondary button.
 pub fn wide(ui: &mut Ui, text: &str) -> egui::Response {
-    ui.add_sized([ui.available_width(), 28.0], egui::Button::new(text)).on_hover_text(hover_name(text))
+    // (As high as its label needs: on a phone a long one takes two lines, and the second was cut.)
+    ui.vertical_centered_justified(|ui| ui.add(egui::Button::new(text).min_size(egui::vec2(0.0, 28.0)))).inner.on_hover_text(hover_name(text))
 }
 
 /// A button's name for its tooltip: the label without its leading icon.
@@ -403,6 +464,10 @@ pub fn back(ctx: &Context, app: &mut GlyphbindApp) -> bool {
 }
 
 pub fn statusbar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
+    // (Sideways a phone has no height for it: the message is in the menu row.)
+    if compact(ctx) && typing(ctx) || lying(ctx) {
+        return hidden_panel(root, egui::Panel::bottom("status_bar"));
+    }
     egui::Panel::bottom("status_bar").exact_size(26.0).show(root, |ui| {
         // One line of text: a finger-high button ("1 running") pushed it out of its row.
         ui.spacing_mut().interact_size.y = 20.0;
@@ -442,7 +507,7 @@ pub fn statusbar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
 }
 
 /// The status line without Windows' "(os error 32)" codes, which mean nothing to a reader.
-fn readable(msg: &str) -> String {
+pub fn readable(msg: &str) -> String {
     let mut out = msg.to_string();
     while let Some(i) = out.find(" (os error ") {
         let Some(j) = out[i..].find(')') else { break };

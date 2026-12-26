@@ -62,6 +62,24 @@ at 18 70 3; shot menu
 at 54 217 4; shot menu-view
 swipe 250 600 250 300; swipe 250 600 250 300; shot menu-view-end
 adb shell input keyevent 4; sleep 2
+# The page panel is closed with its button.
+at 41 863 4; at 385 150 3; shot page-panel-closed
+# Without a button bar at the bottom (most phones today) the keyboard must come up too, and stay,
+# also after it was put away; upright and sideways.
+keyboard() {
+  shot "$1"
+  adb shell dumpsys input_method | grep -q "mInputShown=true" || { echo "no keyboard: $1" | tee -a "$OUT/problems.txt"; exit 1; }
+}
+adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural; sleep 6
+at 335 118 6; keyboard gestures-search
+adb shell input keyevent 111; sleep 3
+at 200 165 5; keyboard gestures-search-again
+adb shell input keyevent 111; sleep 2; at 18 165 3
+adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 8; shot sideways
+at 850 118 6; keyboard sideways-search
+adb shell input keyevent 111; sleep 2
+adb shell settings put system user_rotation 0; sleep 6; at 18 165 3
+adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton; sleep 6
 # The scale bar is on page 1.
 at 145 118 3; at 145 118 3
 tool measure 188 486

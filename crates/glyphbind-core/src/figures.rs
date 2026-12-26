@@ -137,7 +137,7 @@ fn drawn_area(cap: &[f64; 4], lines: &[TextLine], captions: &[(String, String, [
             [x.0, y0 + 4.0, x.1, y1.min(page[3] - head)]
         } else {
             // What is drawn over the caption, and all that touches it.
-            let mut left: Vec<&[f64; 4]> = drawn.iter().filter(|b| b[1] >= y0 - 2.0 && b[3] <= y1 + 2.0 && b[0] >= page[0] && b[2] <= page[2]).collect();
+            let mut left: Vec<&[f64; 4]> = drawn.iter().filter(|b| b[1] >= y0 - 2.0 && b[3] <= y1 + 2.0 && b[0] >= page[0] && b[2] <= page[2] && (i < 2 || b[3] - b[1] > 1.5 || b[2] - b[0] < 60.0)).collect();
             let mut a = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
             let mut near = *cap;
             if i < 2 {
@@ -156,9 +156,15 @@ fn drawn_area(cap: &[f64; 4], lines: &[TextLine], captions: &[(String, String, [
                 left = rest;
             }
             // Its axis titles and labels.
+            let shapes = a;
             for l in lines.iter().filter(|l| !in_caption(l) && !body.contains(&&l.bbox) && l.bbox[1] >= y0 - 2.0 && l.bbox[3] <= y1 + 2.0) {
                 let b = &l.bbox;
-                if b[0] <= a[2] + 25.0 && b[2] >= a[0] - 25.0 && b[1] <= a[3] + 15.0 && b[3] >= a[1] - 25.0 {
+                // (Beside its caption nothing stops them from running into the foot of the page.)
+                let a0 = if i < 2 { a } else { shapes };
+                if i == 2 && overlaps_x(b, cap) {
+                    continue;
+                }
+                if b[0] <= a0[2] + 25.0 && b[2] >= a0[0] - 25.0 && b[1] <= a0[3] + 15.0 && b[3] >= a0[1] - 25.0 {
                     a = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
                 }
             }
@@ -235,17 +241,31 @@ fn running(pages: &[(u32, Vec<TextLine>)], foot: bool) -> std::collections::Hash
 /// Captions and figure areas on every page.
 pub fn find_figures(doc: &Document) -> Vec<Figure> {
     let mut out = Vec::new();
-    let pages: Vec<(u32, Vec<TextLine>)> = (1..=doc.get_pages().len() as u32).filter_map(|p| Some((p, crate::text::reading_lines(&crate::text::page_glyphs(doc, p).ok()?)))).collect();
+    let ids = doc.get_pages();
+    let sheet_of = |page: u32| {
+        let id = ids.get(&page).copied().unwrap_or_default();
+        crate::inspect::page_box(doc, id, b"CropBox").or_else(|| crate::inspect::page_box(doc, id, b"MediaBox")).unwrap_or([0.0, 0.0, 612.0, 792.0])
+    };
+    let mut pages: Vec<(u32, Vec<TextLine>)> = (1..=ids.len() as u32).filter_map(|p| Some((p, crate::text::reading_lines(&crate::text::page_glyphs(doc, p).ok()?)))).collect();
+    // (The hidden text of some scans is stretched past the page.)
+    for (page, lines) in &mut pages {
+        let sheet = sheet_of(*page);
+        for b in lines.iter_mut().map(|l| &mut l.bbox) {
+            (b[0], b[2]) = (b[0].max(sheet[0]), b[2].min(sheet[2]));
+        }
+    }
     // The figures with a caption beyond doubt: other lines with their number may be sentences.
     let captioned: std::collections::HashSet<String> = pages.iter().flat_map(|(_, lines)| (0..lines.len()).filter(|i| !runs_on(lines, *i)).filter_map(|i| caption_label(&lines[i].text))).map(|l| number(&l).to_string()).collect();
     let heads = running_heads(&pages);
-    for (page, lines) in pages {
+    for (page, lines) in &pages {
+        let page = *page;
         let head = heads.get(&page).copied();
-        let images: Vec<[f64; 4]> = crate::text::page_images(doc, page).unwrap_or_default().into_iter().map(|i| i.shown).filter(|b| b[2] - b[0] > 30.0 && b[3] - b[1] > 30.0).collect();
+        let images: Vec<[f64; 4]> = crate::text::picture_areas(&crate::text::page_images(doc, page).unwrap_or_default()).into_iter().filter(|b| b[2] - b[0] > 30.0 && b[3] - b[1] > 30.0).collect();
+        let sheet = sheet_of(page);
         let mut i = 0;
         let mut captions: Vec<(String, String, [f64; 4])> = Vec::new();
         while i < lines.len() {
-            let Some(label) = caption_label(&lines[i].text).filter(|l| !runs_on(&lines, i) || !captioned.contains(number(l))) else {
+            let Some(label) = caption_label(&lines[i].text).filter(|l| !runs_on(lines, i) || !captioned.contains(number(l))) else {
                 i += 1;
                 continue;
             };
@@ -275,11 +295,14 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
         // images no other caption has claimed.
         // (The white margin of a picture may reach into the caption.)
         let slack = |b: &[f64; 4]| 2.0 + 0.1 * (b[3] - b[1]);
+        // (The picture of a scanned page is not a figure on it.)
+        let whole = |b: &[f64; 4]| (b[2] - b[0]) * (b[3] - b[1]) > 0.8 * (sheet[2] - sheet[0]) * (sheet[3] - sheet[1]);
+        let on_scan = |b: &[f64; 4], cap: &[f64; 4]| whole(b) && b[0] <= cap[0] && b[1] <= cap[1] && b[2] >= cap[2] && b[3] >= cap[3];
         let mut chosen: Vec<Vec<usize>> = Vec::new();
         for (k, (_, _, cap)) in captions.iter().enumerate() {
             let ceiling = captions[..k].iter().filter(|c| overlaps_x(&c.2, cap) && c.2[1] > cap[3]).map(|c| c.2[1]).fold(f64::MAX, f64::min);
-            let above: Vec<usize> = (0..images.len()).filter(|i| { let b = &images[*i]; overlaps_x(b, cap) && b[1] >= cap[3] - slack(b) && b[3] <= ceiling + slack(b) }).collect();
-            let below: Vec<usize> = (0..images.len()).filter(|i| { let b = &images[*i]; overlaps_x(b, cap) && b[3] <= cap[1] + slack(b) }).collect();
+            let above: Vec<usize> = (0..images.len()).filter(|i| { let b = &images[*i]; overlaps_x(b, cap) && !on_scan(b, cap) && b[1] >= cap[3] - slack(b) && b[3] <= ceiling + slack(b) }).collect();
+            let below: Vec<usize> = (0..images.len()).filter(|i| { let b = &images[*i]; overlaps_x(b, cap) && !on_scan(b, cap) && b[3] <= cap[1] + slack(b) }).collect();
             chosen.push(if !above.is_empty() {
                 above
             } else {
@@ -297,12 +320,10 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
             }
             let mut area = (!chosen[k].is_empty()).then(|| chosen[k].iter().map(|i| images[*i]).fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]));
             {
-                let id = doc.get_pages().get(&page).copied().unwrap_or_default();
-                let size = crate::inspect::page_box(doc, id, b"CropBox").or_else(|| crate::inspect::page_box(doc, id, b"MediaBox")).unwrap_or([0.0, 0.0, 612.0, 792.0]);
                 // The page ends below its running head, and the rule under that.
                 let (size, head) = match head {
-                    Some(h) => ([size[0], size[1], size[2], size[3].min(h - 3.0)], 0.0),
-                    None => (size, (size[3] - size[1]) * 0.07),
+                    Some(h) => ([sheet[0], sheet[1], sheet[2], sheet[3].min(h - 3.0)], 0.0),
+                    None => (sheet, (sheet[3] - sheet[1]) * 0.07),
                 };
                 let scan = images.iter().any(|b| b[0] <= cap[0] && b[1] <= cap[1] && b[2] >= cap[2] && b[3] >= cap[3]);
                 let drawn = drawn.get_or_insert_with(|| crate::plotdata::drawn_boxes(doc, page));
@@ -311,16 +332,75 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
                 area = match area {
                     Some(a) if !scan => {
                         let others: Vec<[f64; 4]> = (0..images.len()).filter(|i| !chosen[k].contains(i)).map(|i| images[i]).collect();
-                        Some(with_labels(a, &others, &lines, &captions, drawn, size, head))
+                        Some(with_labels(a, &others, lines, &captions, drawn, size, head))
                     }
-                    None => drawn_area(cap, &lines, &captions, drawn, scan, size, head),
+                    // What the scanner took for a picture may be without the legend under it.
+                    Some(a) if a[1] >= cap[3] => {
+                        let body = paragraphs(lines, &captions);
+                        let legend = lines.iter().filter(|l| !in_a_caption(l, &captions) && !body.contains(&&l.bbox)).map(|l| &l.bbox).filter(|b| b[1] >= cap[3] - 2.0 && b[3] <= a[1] + 2.0 && overlaps_x(b, &a));
+                        // (With the patches of colour before its words.)
+                        Some(legend.fold(a, |a, b| [a[0].min(b[0] - 25.0).max(sheet[0]), a[1].min(b[1] - 2.0), a[2].max(b[2] + 3.0).min(sheet[2]), a[3]]))
+                    }
+                    None => drawn_area(cap, lines, &captions, drawn, scan, size, head),
                     a => a,
                 };
             }
             out.push(Figure { page, label: label.clone(), caption: caption.clone(), area });
         }
     }
+    one_caption_each(&mut out);
+    // A caption at the foot of a page of text: its figure fills the next page, or the one before.
+    for k in 0..out.len() {
+        let page = out[k].page;
+        let taken = |p: u32| out.iter().any(|f| f.page == p);
+        if out[k].area.is_none() && out.iter().filter(|f| f.page == page).count() == 1 {
+            let full = [page + 1, page.saturating_sub(1)].into_iter().filter(|p| !taken(*p)).find_map(|p| Some((p, full_page_figure(doc, p, &pages.iter().find(|q| q.0 == p)?.1, heads.get(&p).copied(), sheet_of(p))?)));
+            if let Some((p, area)) = full {
+                (out[k].page, out[k].area) = (p, Some(area));
+            }
+        }
+    }
     out
+}
+
+/// The area of a figure that fills a page without its caption: labels and drawing or a picture,
+/// no running text and no table.
+fn full_page_figure(doc: &Document, page: u32, lines: &[TextLine], head: Option<f64>, sheet: [f64; 4]) -> Option<[f64; 4]> {
+    let table = lines.iter().any(|l| l.text.trim_start().to_lowercase().starts_with("table"));
+    if table || lines.len() < 5 || !paragraphs(lines, &[]).is_empty() {
+        return None;
+    }
+    let h = sheet[3] - sheet[1];
+    let top = head.map_or(sheet[3] - 0.07 * h, |y| y - 3.0);
+    let shown = |b: &[f64; 4]| b[3] <= top && b[1] >= sheet[1] + 0.04 * h && b[0] >= sheet[0] && b[2] <= sheet[2];
+    let pictures = crate::text::picture_areas(&crate::text::page_images(doc, page).unwrap_or_default());
+    let scan = pictures.iter().any(|b| (b[2] - b[0]) * (b[3] - b[1]) > 0.8 * (sheet[2] - sheet[0]) * h);
+    let drawn: Vec<[f64; 4]> = if scan { vec![] } else { crate::plotdata::drawn_boxes(doc, page).into_iter().chain(pictures).filter(|b| shown(b)).collect() };
+    if !scan && drawn.len() < 3 {
+        return None;
+    }
+    let all = drawn.iter().chain(lines.iter().map(|l| &l.bbox).filter(|b| shown(b)));
+    let a = all.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
+    // (On a scan only the labels tell where it is.)
+    let by = if scan { 25.0 } else { 3.0 };
+    let a = [(a[0] - by).max(sheet[0]), (a[1] - by).max(sheet[1]), (a[2] + by).min(sheet[2]), (a[3] + by).min(top)];
+    ((a[2] - a[0]) * (a[3] - a[1]) > 0.3 * (sheet[2] - sheet[0]) * h).then_some(a)
+}
+
+/// A large figure may stand on the page before or after its caption, with only "Figure 8" under
+/// it: the two are one figure.
+fn one_caption_each(figs: &mut Vec<Figure>) {
+    let mut k = 0;
+    while k < figs.len() {
+        let same = |f: &Figure| f.area.is_some() && f.page.abs_diff(figs[k].page) == 1 && number(&f.label) == number(&figs[k].label) && f.caption.len() < f.label.len() + 25;
+        match figs.iter().position(same).filter(|_| figs[k].area.is_none()) {
+            Some(j) => {
+                figs[j].caption = std::mem::take(&mut figs[k].caption);
+                figs.remove(k);
+            }
+            None => k += 1,
+        }
+    }
 }
 
 /// Each figure's area rendered as a picture (`dpi` dots per inch), including anything drawn over
@@ -425,6 +505,19 @@ mod tests {
         let (picture, beside) = ([100.0, 300.0, 300.0, 505.0], [306.0, 300.0, 500.0, 505.0]);
         let drawn = [[96.0, 300.0, 100.0, 301.0], [302.0, 400.0, 310.0, 402.0]];
         assert_eq!(with_labels(picture, &[beside], &lines, &captions, &drawn, [0.0, 0.0, 600.0, 800.0], 56.0), [78.0, 291.0, 300.0, 505.0]);
+    }
+
+    #[test]
+    fn a_caption_facing_its_figure_is_joined() {
+        let fig = |page, caption: &str, drawn: bool| Figure { page, label: "Figure 8".into(), caption: caption.into(), area: drawn.then_some([0.0, 0.0, 100.0, 100.0]) };
+        let mut f = vec![fig(14, "Figure 8. Snapshots of a run without phase transformation.", false), fig(15, "Figure 8", true)];
+        one_caption_each(&mut f);
+        assert_eq!((f.len(), f[0].page), (1, 15));
+        assert!(f[0].caption.ends_with("transformation."));
+        // (Another figure of that number with a caption of its own stays.)
+        let mut f = vec![fig(14, "Figure 8. Snapshots.", false), fig(15, "Figure 8. Another paper's figure in the same file.", true)];
+        one_caption_each(&mut f);
+        assert_eq!(f.len(), 2);
     }
 
     #[test]

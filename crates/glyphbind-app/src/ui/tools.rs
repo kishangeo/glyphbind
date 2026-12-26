@@ -45,7 +45,7 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     let max_w = (ctx.content_rect().width() * 0.5).max(320.0);
     // Narrow screens: a sheet along the bottom, so the page stays in sight above it; drag its top
     // edge to make it taller or shorter.
-    let phone = super::compact(ctx);
+    let phone = super::compact(ctx) && !super::lying(ctx);
     let grab = root.style().interaction.resize_grab_radius_side;
     let panel = if phone {
         let h = root.available_height();
@@ -68,7 +68,7 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
             ui.label(RichText::new(app.tool.icon()).size(20.0).color(theme::accent(app.dark)));
             ui.label(RichText::new(app.tool.label()).heading().strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Close tool").clicked() {
+                if super::close_button(ui, "×", "Close tool") {
                     app.tool = Tool::View;
                     app.click_tool = ClickTool::None;
                 }
@@ -79,7 +79,12 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
                 }
             });
         });
-        hint(ui, app, app.tool.hint());
+        if super::typing(ctx) {
+            // (The fields below keep their ids, and so the focus.)
+            ui.skip_ahead_auto_ids(1);
+        } else {
+            hint(ui, app, app.tool.hint());
+        }
         ui.separator();
         // Each tool keeps its own scroll position (one panel opened halfway down hid the next one's top).
         // Sideways too: a row wider than the panel scrolls inside it, and cannot push the panel off the window.
@@ -105,6 +110,7 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
                 Tool::Production => production(ui, ctx, app),
             }
             ui.add_space(20.0);
+            super::keep_field_in_sight(ui);
         });
         // The panel widens to fit its widest row, as far as its cap; past that the row scrolls.
         // Not while a tool is being used on the page: at Fit width a wider panel makes the page
@@ -1944,7 +1950,7 @@ fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     super::more::plugin_exports(ui, app);
 }
 
-fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {
+pub fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {
     let Some(s) = &app.session else { return };
     let Some(dir) = crate::dialog::FileDialog::new().set_title("Folder for the figures").pick_folder() else { return };
     let doc = s.document.clone();
@@ -1977,7 +1983,7 @@ fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {
     });
 }
 
-fn export_notes(app: &mut GlyphbindApp, ext: &str) {
+pub fn export_notes(app: &mut GlyphbindApp, ext: &str) {
     let Some(s) = &app.session else { return };
     let notes = glyphbind_core::annotations::review_notes(&s.document);
     if notes.is_empty() {
@@ -1995,7 +2001,7 @@ fn export_notes(app: &mut GlyphbindApp, ext: &str) {
     };
 }
 
-fn export_doc(ctx: &Context, app: &mut GlyphbindApp, ext: &'static str) {
+pub fn export_doc(ctx: &Context, app: &mut GlyphbindApp, ext: &'static str) {
     let Some(s) = &app.session else { return };
     let Some(path) = crate::dialog::FileDialog::new().add_filter(ext.to_uppercase(), &[ext]).set_file_name(format!("{}.{ext}", actions::stem(app))).save_file() else {
         return;
@@ -2905,7 +2911,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             let ok = parse_length(text).is_some();
             ui.add(egui::TextEdit::singleline(text).desired_width(70.0).text_color_opt((!ok).then_some(theme::danger(ui))))
                 .on_hover_text(if b.from_image { "Read from the image: check it against the figure" } else { "From the page's text" });
-            ui.label(RichText::new(format!("{} pt bar{}", fmt(b.length_pt), if b.from_image { " · read from image" } else { "" })).small());
+            ui.label(RichText::new(format!("{:.1} pt{}", b.length_pt, if b.from_image { " · from image" } else { " bar" })).small());
             if ui.add_enabled(ok, egui::Button::new("Use")).on_hover_text("Calibrate this page with this bar").clicked() {
                 use_bar = Some(i);
             }

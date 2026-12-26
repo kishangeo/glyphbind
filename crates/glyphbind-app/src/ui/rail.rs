@@ -82,8 +82,11 @@ pub fn bottom_bar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     if !super::compact(ctx) || app.session.is_none() {
         return;
     }
+    if super::typing(ctx) {
+        return super::hidden_panel(root, egui::Panel::bottom("phone_tabs"));
+    }
     let frame = egui::Frame::side_top_panel(&ctx.global_style()).inner_margin(egui::Margin::symmetric(0, 2));
-    egui::Panel::bottom("phone_tabs").exact_size(56.0).frame(frame).show(root, |ui| {
+    egui::Panel::bottom("phone_tabs").exact_size(if super::lying(ctx) { 46.0 } else { 56.0 }).frame(frame).show(root, |ui| {
         let w = ui.available_width() / 5.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -126,7 +129,7 @@ fn open(ctx: &Context, app: &mut GlyphbindApp, tool: Tool) {
 
 /// One tab of the bottom bar: an icon over a short label.
 fn tab(ui: &mut Ui, app: &GlyphbindApp, w: f32, icon: &str, label: &str, on: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 52.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, if super::lying(ui.ctx()) { 42.0 } else { 52.0 }), Sense::click());
     let accent = theme::accent(app.dark);
     let painter = ui.painter();
     if on {
