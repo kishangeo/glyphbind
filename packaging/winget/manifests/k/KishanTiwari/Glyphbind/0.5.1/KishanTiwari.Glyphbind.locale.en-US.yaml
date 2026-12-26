@@ -1,6 +1,6 @@
 # Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 PackageIdentifier: KishanTiwari.Glyphbind
-PackageVersion: 0.5.0
+PackageVersion: 0.5.1
 PackageLocale: en-US
 Publisher: Kishan Tiwari
 PublisherUrl: https://github.com/kishangeo
@@ -17,6 +17,6 @@ Tags:
   - peer-review
   - research
   - offline
-ReleaseNotesUrl: https://github.com/kishangeo/glyphbind/releases/tag/v0.5.0
+ReleaseNotesUrl: https://github.com/kishangeo/glyphbind/releases/tag/v0.5.1
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0
