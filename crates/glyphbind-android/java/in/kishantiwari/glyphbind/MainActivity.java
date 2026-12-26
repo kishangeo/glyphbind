@@ -67,6 +67,10 @@ public class MainActivity extends NativeActivity {
     protected void onDestroy() {
         if (current == this) current = null;
         stopSpeaking();
+        // NativeActivity waits here for the app's own thread to end, which it never does, and a
+        // second one cannot start in the same process: the app hung until Android stopped it.
+        // End at once instead; Android starts the app afresh.
+        android.os.Process.killProcess(android.os.Process.myPid());
         super.onDestroy();
     }
 

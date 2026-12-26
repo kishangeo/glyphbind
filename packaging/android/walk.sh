@@ -82,7 +82,11 @@ adb shell settings put system accelerometer_rotation 0; adb shell settings put s
 at 838 95 6; keyboard sideways-search
 adb shell input keyevent 111; sleep 2
 adb shell settings put system user_rotation 0; sleep 6; at 18 165 3
-adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton; sleep 6
+# Larger text and a narrower window (split screen, folding) go by without a new start.
+pid=$(adb shell pidof $PKG)
+adb shell settings put system font_scale 1.3; sleep 5; adb shell settings put system font_scale 1.0; sleep 5
+adb shell wm size 900x2400; sleep 6; shot narrower; adb shell wm size reset; sleep 6; shot wide-again
+[ "$pid" = "$(adb shell pidof $PKG)" ] || { echo "Glyphbind was started again" | tee -a "$OUT/problems.txt"; exit 1; }
 # The scale bar is on page 1.
 at 145 118 3; at 145 118 3
 tool measure 188 486
@@ -91,3 +95,7 @@ adb shell input keyevent 4; sleep 2; adb shell input keyevent 4; sleep 2
 adb shell input keyevent 4; sleep 3
 adb shell dumpsys activity activities | grep -m1 -i "ResumedActivity" | tee "$OUT/after-leaving.txt"
 adb shell am start -n "$PKG/.MainActivity"; sleep 6; shot back-in-the-app
+# Android destroys the activity (here: another navigation bar): the app must not hang.
+adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton; sleep 25
+adb shell am start -n "$PKG/.MainActivity"; sleep 8; shot after-destroyed
+if adb logcat -d | grep "ANR in $PKG"; then echo "Glyphbind hung" | tee -a "$OUT/problems.txt"; exit 1; fi
