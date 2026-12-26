@@ -472,6 +472,8 @@ pub struct Comparison {
 
 pub enum JobResult {
     Status(String),
+    /// The tables of the document (see `ui::tables`).
+    Tables(Box<crate::ui::tables::Found>),
     /// Grain sizes of a folder of micrographs (see `ui::grains`).
     /// Results, and the files that could not be read.
     GrainBatch(Result<(Vec<glyphbind_core::grains::ImageResult>, Vec<String>), String>),
@@ -611,6 +613,7 @@ pub struct GlyphbindApp {
     pub grain_batch: GrainBatch,
     /// The "Compare papers" window.
     pub comparison: Comparison,
+    pub table_export: crate::ui::tables::TableExport,
     pub active_tab: usize,
     pub overview: Option<DocumentOverview>,
     pub selected_page: u32,
@@ -1136,6 +1139,7 @@ impl GlyphbindApp {
             grain_min: 20,
             grain_batch: GrainBatch::default(),
             comparison: Comparison::default(),
+            table_export: Default::default(),
             active_tab: 0,
             overview: None,
             selected_page: 1,
@@ -2240,6 +2244,7 @@ impl GlyphbindApp {
         for r in finished {
             match r {
                 JobResult::Status(s) => self.status_message = s,
+                JobResult::Tables(found) => crate::ui::tables::arrived(self, *found),
                 JobResult::Compare(name, diffs) => {
                     let changes: usize = diffs.iter().map(|d| d.changes.len()).sum();
                     self.status_message = if diffs.is_empty() {

@@ -5,6 +5,20 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.5.0 - 2026-12-26
+- New: Export → Export tables finds the tables of a paper by itself, shows each one, and saves those you tick to Excel, Word or CSV. When a table is missing or cut, type the pages it is on and it is read there.
+- Tables keep their format: caption, heads over several columns as merged cells, bold and italic, raised and lowered letters, ruled lines and notes. In Excel, numbers are numbers and show the decimals printed (38.20 stays 38.20).
+- More tables are found and cells land in the right columns, also in tables printed sideways and in one column of a page: in 209 papers, 591 of 611 captioned tables are found, and all 45 sideways ones (1 before). A table that goes on over several pages becomes one, also when the next pages do not repeat its caption.
+- Tables set side by side, or one under the other with heads of their own, are read apart; one with a heading line between its rows stays whole. Plot labels, running text and garbled text are left out.
+- Tables printed as a picture are named, with the hint to recognize their text first.
+- Words set letter by letter ("a b s t r a c t", "F I G U R E 2") are read as words, so such figure and table captions are found too.
+- Export to Word: equations set on their own line look as printed, with their fractions, roots and small letters: each is a picture with its number, and the text read from it as its description. (They came out as loose letters.)
+- Export to Word: subheadings printed no larger than the text, in bold or italics, are headings. (In 40 papers tried, 12 have such heads.)
+- Scale bars: the length is right in many figures where it was not. An uneven edge of a bar was taken for a shorter bar, and the box around a label or the edge of a panel for a longer one, so lengths came out a third too large or up to three times off. Measured something from a scale bar found by an earlier version? Please check that the marked bar was the right one.
+- Scale bars labelled "60 µm", with the label beside the bar as in a microscope's data bar, or short under a long label are found too.
+- Reference lists in Springer papers: DOIs printed with gaps ("https:// doi. org/ 10. 1016/j. gca") are read whole. Before, Check references could not look them up for retractions, and the BibTeX list came without them.
+- The page strip opens at the page shown; it used to open one page down.
+
 ## 0.4.0 - 2026-12-24
 - Citations broken over two lines of a column ("Floran et / al., 1978") can be clicked. In 170 papers tried, about one citation in six was broken like this.
 - Citations of authors with short or two-part names (Ma, Hu, El Goresy, De Carli) can be clicked, and Check references calls fewer references "never cited" that are cited after all.

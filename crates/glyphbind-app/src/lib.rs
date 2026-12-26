@@ -44,6 +44,12 @@ impl eframe::App for GlyphbindApp {
         raw.events.extend(android::typed());
     }
 
+    /// The steps of a film (see demo.rs).
+    #[cfg(all(feature = "demo", not(target_os = "android")))]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        demo::play(ctx, raw);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -220,6 +226,7 @@ impl GlyphbindApp {
         ui::topbar::recent_window(ctx, self);
         ui::grains::window(ctx, self);
         ui::compare::window(ctx, self);
+        ui::tables::window(ctx, self);
         ui::more::latex_window(ctx, self);
         // The Back button or gesture closes what is open; with nothing open it leaves the app.
         if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) && ui::touch() && !ui::back(ctx, self) {

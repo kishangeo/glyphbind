@@ -759,7 +759,7 @@ collection open in Zotero.
 | Word, RTF, HTML, text | Text in reading order with headings |
 | Excel | The text of every page laid out in rows and columns |
 | PowerPoint | One slide per page |
-| **Tables → Excel / CSV** | Every table found in the paper, one worksheet each; numbers become numbers |
+| **Export tables** | Finds the tables of the paper and shows them; the ones you tick go to Excel (one worksheet each), Word or CSV with their caption, merged heads, bold, italic and small letters, lines and notes. In Excel, numbers are numbers with the decimals printed. When a table is missing or cut, type the pages it is on and press **Find there** |
 | **Figures with captions** | Each "Fig. N" as a PNG (200 dpi), plus a Markdown file of all captions |
 | **Reading notes → Markdown / Word** | Highlights with the text they mark, notes and replies, page by page |
 | Save pages as a new PDF, split into files, PDF from images | |

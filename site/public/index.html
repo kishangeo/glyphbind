@@ -12,7 +12,7 @@
   <meta property="og:title" content="Glyphbind">
   <meta property="og:description" content="The PDF editor built for research. Free, open source, no account, works offline.">
   <meta property="og:url" content="https://glyphbind.vercel.app/">
-  <meta property="og:image" content="https://glyphbind.vercel.app/assets/shots/reading.webp">
+  <meta property="og:image" content="https://glyphbind.vercel.app/assets/share.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="canonical" href="https://glyphbind.vercel.app/">
   <link rel="icon" href="/assets/glyphbind-icon.svg" type="image/svg+xml">
@@ -20,7 +20,7 @@
   <meta property="og:site_name" content="Glyphbind">
   <meta name="twitter:title" content="Glyphbind: a desktop PDF editor that stays on your computer">
   <meta name="twitter:description" content="Read, comment, edit, redact, sign, OCR and check PDFs on Windows, macOS, Linux and Android. No account, no telemetry.">
-  <meta name="twitter:image" content="https://glyphbind.vercel.app/assets/shots/reading.webp">
+  <meta name="twitter:image" content="https://glyphbind.vercel.app/assets/share.png">
   <meta name="theme-color" content="#4f46e5">
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <script type="application/ld+json">
@@ -33,13 +33,13 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.4.0",
+    "softwareVersion": "0.5.0",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
     "author": { "@type": "Person", "name": "Kishan Tiwari", "email": "kishantiwari@iitkgp.ac.in", "url": "https://kishangeo.github.io/" },
     "codeRepository": "https://github.com/kishangeo/glyphbind",
-    "screenshot": "https://glyphbind.vercel.app/assets/shots/reading.webp",
+    "screenshot": "https://glyphbind.vercel.app/assets/share.png",
     "image": "https://glyphbind.vercel.app/assets/glyphbind-icon-256.png"
   }
   </script>
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.4.0</a>
+        <a href="#new">New in 0.5.0</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.4.0, 24 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.5.0, 26 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -95,6 +95,32 @@
       <div><strong>Desktop and Android</strong><span>Windows (x64 and ARM), macOS (Apple Silicon and Intel), Linux, and a first Android version.</span></div>
     </section>
     <p class="wrap made-by">Made by <a href="https://kishangeo.github.io/">Kishan Tiwari</a>, a PhD researcher at IIT Kharagpur working on meteorites, who reads and writes papers with it every day. Questions go straight to <a href="mailto:kishantiwari@iitkgp.ac.in">the author</a>.</p>
+
+    <!-- Three short films of the app itself; nothing plays or loads before it is asked for. -->
+    <section id="clips" class="wrap section">
+      <h2 class="reveal">See it work on a real paper</h2>
+      <div class="clips">
+        <figure class="clip clip-big reveal">
+          <video controls muted playsinline preload="none" width="1100" height="720" poster="/assets/clips/measure.webp" aria-label="Film, 17 seconds, no sound: scale bars are found in a figure and a length is measured in micrometres">
+            <source src="/assets/clips/measure.mp4" type="video/mp4">
+          </video>
+          <figcaption><h3>Measure from the scale bar</h3><p>Glyphbind reads the scale bars in the figure. Choose one, drag across a grain, and its length is in µm.</p></figcaption>
+        </figure>
+        <figure class="clip reveal">
+          <video controls muted playsinline preload="none" width="1100" height="720" poster="/assets/clips/citations.webp" aria-label="Film, 13 seconds, no sound: a citation shows its reference, opens the reference list and returns">
+            <source src="/assets/clips/citations.mp4" type="video/mp4">
+          </video>
+          <figcaption><h3>Follow a citation and come back</h3><p>Rest on “Walton 2013” to read the reference, click to go to the list, and one click brings you back.</p></figcaption>
+        </figure>
+        <figure class="clip reveal">
+          <video controls muted playsinline preload="none" width="1100" height="720" poster="/assets/clips/tables.webp" aria-label="Film, 15 seconds, no sound: the tables of a paper are listed and previewed for export">
+            <source src="/assets/clips/tables.mp4" type="video/mp4">
+          </video>
+          <figcaption><h3>Tables to Excel or Word</h3><p>The tables of the paper are found and shown before you save them, with their heads and small numbers.</p></figcaption>
+        </figure>
+      </div>
+      <p class="credit">Paper shown: Tiwari K, Ghosh S, Miyahara M, Ray D (2025) <a href="https://doi.org/10.1186/s40645-025-00721-7"><i>Progress in Earth and Planetary Science</i> 12:81</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</p>
+    </section>
 
     <!-- Spotlight: the research tools only Glyphbind has, each with an example of what it gives. -->
     <section id="spotlight" class="wrap section spotlight">
@@ -178,14 +204,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.4.0</h2>
-      <p class="section-lead reveal">Papers are read more faithfully, whether you copy, search, measure or export them.</p>
+      <h2 class="reveal">New in 0.5.0</h2>
+      <p class="section-lead reveal">Tables leave the paper with their format, and lengths from scale bars are right in many more figures.</p>
       <ul class="news reveal">
-        <li><strong>Papers to Word</strong><span>Tables become Word tables, figures stand above their captions, sections get headings, and the text runs on without page headers and numbers.</span></li>
-        <li><strong>Signs as printed</strong><span>µ, −, ±, °, Greek letters, accents, SiO<sub>2</sub> and 10<sup>−6</sup> are read correctly in many more papers.</span></li>
-        <li><strong>Whole tables and figures</strong><span>In 370 papers, 225 tables were exported in pieces, against 404 before. Graphs keep their axes, and line plots and scanned figures are exported too.</span></li>
-        <li><strong>References</strong><span>2826 of 3629 entries in 60 papers become BibTeX with their fields, against 2114 before, and citations broken over two lines can be clicked.</span></li>
-        <li><strong>Search finds more</strong><span>Words broken at a line end, names with or without accents, and true minus signs are found.</span></li>
+        <li><strong>Export tables</strong><span>The tables of a paper are found and shown, and those you tick are saved to Excel, Word or CSV. If one is missed, say which page it is on.</span></li>
+        <li><strong>Tables as printed</strong><span>Captions, merged heads, bold, small letters, lines and notes are kept, and 38.20 stays 38.20 in Excel. In 209 papers, 591 of 611 captioned tables are found.</span></li>
+        <li><strong>Scale bars</strong><span>Frayed bars, boxed labels and panel edges no longer give a wrong length. Check lengths you took with earlier versions.</span></li>
+        <li><strong>Equations in Word</strong><span>Equations on their own line look as printed, and small bold or italic subheadings are headings.</span></li>
+        <li><strong>DOIs in Springer papers</strong><span>DOIs printed with gaps are read whole, so Check references can look them up.</span></li>
       </ul>
     </section>
 
@@ -455,7 +481,7 @@
             <h3>Convert</h3>
             <ul>
               <li>To Word, Excel, HTML, RTF, text and images</li>
-              <li>Tables to Excel and CSV; figures with captions</li>
+              <li>Tables to Excel, Word and CSV, as printed; figures with captions</li>
               <li>From Markdown, HTML, SVG, e-mail, EPUB, CBZ and XPS</li>
               <li>To EPUB, CBZ and a slide-show video</li>
               <li>From Word, Excel and PowerPoint through Office <span class="win">Windows</span></li>
@@ -513,7 +539,24 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.4.0 <span class="tag">Latest</span></h3><time datetime="2026-12-24">24 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.4.0">Downloads for 0.4.0</a></header>
+        <header><h3>0.5.0 <span class="tag">Latest</span></h3><time datetime="2026-12-26">26 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.5.0">Downloads for 0.5.0</a></header>
+        <ul>
+          <li>New: Export → Export tables finds the tables of a paper by itself, shows each one, and saves those you tick to Excel, Word or CSV. When a table is missing or cut, type the pages it is on and it is read there.</li>
+          <li>Tables keep their format: caption, heads over several columns as merged cells, bold and italic, raised and lowered letters, ruled lines and notes. In Excel, numbers are numbers and show the decimals printed (38.20 stays 38.20).</li>
+          <li>More tables are found and cells land in the right columns, also in tables printed sideways and in one column of a page: in 209 papers, 591 of 611 captioned tables are found, and all 45 sideways ones (1 before). A table that goes on over several pages becomes one, also when the next pages do not repeat its caption.</li>
+          <li>Tables set side by side, or one under the other with heads of their own, are read apart; one with a heading line between its rows stays whole. Plot labels, running text and garbled text are left out.</li>
+          <li>Tables printed as a picture are named, with the hint to recognize their text first.</li>
+          <li>Words set letter by letter ("a b s t r a c t", "F I G U R E 2") are read as words, so such figure and table captions are found too.</li>
+          <li>Export to Word: equations set on their own line look as printed, with their fractions, roots and small letters: each is a picture with its number, and the text read from it as its description. (They came out as loose letters.)</li>
+          <li>Export to Word: subheadings printed no larger than the text, in bold or italics, are headings. (In 40 papers tried, 12 have such heads.)</li>
+          <li>Scale bars: the length is right in many figures where it was not. An uneven edge of a bar was taken for a shorter bar, and the box around a label or the edge of a panel for a longer one, so lengths came out a third too large or up to three times off. Measured something from a scale bar found by an earlier version? Please check that the marked bar was the right one.</li>
+          <li>Scale bars labelled "60 µm", with the label beside the bar as in a microscope's data bar, or short under a long label are found too.</li>
+          <li>Reference lists in Springer papers: DOIs printed with gaps ("https:// doi. org/ 10. 1016/j. gca") are read whole. Before, Check references could not look them up for retractions, and the BibTeX list came without them.</li>
+          <li>The page strip opens at the page shown; it used to open one page down.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.4.0</h3><time datetime="2026-12-24">24 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.4.0">Downloads for 0.4.0</a></header>
         <ul>
           <li>Citations broken over two lines of a column ("Floran et / al., 1978") can be clicked. In 170 papers tried, about one citation in six was broken like this.</li>
           <li>Citations of authors with short or two-part names (Ma, Hu, El Goresy, De Carli) can be clicked, and Check references calls fewer references "never cited" that are cited after all.</li>

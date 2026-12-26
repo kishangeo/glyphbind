@@ -1,0 +1,24 @@
+wait 60
+rec
+wait 10
+to 937 295 14
+wait 4
+click
+wait 40
+cut
+wait 130
+rec
+wait 25
+to 1060 328 14
+wait 5
+click
+wait 25
+to 247 262 18
+wait 4
+down
+to 297 262 24
+wait 3
+up
+wait 40
+cut
+end

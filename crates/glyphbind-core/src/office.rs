@@ -5,6 +5,7 @@ use std::io::Write;
 
 use lopdf::Document;
 
+use crate::tables::{Align, Run, Table};
 use crate::error::{GlyphbindError, Result};
 use crate::text::{group_lines, page_glyphs, reading_lines, Glyph, TextLine};
 
@@ -97,10 +98,13 @@ fn xml(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// The label of a displayed equation among the figures.
+const EQUATION: &str = "Equation";
+
 /// What a page of a Word document is made of.
 enum Block {
     Text(String, Para),
-    Table(Vec<Vec<String>>),
+    Table(Box<Table>),
     /// The number of the figure, from [`crate::figures::find_figures`].
     Picture(usize),
 }
@@ -170,6 +174,107 @@ fn numbered_heads(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashSet<(
     }
 }
 
+/// Heads without a number, printed no larger than the text but in a font of their own (bold or
+/// italic): a short line in that font alone, set apart from the text above, with a paragraph in
+/// the font of the text below it. `fonts` has the font of each line, None where it changes.
+fn font_heads(pages: &[(u32, Vec<TextLine>)], fonts: &[Vec<Option<lopdf::ObjectId>>], body: f64) -> std::collections::HashSet<(u32, String)> {
+    let mut count: std::collections::HashMap<lopdf::ObjectId, usize> = Default::default();
+    for (l, font) in pages.iter().zip(fonts).flat_map(|((_, lines), fonts)| lines.iter().zip(fonts)) {
+        if let (Some(font), true) = (font, is_sentence(&l.text) && (l.size - body).abs() < body * 0.08) {
+            *count.entry(*font).or_default() += 1;
+        }
+    }
+    let Some(text_font) = count.iter().max_by_key(|c| (c.1, c.0)).map(|c| *c.0) else { return Default::default() };
+    let mut found: Vec<(lopdf::ObjectId, u32, String)> = Vec::new();
+    for ((page, lines), fonts) in pages.iter().zip(fonts) {
+        for (i, l) in lines.iter().enumerate() {
+            let Some(font) = fonts[i].filter(|f| *f != text_font) else { continue };
+            let t = l.text.trim();
+            let letters = t.chars().filter(|c| c.is_alphabetic()).count();
+            let looks = (4..=90).contains(&t.chars().count()) && letters * 10 > t.chars().filter(|c| !c.is_whitespace()).count() * 8 && t.starts_with(char::is_uppercase) && !t.ends_with(['.', ',', ';', ':', '-']);
+            if !looks || is_note(t) || l.size < body * 0.85 || l.size > body * 1.25 {
+                continue;
+            }
+            // The paragraph below, maybe after a second line of the head.
+            let same_column = |a: &TextLine, b: &TextLine| b.bbox[0] < a.bbox[2] && a.bbox[0] < b.bbox[2] && a.bbox[1] > b.bbox[3] - a.size * 0.4 && a.bbox[1] - b.bbox[3] < body * 2.5;
+            let mut last = i;
+            if lines.get(i + 1).is_some_and(|n| fonts[i + 1] == Some(font) && same_column(l, n) && n.text.chars().count() < 70) {
+                last += 1;
+            }
+            let Some(next) = lines.get(last + 1).filter(|n| same_column(&lines[last], n)) else { continue };
+            let opens = fonts[last + 1].is_none_or(|f| f == text_font) && is_sentence(&next.text) && next.text.starts_with(char::is_uppercase) && (next.size - body).abs() < body * 0.08;
+            // More room above than between the lines of the text, or the top of a column.
+            let apart = i == 0 || lines[i - 1].bbox[1] < l.bbox[1] || lines[i - 1].bbox[1] - l.bbox[3] > body * 0.5;
+            if opens && apart {
+                found.push((font, *page, l.text.clone()));
+            }
+        }
+    }
+    // One line in another font may be anything; heads come in numbers.
+    let often = |f: &lopdf::ObjectId| found.iter().filter(|o| o.0 == *f).count() >= 2;
+    found.iter().filter(|h| often(&h.0)).map(|h| (h.1, h.2.clone())).collect()
+}
+
+/// The font nearly all letters of a line are set in.
+fn line_font(line: &[&Glyph]) -> Option<lopdf::ObjectId> {
+    let letters: Vec<_> = line.iter().filter(|g| g.text.chars().any(char::is_alphabetic)).map(|g| g.font).collect();
+    let font = (*letters.get(letters.len() / 2)?)?;
+    (letters.iter().filter(|f| **f == Some(font)).count() * 20 >= letters.len() * 19).then_some(font)
+}
+
+/// The displayed equations of a page as pictures, since a line of text cannot hold their
+/// fractions, roots and small letters: each with its box and what could be read of it. `taken` are
+/// the boxes of the page's figures and tables.
+fn equations(lines: &[TextLine], body: f64, taken: &[[f64; 4]]) -> Vec<([f64; 4], String)> {
+    let inside = |b: &[f64; 4], a: &[f64; 4]| (b[0] + b[2]) / 2.0 > a[0] && (b[0] + b[2]) / 2.0 < a[2] && (b[1] + b[3]) / 2.0 > a[1] && (b[1] + b[3]) / 2.0 < a[3];
+    let words = |l: &TextLine| l.text.split(|c: char| !c.is_alphabetic()).filter(|w| w.chars().count() >= 4 && w.chars().skip(1).all(char::is_lowercase)).count();
+    let numbered = |l: &TextLine| {
+        let last = l.text.trim_end_matches('.').rsplit(char::is_whitespace).next().unwrap_or_default();
+        last.strip_prefix(['(', '[']).and_then(|n| n.strip_suffix([')', ']'])).is_some_and(|n| n.len() <= 5 && n.starts_with(|c: char| c.is_ascii_digit() || c == 'A') && n.contains(|c: char| c.is_ascii_digit()))
+    };
+    let mut out: Vec<([f64; 4], String)> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        let seed = l.text.contains(['=', '≈', '≤', '≥', '∝', '⇌', '≅']) && !is_sentence(&l.text) && words(l) <= 2 && l.size > body * 0.7 && l.size < body * 1.3;
+        if !seed || is_note(&l.text) || taken.iter().any(|a| inside(&l.bbox, a)) || out.iter().any(|(a, _)| inside(&l.bbox, a)) {
+            continue;
+        }
+        // The column it stands in, from the nearest text above and below.
+        let over = |o: &&TextLine| is_sentence(&o.text) && o.bbox[0] < l.bbox[2] && l.bbox[0] < o.bbox[2];
+        let above = lines.iter().filter(over).filter(|o| o.bbox[1] >= l.bbox[3] - 2.0).min_by(|a, b| a.bbox[1].total_cmp(&b.bbox[1]));
+        let below = lines.iter().filter(over).filter(|o| o.bbox[3] <= l.bbox[1] + 2.0).max_by(|a, b| a.bbox[3].total_cmp(&b.bbox[3]));
+        let (Some(left), Some(right)) = ([above, below].iter().flatten().map(|o| o.bbox[0]).reduce(f64::min), [above, below].iter().flatten().map(|o| o.bbox[2]).reduce(f64::max)) else { continue };
+        // Its pieces: numerators, limits, the number at the margin.
+        let mut parts = vec![i];
+        let mut area = l.bbox;
+        loop {
+            let near = |o: &TextLine| o.bbox[1] - area[3] < body * 0.6 && area[1] - o.bbox[3] < body * 0.6 && o.bbox[0] > left - body * 1.6 && o.bbox[2] < right + body;
+            let Some(j) = (0..lines.len()).find(|j| !parts.contains(j) && near(&lines[*j]) && words(&lines[*j]) <= if lines[*j].text.contains(|c: char| "([/+=−".contains(c) || matches!(c, 'Α'..='ω' | '\u{2200}'..='\u{22FF}')) && lines[*j].bbox[1] < area[3] - 0.5 && lines[*j].bbox[3] > area[1] + 0.5 { 3 } else { 0 } && !is_sentence(&lines[*j].text) && !taken.iter().any(|a| inside(&lines[*j].bbox, a))) else { break };
+            let b = lines[j].bbox;
+            area = [area[0].min(b[0]), area[1].min(b[1]), area[2].max(b[2]), area[3].max(b[3])];
+            parts.push(j);
+        }
+        // The last line of a paragraph ("n = 12.") starts at its left edge and has no number.
+        let displayed = parts.iter().any(|p| numbered(&lines[*p])) || (l.bbox[0] > left + body * 1.5 && words(l) == 0 && !l.text.contains(" and ") && !parts.iter().any(|p| lines[*p].text.trim_end().ends_with(';')));
+        if !displayed || area[3] - area[1] > 160.0 || area[2] - area[0] < body * 3.0 {
+            continue;
+        }
+        // Room for the strokes and brackets around the letters, but not for the text around it.
+        let own = area;
+        area = [own[0] - 3.0, own[1] - body * 0.7, own[2] + 3.0, own[3] + body * 0.7];
+        for (_, o) in lines.iter().enumerate().filter(|(k, o)| !parts.contains(k) && o.bbox[0] < own[2] && own[0] < o.bbox[2]) {
+            let middle = (o.bbox[1] + o.bbox[3]) / 2.0;
+            if middle > own[3] {
+                area[3] = area[3].min((o.bbox[1] - body * 0.15).max(own[3]));
+            } else if middle < own[1] {
+                area[1] = area[1].max((o.bbox[3] + body * 0.15).min(own[1]));
+            }
+        }
+        parts.sort_unstable();
+        out.push((area, parts.iter().map(|p| lines[*p].text.trim()).collect::<Vec<_>>().join(" ")));
+    }
+    out
+}
+
 /// More than five words: a line of running text, not a label.
 fn is_sentence(line: &str) -> bool {
     line.split_whitespace().filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2).count() > 5
@@ -229,23 +334,26 @@ fn stamps(pages: &[(u32, Vec<TextLine>)], body: f64) -> std::collections::HashSe
 /// or a change to/from heading size; hyphenated line breaks are re-joined. `body` is the size of
 /// the document's text, `head` where the page's running head ends, `keep` tells the lines that are
 /// not left out, `numbered` the heads known by their number, `figures` those on this page that have a picture. What a table or a picture shows is not repeated as text.
-fn blocks(glyphs: &[Glyph], body: f64, head: Option<f64>, keep: impl Fn(&TextLine) -> bool, numbered: impl Fn(&TextLine) -> bool, figures: &[(usize, &crate::figures::Figure)]) -> Vec<Block> {
-    let mut tables = crate::accessibility::tables_of(glyphs);
-    let used: std::collections::HashSet<*const Glyph> = tables.iter().flat_map(|t| t.1.iter().map(|g| *g as *const Glyph)).collect();
-    let rest: Vec<Glyph> = glyphs.iter().filter(|g| !used.contains(&(*g as *const Glyph))).cloned().collect();
+fn blocks(glyphs: &[Glyph], body: f64, head: Option<f64>, keep: impl Fn(&TextLine) -> bool, numbered: impl Fn(&TextLine) -> bool, mut tables: Vec<Table>, figures: &[(usize, &crate::figures::Figure)]) -> Vec<Block> {
+    let equation = |l: &TextLine| {
+        let (x, y) = ((l.bbox[0] + l.bbox[2]) / 2.0, (l.bbox[1] + l.bbox[3]) / 2.0);
+        figures.iter().find(|f| f.1.label == EQUATION && f.1.area.is_some_and(|a| x > a[0] && x < a[2] && y > a[1] && y < a[3])).map(|f| f.0)
+    };
+    let used: std::collections::HashSet<usize> = tables.iter().flat_map(|t| t.members.iter().copied()).collect();
+    let rest: Vec<Glyph> = glyphs.iter().enumerate().filter(|(i, _)| !used.contains(i)).map(|(_, g)| g.clone()).collect();
     let lines: Vec<TextLine> = reading_lines(&rest)
         .into_iter()
         .filter(|l| {
             let (x, y) = ((l.bbox[0] + l.bbox[2]) / 2.0, (l.bbox[1] + l.bbox[3]) / 2.0);
-            keep(l) && (is_sentence(&l.text) || !figures.iter().filter_map(|f| f.1.area).any(|a| x > a[0] && x < a[2] && y > a[1] && y < a[3]))
+            keep(l) && (is_sentence(&l.text) || !figures.iter().filter(|f| f.1.label != EQUATION).filter_map(|f| f.1.area).any(|a| x > a[0] && x < a[2] && y > a[1] && y < a[3]))
         })
         .collect();
     // Each table follows the last line above it, else it opens the page.
-    let mut after: Vec<(Option<usize>, Vec<Vec<String>>)> = tables
+    let mut after: Vec<(Option<usize>, Table)> = tables
         .drain(..)
-        .map(|(rows, members)| {
-            let b = members.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, g| [b[0].min(g.bbox[0]), b[1].min(g.bbox[1]), b[2].max(g.bbox[2]), b[3].max(g.bbox[3])]);
-            (lines.iter().rposition(|l| l.bbox[1] >= b[3] - 3.0 && l.bbox[0] < b[2] && b[0] < l.bbox[2]), rows)
+        .map(|t| {
+            let b = t.area;
+            (lines.iter().rposition(|l| l.bbox[1] >= b[3] - 3.0 && l.bbox[0] < b[2] && b[0] < l.bbox[2]), t)
         })
         .collect();
     let style = |l: &TextLine| {
@@ -264,20 +372,34 @@ fn blocks(glyphs: &[Glyph], body: f64, head: Option<f64>, keep: impl Fn(&TextLin
     let mut place = |at: Option<usize>, to: &mut Vec<Block>| {
         let (now, later) = std::mem::take(&mut after).into_iter().partition(|t| t.0 == at);
         after = later;
-        let now: Vec<(Option<usize>, Vec<Vec<String>>)> = now;
-        to.extend(now.into_iter().map(|t| Block::Table(t.1)));
+        let now: Vec<(Option<usize>, Table)> = now;
+        to.extend(now.into_iter().map(|t| Block::Table(Box::new(t.1))));
     };
     place(None, &mut out);
     let mut shown = std::collections::HashSet::new();
     let mut cur = (String::new(), Para::Normal);
     for (i, l) in lines.iter().enumerate() {
+        if let Some(n) = equation(l) {
+            if shown.insert(n) {
+                let (text, kind) = std::mem::replace(&mut cur, (String::new(), Para::Normal));
+                if !text.trim().is_empty() {
+                    push_text(&mut out, text.trim(), kind);
+                }
+                out.append(&mut waiting);
+                out.push(Block::Picture(n));
+            }
+            place(Some(i), &mut waiting);
+            continue;
+        }
         // The second line of a numbered head: in capitals like the first, or set apart from the text below.
         let gap = |a: &TextLine, b: &TextLine| a.bbox[1] - b.bbox[3];
         let capitals = |l: &TextLine| l.text.chars().any(char::is_alphabetic) && !l.text.chars().any(char::is_lowercase);
         let wrapped = i > 0 && numbered(&lines[i - 1]) && !numbered(l) && {
             let (p, above) = (&lines[i - 1], gap(&lines[i - 1], l));
             let near = above < p.size * 0.6 && above > -p.size && l.text.chars().count() < 70 && (p.size - l.size).abs() < 0.5;
-            near && (capitals(p) && capitals(l) || lines.get(i + 1).is_some_and(|n| gap(l, n) > above + 1.5) && !l.text.ends_with('.'))
+            // ("Neon" over "The measured ratios in the samples vary" has its paragraph there.)
+            let text_starts = is_sentence(&l.text) && l.text.starts_with(char::is_uppercase) && !capitals(l);
+            near && !text_starts && (capitals(p) && capitals(l) || lines.get(i + 1).is_some_and(|n| gap(l, n) > above + 1.5) && !l.text.ends_with('.'))
         };
         let kind = if wrapped { Para::Heading2 } else { style(l) };
         let caption = figures.iter().find(|f| crate::figures::caption_label(&l.text).is_some_and(|c| c == f.1.label) && f.1.caption.starts_with(&l.text) && !shown.contains(&f.0));
@@ -391,9 +513,26 @@ pub fn to_docx(doc: &Document) -> Result<Vec<u8>> {
     let feet = crate::figures::running_feet(&lines);
     let mut left_out = page_numbers(&lines);
     left_out.extend(stamps(&lines, body));
-    let sections = numbered_heads(&lines);
+    let mut sections = numbered_heads(&lines);
+    let fonts: Vec<Vec<Option<lopdf::ObjectId>>> = pages
+        .iter()
+        .zip(&lines)
+        .map(|((_, g), (_, lines))| {
+            let fonts: Vec<_> = crate::text::reading_glyph_lines(g).iter().map(|l| line_font(l)).collect();
+            if fonts.len() == lines.len() { fonts } else { vec![None; lines.len()] }
+        })
+        .collect();
+    sections.extend(font_heads(&lines, &fonts, body));
 
-    let figures = crate::figures::find_figures(doc);
+    let mut figures = crate::figures::find_figures(doc);
+    let mut tables = Vec::new();
+    for ((p, glyphs), (_, lines)) in pages.iter().zip(&lines) {
+        let found = crate::tables::page_tables(doc, *p, glyphs, false);
+        let mut taken: Vec<[f64; 4]> = figures.iter().filter(|f| f.page == *p).filter_map(|f| f.area).collect();
+        taken.extend(found.iter().map(|t| t.area));
+        figures.extend(equations(lines, body, &taken).into_iter().map(|(area, text)| crate::figures::Figure { label: EQUATION.into(), caption: text, page: *p, area: Some(area) }));
+        tables.push(found);
+    }
     let mut drawn: Vec<Option<(&'static str, Vec<u8>)>> = figures.iter().map(|_| None).collect();
     if figures.iter().any(|f| f.area.is_some()) {
         if let Ok(snapshot) = crate::render::RenderSnapshot::from_document(doc) {
@@ -401,24 +540,24 @@ pub fn to_docx(doc: &Document) -> Result<Vec<u8>> {
         }
     }
     let mut all: Vec<Block> = Vec::new();
-    for (p, glyphs) in &pages {
+    for ((p, glyphs), tables) in pages.iter().zip(tables) {
         let here: Vec<_> = figures.iter().enumerate().filter(|(i, f)| f.page == *p && drawn[*i].is_some()).collect();
         let keep = |l: &TextLine| {
             let running = heads.get(p).is_some_and(|h| l.bbox[1] >= h - 1.0) || feet.get(p).is_some_and(|f| l.bbox[3] <= f + 1.0);
             !(running && *p > 1 || left_out.contains(&(*p, l.text.clone())))
         };
-        add_page(&mut all, blocks(glyphs, body, heads.get(p).copied(), keep, |l| sections.contains(&(*p, l.text.clone())), &here));
+        add_page(&mut all, blocks(glyphs, body, heads.get(p).copied(), keep, |l| sections.contains(&(*p, l.text.clone())), tables, &here));
     }
     let mut xml_body = String::new();
     let mut pictures: Vec<(&'static str, Vec<u8>)> = Vec::new();
     for block in all {
         match block {
             Block::Text(text, style) => xml_body.push_str(&para_xml(&text, style)),
-            Block::Table(rows) => xml_body.push_str(&table_xml(&rows)),
+            Block::Table(table) => xml_body.push_str(&table_xml(&table)),
             Block::Picture(i) => {
                 let (Some(picture), Some(a)) = (drawn[i].take(), figures[i].area) else { continue };
                 pictures.push(picture);
-                xml_body.push_str(&picture_xml(pictures.len(), &figures[i].label, a[2] - a[0], a[3] - a[1]));
+                xml_body.push_str(&picture_xml(pictures.len(), if figures[i].label == EQUATION { &figures[i].caption } else { &figures[i].label }, a[2] - a[0], a[3] - a[1]));
             }
         }
     }
@@ -449,18 +588,51 @@ fn picture_xml(n: usize, name: &str, w: f64, h: f64) -> String {
     )
 }
 
-/// A table as wide as the page, in smaller type.
-fn table_xml(rows: &[Vec<String>]) -> String {
-    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let line = |side: &str| format!(r#"<w:{side} w:val="single" w:sz="4" w:space="0" w:color="808080"/>"#);
-    let borders: String = ["top", "left", "bottom", "right", "insideH", "insideV"].map(line).concat();
-    let size = if columns > 9 { 14 } else { 18 };
-    let mut out = format!(r#"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>{borders}</w:tblBorders><w:tblCellMar><w:left w:w="50" w:type="dxa"/><w:right w:w="50" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>{}</w:tblGrid>"#, format!(r#"<w:gridCol w:w="{}"/>"#, 9638 / columns.max(1)).repeat(columns));
-    for row in rows {
-        out.push_str("<w:tr>");
-        for i in 0..columns {
-            let text = xml(row.get(i).map_or("", String::as_str));
-            out.push_str(&format!(r#"<w:tc><w:p><w:pPr><w:spacing w:after="0"/><w:jc w:val="left"/></w:pPr><w:r><w:rPr><w:sz w:val="{size}"/></w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p></w:tc>"#));
+/// The runs of a caption, note or cell in Word's terms, `size` in half points.
+fn runs_xml(runs: &[Run], size: u32) -> String {
+    runs.iter()
+        .map(|r| {
+            let on = |yes: bool, tag: &'static str| if yes { tag } else { "" };
+            let script = match r.script {
+                1 => r#"<w:vertAlign w:val="superscript"/>"#,
+                -1 => r#"<w:vertAlign w:val="subscript"/>"#,
+                _ => "",
+            };
+            format!(r#"<w:r><w:rPr>{}{}<w:sz w:val="{size}"/>{script}</w:rPr><w:t xml:space="preserve">{}</w:t></w:r>"#, on(r.bold, "<w:b/>"), on(r.italic, "<w:i/>"), xml(&r.text))
+        })
+        .collect()
+}
+
+/// A table as wide as the page, in smaller type, ruled as in print: over and under the head and
+/// at the end. The head is repeated on every page.
+fn table_xml(t: &Table) -> String {
+    let size = if t.columns > 12 { 12 } else if t.columns > 9 { 14 } else { 18 };
+    let all: f64 = t.widths.iter().sum::<f64>().max(1.0);
+    let width = |c: usize, n: usize| (t.widths[c..c + n].iter().sum::<f64>() / all * 5000.0).round() as u32;
+    let grid: String = (0..t.columns).map(|c| format!(r#"<w:gridCol w:w="{}"/>"#, (t.widths[c] / all * 9638.0).round())).collect();
+    let mut out = format!(r#"<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblCellMar><w:left w:w="50" w:type="dxa"/><w:right w:w="50" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>{grid}</w:tblGrid>"#);
+    let last = t.rows.len() - 1;
+    for (k, row) in t.rows.iter().enumerate() {
+        out.push_str(if k < t.header { r#"<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>"# } else { r#"<w:tr><w:trPr><w:cantSplit/></w:trPr>"# });
+        let mut c = 0;
+        while c < t.columns {
+            let cell = row.iter().find(|x| x.col == c);
+            let span = cell.map_or(1, |x| x.span);
+            let line = |side: &str, yes: bool| if yes { format!(r#"<w:{side} w:val="single" w:sz="6" w:space="0" w:color="000000"/>"#) } else { String::new() };
+            let borders = line("top", k == 0) + &line("bottom", k == last || k + 1 == t.header || k < t.header && span > 1);
+            let side = match cell.map(|x| x.align) {
+                Some(Align::Center) => "center",
+                Some(Align::Right) => "right",
+                _ => "left",
+            };
+            out.push_str(&format!(
+                r#"<w:tc><w:tcPr><w:tcW w:w="{}" w:type="pct"/>{}{}</w:tcPr><w:p><w:pPr><w:spacing w:after="0"/><w:jc w:val="{side}"/></w:pPr>{}</w:p></w:tc>"#,
+                width(c, span),
+                if span > 1 { format!(r#"<w:gridSpan w:val="{span}"/>"#) } else { String::new() },
+                if borders.is_empty() { borders } else { format!("<w:tcBorders>{borders}</w:tcBorders>") },
+                cell.map_or(String::new(), |x| runs_xml(&x.runs, size)),
+            ));
+            c += span;
         }
         out.push_str("</w:tr>");
     }
@@ -468,7 +640,30 @@ fn table_xml(rows: &[Vec<String>]) -> String {
     out + r#"</w:tbl><w:p><w:pPr><w:spacing w:after="0"/></w:pPr></w:p>"#
 }
 
+/// The tables of a paper as a Word document, each with its caption and notes.
+pub fn tables_docx(tables: &[Table]) -> Result<Vec<u8>> {
+    if tables.is_empty() {
+        return Err(GlyphbindError::InvalidArgument("Nothing to export".into()));
+    }
+    let mut body = String::new();
+    for (i, t) in tables.iter().enumerate() {
+        let caption = if t.caption.is_empty() { runs_xml(&[Run { text: t.name(), bold: true, ..Run::default() }], 20) } else { runs_xml(&t.caption, 20) };
+        body.push_str(&format!(r#"<w:p><w:pPr><w:keepNext/>{}<w:spacing w:before="240"/><w:jc w:val="left"/></w:pPr>{caption}</w:p>"#, if i > 0 && t.rows.len() > 15 { "<w:pageBreakBefore/>" } else { "" }));
+        body.push_str(&table_xml(t));
+        for n in &t.notes {
+            body.push_str(&format!(r#"<w:p><w:pPr><w:spacing w:after="40"/><w:jc w:val="left"/></w:pPr>{}</w:p>"#, runs_xml(n, 16)));
+        }
+    }
+    // Wide tables on pages set sideways.
+    docx_package_on(&body, &[], tables.iter().any(|t| t.columns > 9))
+}
+
 fn docx_package(body: &str, pictures: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
+    docx_package_on(body, pictures, false)
+}
+
+fn docx_package_on(body: &str, pictures: &[(&str, Vec<u8>)], sideways: bool) -> Result<Vec<u8>> {
+    let page = if sideways { r#"<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>"# } else { r#"<w:pgSz w:w="11906" w:h="16838"/>"# };
     let mut z = Zip::new();
     let mut links = String::new();
     for (i, (ext, data)) in pictures.iter().enumerate() {
@@ -506,7 +701,7 @@ fn docx_package(body: &str, pictures: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
         "word/document.xml",
         format!(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>"#
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{body}<w:sectPr>{page}<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>"#
         )
         .as_bytes(),
     )?;
@@ -576,20 +771,8 @@ pub fn to_xlsx(doc: &Document) -> Result<Vec<u8>> {
 
 /// An Excel workbook with one worksheet per (name, rows). Numbers become numeric cells.
 pub fn xlsx_from_sheets(input: &[(String, Vec<Vec<String>>)]) -> Result<Vec<u8>> {
-    if input.is_empty() {
-        return Err(GlyphbindError::InvalidArgument("Nothing to export".into()));
-    }
-    let mut z = Zip::new();
-    let mut overrides = String::new();
-    let mut sheets = String::new();
-    let mut rels = String::new();
-    for (i, (name, rows)) in input.iter().enumerate() {
-        let p = i + 1;
-        // Sheet names: at most 31 characters, without []:*?/\
-        let name: String = name.chars().filter(|c| !matches!(c, '[' | ']' | ':' | '*' | '?' | '/' | '\\')).take(31).collect();
-        overrides.push_str(&format!(r#"<Override PartName="/xl/worksheets/sheet{p}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#));
-        sheets.push_str(&format!(r#"<sheet name="{}" sheetId="{p}" r:id="rId{p}"/>"#, xml(&name)));
-        rels.push_str(&format!(r#"<Relationship Id="rId{p}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{p}.xml"/>"#));
+    let mut sheets = Vec::new();
+    for (name, rows) in input {
         let mut data = String::new();
         for (r, row) in rows.iter().enumerate() {
             data.push_str(&format!(r#"<row r="{}">"#, r + 1));
@@ -607,10 +790,175 @@ pub fn xlsx_from_sheets(input: &[(String, Vec<Vec<String>>)]) -> Result<Vec<u8>>
             }
             data.push_str("</row>");
         }
+        sheets.push((name.clone(), format!("<sheetData>{data}</sheetData>")));
+    }
+    workbook(&sheets, r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>"#)
+}
+
+/// The tables of a paper as an Excel workbook, one worksheet each, as printed: caption, merged
+/// heads, bold, italic, raised and lowered letters, lines, notes, and numbers with their decimals.
+pub fn tables_xlsx(tables: &[Table]) -> Result<Vec<u8>> {
+    const FACES: [&str; 4] = ["", "<b/>", "<i/>", "<b/><i/>"];
+    let face = |r: &Run| usize::from(r.bold) + 2 * usize::from(r.italic);
+    let rich = |runs: &[Run]| -> String {
+        runs.iter()
+            .map(|r| {
+                let script = match r.script {
+                    1 => r#"<vertAlign val="superscript"/>"#,
+                    -1 => r#"<vertAlign val="subscript"/>"#,
+                    _ => "",
+                };
+                format!(r#"<r><rPr>{}{script}<sz val="11"/><rFont val="Times New Roman"/></rPr><t xml:space="preserve">{}</t></r>"#, FACES[face(r)], xml(&r.text))
+            })
+            .collect()
+    };
+    // A style is a face, a number format, lines (1 above, 2 below) and an alignment.
+    let mut styles: Vec<(usize, u32, usize, &str)> = vec![(0, 0, 0, "")];
+    let mut style = |s: (usize, u32, usize, &'static str)| styles.iter().position(|x| *x == s).unwrap_or_else(|| {
+        styles.push(s);
+        styles.len() - 1
+    });
+    let mut most = 0;
+    let mut sheets: Vec<(String, String)> = Vec::new();
+    for t in tables {
+        let mut name = t.name();
+        let mut n = 1;
+        while sheets.iter().any(|s| s.0 == name) {
+            n += 1;
+            name = format!("{} ({n})", t.name());
+        }
+        // As wide as their text, but long texts on several lines.
+        let mut wide = vec![6.0f64; t.columns];
+        for c in t.rows.iter().flatten().filter(|c| c.span == 1) {
+            wide[c.col] = wide[c.col].max(c.text().chars().count() as f64 * 1.05 + 2.0).min(42.0);
+        }
+        let total: f64 = wide.iter().sum::<f64>().max(1.0);
+        let cols: String = wide.iter().enumerate().map(|(i, w)| format!(r#"<col min="{0}" max="{0}" width="{w:.1}" customWidth="1"/>"#, i + 1)).collect();
+        let mut data = String::new();
+        let mut merged: Vec<String> = Vec::new();
+        let mut at = 0;
+        let long = |runs: &[Run], at: &mut usize, data: &mut String, merged: &mut Vec<String>, s: usize| {
+            *at += 1;
+            let lines = (crate::tables::plain(runs).chars().count() as f64 / total).ceil().max(1.0);
+            data.push_str(&format!(r#"<row r="{at}" ht="{}" customHeight="1"><c r="A{at}" s="{s}" t="inlineStr"><is>{}</is></c></row>"#, lines * 15.0, rich(runs)));
+            merged.push(format!("A{at}:{}{at}", col_name(t.columns - 1)));
+        };
+        let wrapped = style((0, 0, 0, "wrap"));
+        let caption = if t.caption.is_empty() { vec![Run { text: t.name(), bold: true, ..Run::default() }] } else { t.caption.clone() };
+        long(&caption, &mut at, &mut data, &mut merged, wrapped);
+        let last = t.rows.len() - 1;
+        for (k, row) in t.rows.iter().enumerate() {
+            at += 1;
+            data.push_str(&format!(r#"<row r="{at}">"#));
+            let lines = usize::from(k == 0) + 2 * usize::from(k == last || k + 1 == t.header);
+            for col in 0..t.columns {
+                let place = format!("{}{at}", col_name(col));
+                let Some(c) = row.iter().find(|c| c.col <= col && col < c.col + c.span) else {
+                    if lines > 0 {
+                        data.push_str(&format!(r#"<c r="{place}" s="{}"/>"#, style((0, 0, lines, ""))));
+                    }
+                    continue;
+                };
+                let lines = lines | if k < t.header && c.span > 1 { 2 } else { 0 };
+                let side = match c.align {
+                    Align::Left => "left",
+                    Align::Center => "center",
+                    Align::Right => "right",
+                };
+                if col > c.col {
+                    data.push_str(&format!(r#"<c r="{place}" s="{}"/>"#, style((0, 0, lines, side))));
+                    continue;
+                }
+                if c.span > 1 {
+                    merged.push(format!("{place}:{}{at}", col_name(col + c.span - 1)));
+                }
+                match c.number() {
+                    Some((v, decimals)) => {
+                        most = most.max(decimals);
+                        let grouped = c.text().contains(',');
+                        let format = if grouped { 3 } else if decimals == 0 { 1 } else { 163 + decimals as u32 };
+                        data.push_str(&format!(r#"<c r="{place}" s="{}"><v>{v}</v></c>"#, style((c.runs.first().map_or(0, face), format, lines, side))));
+                    }
+                    None => data.push_str(&format!(r#"<c r="{place}" s="{}" t="inlineStr"><is>{}</is></c>"#, style((0, 0, lines, side)), rich(&c.runs))),
+                }
+            }
+            data.push_str("</row>");
+        }
+        let frozen = 1 + t.header;
+        for n in &t.notes {
+            long(n, &mut at, &mut data, &mut merged, wrapped);
+        }
+        let merges: String = merged.iter().filter(|_| t.columns > 1).map(|m| format!(r#"<mergeCell ref="{m}"/>"#)).collect();
+        sheets.push((
+            name,
+            format!(
+                r#"<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane ySplit="{frozen}" topLeftCell="A{}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>{cols}</cols><sheetData>{data}</sheetData><mergeCells count="{}">{merges}</mergeCells><pageSetup paperSize="9" orientation="{}" fitToHeight="0"/>"#,
+                frozen + 1,
+                merged.len(),
+                if t.columns > 8 { "landscape" } else { "portrait" }
+            ),
+        ));
+    }
+    let formats: String = (1..=most).map(|d| format!(r#"<numFmt numFmtId="{}" formatCode="0.{}"/>"#, 163 + d, "0".repeat(d))).collect();
+    let formats = if most > 0 { format!(r#"<numFmts count="{most}">{formats}</numFmts>"#) } else { formats };
+    let fonts: String = FACES.iter().map(|f| format!(r#"<font>{f}<sz val="11"/><name val="Times New Roman"/></font>"#)).collect();
+    let line = |side: &str, yes: bool| if yes { format!(r#"<{side} style="thin"><color auto="1"/></{side}>"#) } else { format!("<{side}/>") };
+    let borders: String = (0..4).map(|b| format!("<border><left/><right/>{}{}</border>", line("top", b & 1 > 0), line("bottom", b & 2 > 0))).collect();
+    let xfs: String = styles
+        .iter()
+        .map(|(font, format, lines, side)| {
+            let align = match *side {
+                "" => String::new(),
+                "wrap" => r#"<alignment vertical="top" wrapText="1"/>"#.into(),
+                side => format!(r#"<alignment horizontal="{side}" vertical="top" wrapText="1"/>"#),
+            };
+            format!(r#"<xf numFmtId="{format}" fontId="{font}" fillId="0" borderId="{lines}" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1">{align}</xf>"#)
+        })
+        .collect();
+    workbook(&sheets, &format!(r#"{formats}<fonts count="4">{fonts}</fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="4">{borders}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}">{xfs}</cellXfs>"#, styles.len()))
+}
+
+/// The tables as one CSV text, each under its caption.
+pub fn tables_csv(tables: &[Table]) -> String {
+    let cell = |c: &str| if c.contains([',', '"', '\n']) { format!("\"{}\"", c.replace('"', "\"\"")) } else { c.to_string() };
+    // (The mark Excel knows UTF-8 by.)
+    let mut out = String::from("\u{feff}");
+    for t in tables {
+        out.push_str(&cell(&crate::tables::title(t)));
+        out.push('\n');
+        for r in t.grid() {
+            out.push_str(&r.iter().map(|c| cell(c)).collect::<Vec<_>>().join(","));
+            out.push('\n');
+        }
+        for n in &t.notes {
+            out.push_str(&cell(&crate::tables::plain(n)));
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// A workbook of (name, contents of the worksheet) with these styles.
+fn workbook(input: &[(String, String)], styles: &str) -> Result<Vec<u8>> {
+    if input.is_empty() {
+        return Err(GlyphbindError::InvalidArgument("Nothing to export".into()));
+    }
+    let mut z = Zip::new();
+    let mut overrides = String::new();
+    let mut sheets = String::new();
+    let mut rels = String::new();
+    for (i, (name, inner)) in input.iter().enumerate() {
+        let p = i + 1;
+        // Sheet names: at most 31 characters, without []:*?/\
+        let name: String = name.chars().filter(|c| !matches!(c, '[' | ']' | ':' | '*' | '?' | '/' | '\\')).take(31).collect();
+        overrides.push_str(&format!(r#"<Override PartName="/xl/worksheets/sheet{p}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#));
+        sheets.push_str(&format!(r#"<sheet name="{}" sheetId="{p}" r:id="rId{p}"/>"#, xml(&name)));
+        rels.push_str(&format!(r#"<Relationship Id="rId{p}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{p}.xml"/>"#));
         z.add(
             &format!("xl/worksheets/sheet{p}.xml"),
             format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{data}</sheetData></worksheet>"#)
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{inner}</worksheet>"#)
             .as_bytes(),
         )?;
     }
@@ -641,8 +989,9 @@ pub fn xlsx_from_sheets(input: &[(String, Vec<Vec<String>>)]) -> Result<Vec<u8>>
     )?;
     z.add(
         "xl/styles.xml",
-        br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#,
+        format!(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{styles}<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#)
+        .as_bytes(),
     )?;
     Ok(z.finish())
 }
@@ -765,7 +1114,7 @@ mod tests {
 
     /// Reads one entry back out of our ZIP (all entries are Deflate).
     fn unzip(zip: &[u8], name: &str) -> String {
-        let pos = zip.windows(name.len()).position(|w| w == name.as_bytes()).expect("entry missing");
+        let pos = zip.windows(name.len()).position(|w| w == name.as_bytes()).unwrap_or_else(|| panic!("{name} missing"));
         let hdr = pos - 30;
         let csize = u32::from_le_bytes(zip[hdr + 18..hdr + 22].try_into().unwrap()) as usize;
         let data = &zip[pos + name.len()..pos + name.len() + csize];
@@ -793,7 +1142,7 @@ mod tests {
         push_text(&mut all, "in subduction zones", Para::Heading1);
         push_text(&mut all, long, Para::Normal);
         push_text(&mut all, "* Corresponding author", Para::Normal);
-        add_page(&mut all, vec![Block::Table(vec![]), text("Table 2 Olivine", Para::Normal), text("sure was high.", Para::Normal)]);
+        add_page(&mut all, vec![Block::Table(Box::default()), text("Table 2 Olivine", Para::Normal), text("sure was high.", Para::Normal)]);
         add_page(&mut all, vec![text("where P is the pressure", Para::Normal)]);
         let got: Vec<String> = all.iter().map(|b| if let Block::Text(t, _) = b { t.clone() } else { "-".into() }).collect();
         let whole = long.replace("pres-", "pressure was high.");
@@ -845,6 +1194,15 @@ mod tests {
         assert!(at("The table lists") < at("<w:tbl>") && at("</w:tbl>") < at("Discussion") && at("Discussion") < at("<w:drawing>") && at("<w:drawing>") < at("Fig. 1. A grain"));
         assert!(body.contains(r#"<w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t xml:space="preserve">Discussion"#));
         assert_eq!((body.matches("<w:tr>").count(), body.matches("<w:tc>").count(), body.matches("38.2").count()), (4, 12, 1));
+        // The same table in Excel and Word files of its own.
+        let tables = crate::tables::find_tables(&doc, &[1], false);
+        assert_eq!(tables.len(), 1);
+        let book = tables_xlsx(&tables).unwrap();
+        let sheet = unzip(&book, "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("<v>38.2</v>") && sheet.contains(r#"t="inlineStr"><is><r><rPr>"#) && sheet.contains(r#"<mergeCell ref="A1:C1"/>"#), "{sheet}");
+        assert!(unzip(&book, "xl/styles.xml").contains(r#"formatCode="0.0""#));
+        assert!(unzip(&tables_docx(&tables).unwrap(), "word/document.xml").contains("<w:tblHeader/>"));
+        assert!(tables_csv(&tables).contains("SiO2,38.2,39.1\n"));
         assert!(unzip(&z, "word/_rels/document.xml.rels").contains("media/image1.png"));
     }
 
@@ -866,5 +1224,46 @@ mod tests {
         assert!(sheet.contains(r#"<c r="B3"><v>23.5</v></c>"#), "{sheet}");
         assert_eq!(col_name(0), "A");
         assert_eq!(col_name(27), "AB");
+    }
+
+    #[test]
+    fn displayed_equations_and_heads_in_bold_are_found() {
+        let at = |t: &str, x0: f64, y: f64, x1: f64| TextLine { text: t.into(), bbox: [x0, y, x1, y + 10.0], size: 10.0 };
+        let page = vec![
+            at("the pressure is given by the momentum equation of the shock", 50.0, 700.0, 290.0),
+            at("us U", 110.0, 680.0, 130.0),
+            at("Ps = + Po (1)", 80.0, 673.0, 290.0),
+            at("vo", 115.0, 665.0, 125.0),
+            at("where the particle velocity is half the impact velocity and", 50.0, 645.0, 290.0),
+            at("n = 12.", 50.0, 633.0, 90.0),
+            at("The samples were cut into plates of the same thickness", 50.0, 621.0, 290.0),
+        ];
+        let found = equations(&page, 10.0, &[]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        // The whole fraction, and neither the text around it nor the end of a sentence.
+        assert!(found[0].0[1] <= 665.0 && found[0].0[3] >= 690.0 && found[0].0[1] >= 655.0 && found[0].0[3] <= 700.0, "{found:?}");
+        assert!(equations(&page, 10.0, &[[40.0, 600.0, 300.0, 720.0]]).is_empty());
+
+        let (roman, bold) = ((1, 0), (2, 0));
+        let mut lines = Vec::new();
+        let mut fonts = Vec::new();
+        let mut y = 700.0;
+        for (t, f, gap) in [
+            ("The rocks were studied in thin sections with a microscope", roman, 12.0),
+            ("Optical properties", bold, 22.0),
+            ("The mineral is colourless and has a high refractive index", roman, 12.0),
+            ("and it shows no cleavage in any of the many grains seen here", roman, 12.0),
+            ("Raman spectra", bold, 22.0),
+            ("Spectra were taken with a green laser at the lowest power", roman, 12.0),
+            ("Important", bold, 12.0),
+            ("words inside a paragraph are no heads even if they are bold", roman, 12.0),
+        ] {
+            y -= gap;
+            lines.push(at(t, 50.0, y, 290.0));
+            fonts.push(Some(f));
+        }
+        let mut heads: Vec<String> = font_heads(&[(1, lines)], &[fonts], 10.0).into_iter().map(|h| h.1).collect();
+        heads.sort();
+        assert_eq!(heads, ["Optical properties", "Raman spectra"]);
     }
 }

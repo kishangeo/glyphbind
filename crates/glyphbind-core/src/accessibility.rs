@@ -109,7 +109,7 @@ struct Tables {
 
 /// The gap, in letter heights, from which two pieces of a line are two cells. Two numbers are so
 /// from a smaller one: the spaces of text are up to 0.4 wide, in 90 papers measured.
-fn cell_gap(before: Option<&&Glyph>, after: Option<&&Glyph>) -> f64 {
+pub(crate) fn cell_gap(before: Option<&&Glyph>, after: Option<&&Glyph>) -> f64 {
     let ends = |g: &Glyph| g.text.ends_with(|c: char| c.is_ascii_digit() || c == ')');
     let starts = |g: &Glyph| g.text.starts_with(|c: char| c.is_ascii_digit());
     match (before, after) {

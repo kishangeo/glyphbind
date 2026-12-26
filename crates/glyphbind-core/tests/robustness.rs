@@ -122,6 +122,7 @@ fn assert_damaged_copies_survive(good: &[u8], rounds: usize) {
                 let _ = plotdata::series_in(&doc, p, [0.0, 0.0, 1.0, 1.0]);
                 let _ = peerreview::line_numbers(&doc, p);
                 let _ = accessibility::extract_tables(&doc, p);
+                let _ = glyphbind_core::tables::find_tables(&doc, &[p], true);
                 let _ = production::page_boxes(&doc, p);
                 let _ = ocr::needs_ocr(&doc, p);
             }

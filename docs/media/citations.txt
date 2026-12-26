@@ -1,0 +1,13 @@
+wait 60
+rec
+wait 14
+to 535 442 14
+wait 45
+click
+wait 45
+to 195 89 16
+wait 8
+click
+wait 24
+cut
+end

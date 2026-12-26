@@ -72,6 +72,12 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.5.0:
+- Export tables: the tables of a paper are found, shown and saved to Excel, Word or CSV with their format.
+- Lengths from scale bars are right in many more figures.
+- Equations look as printed in Word.
+- DOIs in Springer papers' reference lists are read whole.
+
 Version 0.4.0:
 - Export to Word keeps tables, figures and section headings, as flowing text.
 - Signs, small digits and powers are read as printed: 5 µm, SiO2, 10⁻⁶.
