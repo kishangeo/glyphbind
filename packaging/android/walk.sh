@@ -99,3 +99,4 @@ adb shell am start -n "$PKG/.MainActivity"; sleep 6; shot back-in-the-app
 adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton; sleep 25
 adb shell am start -n "$PKG/.MainActivity"; sleep 8; shot after-destroyed
 if adb logcat -d | grep "ANR in $PKG"; then echo "Glyphbind hung" | tee -a "$OUT/problems.txt"; exit 1; fi
+adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural; sleep 8

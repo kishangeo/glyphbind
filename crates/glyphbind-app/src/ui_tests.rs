@@ -2752,6 +2752,13 @@ fn the_tool_sheet_follows_a_finger() {
     h.drag(handle, handle - Vec2::new(0.0, 150.0));
     h.frames(4);
     assert!(title(&h) < before - 100.0, "{before} {}", title(&h));
+    // The keyboard squeezes it; without the keyboard it is as high as before.
+    let high = title(&h);
+    h.gaps.bottom = 330.0;
+    h.frames(4);
+    h.gaps.bottom = 0.0;
+    h.frames(4);
+    assert!((title(&h) - high).abs() < 2.0, "{high} before the keyboard, {} after", title(&h));
     crate::ui::TOUCH_TEST.set(false);
 }
 

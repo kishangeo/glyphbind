@@ -47,17 +47,20 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     // edge to make it taller or shorter.
     let phone = super::compact(ctx) && !super::lying(ctx);
     let grab = root.style().interaction.resize_grab_radius_side;
+    // The keyboard squeezes the sheet: its height from before comes back when the keyboard goes.
+    let (height, typing) = (egui::Id::unique("tool_sheet_height"), super::typing(ctx));
+    let (before, squeezed) = ctx.data(|d| d.get_temp::<(f32, bool)>(height)).unwrap_or((140.0, false));
     let panel = if phone {
         let h = root.available_height();
         // Its edge, with the handle, is caught by a finger. (Only here: the side panels have
         // buttons that near to their edges.)
         root.style_mut().interaction.resize_grab_radius_side = 14.0;
-        egui::Panel::bottom("tool_sheet").resizable(true).default_size(h * 0.6).min_size(140.0).max_size((h - 120.0).max(160.0))
+        egui::Panel::bottom("tool_sheet").resizable(true).default_size(h * 0.6).max_size((h - 120.0).max(160.0)).min_size(if squeezed && !typing { before.min((h - 120.0).max(160.0)) } else { 140.0 })
     } else {
         egui::Panel::right("tool_panel").resizable(true).default_size(320.0).min_size(280.0).max_size(max_w)
     };
     let click_tool = app.click_tool;
-    panel.show(root, |ui| {
+    let shown = panel.show(root, |ui| {
         if phone {
             // The grab handle of the sheet.
             let top = ui.max_rect().center_top();
@@ -126,6 +129,9 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
             ui.set_min_width((rows.content_size.x + 6.0).min(max_w - 20.0));
         }
     });
+    if phone {
+        ctx.data_mut(|d| d.insert_temp(height, (if typing { before } else { shown.response.rect.height() }, typing)));
+    }
     root.style_mut().interaction.resize_grab_radius_side = grab;
     // Narrow screens: a tool that works on the page (sticky note, highlight, measure…) was
     // chosen: show the page to use it on.
