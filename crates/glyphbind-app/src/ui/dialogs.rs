@@ -18,7 +18,63 @@ fn dim(ctx: &Context) {
     ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("dim"))).rect_filled(screen, 0.0, egui::Color32::from_black_alpha(90));
 }
 
+/// Whose name the comments carry, asked once, before the first one.
+fn ask_name(ctx: &Context, app: &mut GlyphbindApp) {
+    use crate::state::ClickTool as T;
+    // Fill & Sign marks and signatures are no comments: nobody is asked for those.
+    let comments = matches!(app.click_tool, T::Note | T::FreeText | T::Callout | T::Stamp | T::ImageStamp | T::Highlight | T::Underline | T::StrikeOut | T::Rectangle | T::Ellipse | T::Line | T::Arrow | T::Ink | T::Polygon | T::PolyLine | T::Cloud | T::Caret | T::AttachFile);
+    if comments {
+        app.named(|_| {});
+    }
+    let Some((mut name, then)) = app.name_ask.take() else { return };
+    let mut chosen = None;
+    let shown = egui::Modal::new(egui::Id::unique("ask_name")).show(ctx, |ui| {
+        ui.set_width(320.0_f32.min(ctx.content_rect().width() - 48.0));
+        ui.label(RichText::new("Your name for comments").heading().strong());
+        ui.label("Others who open the PDF see it on your comments. You can change it later in the Comment tool.");
+        ui.add_space(4.0);
+        let field = ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY).hint_text("Your name"));
+        let opened = egui::Id::unique("ask_name_opened");
+        if !ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(opened), true)) {
+            field.request_focus();
+            // An offered name is selected: typing replaces it.
+            let mut state = egui::text_edit::TextEditState::load(ctx, field.id).unwrap_or_default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(name.chars().count()))));
+            state.store(ctx, field.id);
+        }
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add_space(4.0);
+        super::row(ui, |ui| {
+            let ready = !name.trim().is_empty();
+            if ui.add_enabled(ready, egui::Button::new("Use this name")).clicked() || enter && ready {
+                chosen = Some(name.clone());
+            }
+            if ui.button("Leave out my name").on_hover_text("Your comments carry no name").clicked() {
+                chosen = Some(String::new());
+            }
+        });
+    });
+    let gone = || ctx.data_mut(|d| d.insert_temp(egui::Id::unique("ask_name_opened"), false));
+    match chosen {
+        Some(name) => {
+            gone();
+            app.set_author(&name);
+            app.settings.save();
+            then(app);
+        }
+        // Closed without an answer: nothing is written, and the next comment asks again.
+        None if shown.should_close() => {
+            gone();
+            if comments {
+                app.click_tool = T::None;
+            }
+        }
+        None => app.name_ask = Some((name, then)),
+    }
+}
+
 pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
+    ask_name(ctx, app);
     if app.confirm_sig_save {
         let n = app.sig_status.len();
         Window::new("This file is signed").collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {

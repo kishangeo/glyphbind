@@ -1024,7 +1024,10 @@ pub struct GlyphbindApp {
     pub new_text: String,
     pub text_style: TextStyle,
     pub note_text: String,
+    /// The name on the user's comments (empty: none, or not asked yet).
     pub author: String,
+    /// The question for that name is open: the name typed so far, and what goes on after it.
+    pub name_ask: Option<(String, Box<dyn FnOnce(&mut GlyphbindApp)>)>,
     pub markup_color: [f32; 3],
     pub watermark: StampOptions,
     pub header_footer: HeaderFooter,
@@ -1263,8 +1266,8 @@ impl GlyphbindApp {
             radio_value: String::new(),
             choice_options: String::new(),
             digital_id: None,
-            id_name: "Kishan Tiwari".into(),
-            id_email: "kishantiwari@iitkgp.ac.in".into(),
+            id_name: if settings.author_asked { settings.author.clone().unwrap_or_default() } else { String::new() },
+            id_email: String::new(),
             id_org: String::new(),
             id_password: String::new(),
             sig_reason: String::new(),
@@ -1426,10 +1429,11 @@ impl GlyphbindApp {
             folder_searched: None,
             click_tool: ClickTool::None,
             drag_from: None,
-            new_text: "Kishan Tiwari".into(),
+            new_text: String::new(),
             text_style: TextStyle { size: 12.0, margin: 0.0, ..Default::default() },
             note_text: String::new(),
-            author: settings.author.clone().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| "Kishan Tiwari".into()),
+            author: settings.author.clone().filter(|_| settings.author_asked).unwrap_or_default(),
+            name_ask: None,
             markup_color: [1.0, 0.85, 0.0],
             watermark: StampOptions {
                 text: "CONFIDENTIAL".into(),
@@ -2079,10 +2083,31 @@ impl GlyphbindApp {
         self.settings.dark = Some(self.dark);
         self.settings.single_page = self.view_mode == ViewMode::Rendered;
         self.settings.night = crate::render_worker::NIGHT.load(std::sync::atomic::Ordering::Relaxed);
-        self.settings.author = Some(self.author.clone());
+        if self.settings.author_asked {
+            self.settings.author = Some(self.author.clone());
+        }
         self.settings.ocr_lang = Some(self.ocr_lang.clone());
         self.settings.last_dir = crate::settings::last_dir();
         self.settings.save();
+    }
+
+    /// Does `then`, which writes a comment: the first time only after asking whose name it carries.
+    pub fn named(&mut self, then: impl FnOnce(&mut Self) + 'static) {
+        if self.settings.author_asked {
+            then(self);
+        } else if self.name_ask.is_none() {
+            self.name_ask = Some((self.settings.author.clone().unwrap_or_default(), Box::new(then)));
+        }
+    }
+
+    /// The name for the user's comments, from now on (empty: none).
+    pub fn set_author(&mut self, name: &str) {
+        self.author = name.trim().to_string();
+        self.settings.author_asked = true;
+        self.settings.author = Some(self.author.clone());
+        if self.id_name.is_empty() {
+            self.id_name = self.author.clone();
+        }
     }
 
     pub fn open_path(&mut self, path: PathBuf) {

@@ -434,6 +434,9 @@ Sticky notes, text boxes, callouts, highlight / underline / strike-out, freehand
 rectangles, ellipses, lines, arrows, polygons, clouds, insert marks, stamps (standard or
 your own image) and replies. The side panel's comment tab lists all comments.
 
+**Your name on comments**: before your first comment the app asks which name to put on it; choose
+*Leave out my name* for none. Change it any time under *Author* in the Comment tool.
+
 **Typing and changing a comment**: after you place a sticky note, its text box opens in the
 comment list: type the note and choose **Save**. To change a comment later, choose **Edit** on
 its card or double-click it on the page. (Text typed under *Comment text* beforehand is used

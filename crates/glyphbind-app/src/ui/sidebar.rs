@@ -557,12 +557,14 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
     }
     if let Some((page, index, state, marked)) = set_state {
-        let author = app.author.clone();
-        app.edit(|d| glyphbind_core::annotations::set_review_state(d, page, index, &state, marked, &author).map(|_| match marked {
-            Some(true) => "Checked".to_string(),
-            Some(false) => "Unchecked".to_string(),
-            None => format!("Status: {state}"),
-        }));
+        app.named(move |app| {
+            let author = app.author.clone();
+            app.edit(|d| glyphbind_core::annotations::set_review_state(d, page, index, &state, marked, &author).map(|_| match marked {
+                Some(true) => "Checked".to_string(),
+                Some(false) => "Unchecked".to_string(),
+                None => format!("Status: {state}"),
+            }));
+        });
     }
     if let Some((page, index)) = app.reply_to {
         ui.separator();
@@ -577,10 +579,11 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         });
         if send_reply {
-            let (text, author) = (app.reply_text.clone(), app.author.clone());
-            app.edit(|d| glyphbind_core::annotations::add_reply(d, page, index, &text, &author).map(|_| "Added a reply".to_string()));
-            app.reply_to = None;
-            app.reply_text.clear();
+            app.named(move |app| {
+                let (text, author) = (std::mem::take(&mut app.reply_text), app.author.clone());
+                app.edit(|d| glyphbind_core::annotations::add_reply(d, page, index, &text, &author).map(|_| "Added a reply".to_string()));
+                app.reply_to = None;
+            });
         }
     }
     if let Some(r) = reply_open {

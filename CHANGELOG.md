@@ -5,6 +5,9 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## Unreleased
+- Comments carry your own name. Before the first one, the app asks for the name to put on them (or none); until now they said "Kishan Tiwari", the author of Glyphbind, unless the name had been changed in the Comment tool. The name and e-mail of a new digital ID, and the text for Add text, start empty too. If comments you made earlier carry that name, it is still in those files.
+
 ## 0.5.1 - 2026-12-26
 - Android: the on-screen keyboard comes up, and stays, in every field. On phones without a button bar at the bottom the field lost its focus as soon as the keyboard came, and the keyboard went again; tapping the field also brings back a keyboard that was put away. The field typed in is scrolled above the keyboard.
 - Android: the page panel has a close button that can be seen and tapped (it was squeezed to a sliver at the edge), and opening the panel no longer jumps to another page.

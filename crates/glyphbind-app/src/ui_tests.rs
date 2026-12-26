@@ -50,6 +50,7 @@ impl Harness {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let ctx = egui::Context::default();
         let mut app = GlyphbindApp::with_context(&ctx, crate::settings::Settings::default());
+        app.set_author("Kishan Tiwari"); // (The question for it has its own test.)
         // The tests click on single pages (continuous scrolling, the default, has its own tests).
         app.view_mode = crate::state::ViewMode::Rendered;
         // Copies that the recovery tests, running at the same time, have just written.
@@ -2891,4 +2892,52 @@ fn export_tables_finds_shows_and_rereads() {
     h.click_text("Find there", None);
     h.frames(3);
     assert!(h.app.status_message.starts_with('⚠'), "{}", h.app.status_message);
+}
+
+/// Comments carry the user's own name: asked once, before the first one. The program's author,
+/// saved for everyone by versions up to 0.5.1, is only offered.
+#[test]
+fn the_name_on_comments_is_the_users_own() {
+    use crate::settings::Settings;
+    let start = |settings| GlyphbindApp::with_context(&egui::Context::default(), settings);
+    let old = Settings { author: Some("Kishan Tiwari".into()), ..Default::default() };
+    for app in [start(Settings::default()), start(old.clone())] {
+        assert!([&app.author, &app.id_name, &app.id_email, &app.new_text].iter().all(|t| t.is_empty()));
+    }
+    let known = start(Settings { author: Some("A. Researcher".into()), author_asked: true, ..Default::default() });
+    assert_eq!((known.author.as_str(), known.id_name.as_str()), ("A. Researcher", "A. Researcher"));
+
+    let mut h = Harness::new();
+    h.open_paper("name.pdf", &["One"]);
+    h.app.settings = old;
+    (h.app.author, h.app.id_name) = (String::new(), String::new());
+    let at = h.screen_of(100.0, 700.0);
+    // The first note: the question comes, with the saved name in it, and nothing is written yet.
+    h.app.click_tool = ClickTool::Note;
+    h.frames(3);
+    assert!(h.find_text("Kishan Tiwari", None).is_some(), "the saved name is offered");
+    h.click(at);
+    assert!(h.app.annotations.is_empty());
+    // Closed: the tool is put down, and nobody's name is taken for granted.
+    let press = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    h.frame_with(vec![press(egui::Key::Escape)], Modifiers::NONE);
+    h.frames(3);
+    assert!(h.app.name_ask.is_none() && h.app.click_tool == ClickTool::None && !h.app.settings.author_asked);
+    // Asked again; the name typed is on the note.
+    h.app.click_tool = ClickTool::Note;
+    h.frames(3);
+    h.frame_with(vec![Event::Text("A. Researcher".into())], Modifiers::NONE);
+    h.click_text("Use this name", None);
+    h.frames(2);
+    assert!(h.app.name_ask.is_none() && h.app.click_tool == ClickTool::Note);
+    h.click(at);
+    assert_eq!(h.app.annotations.iter().map(|a| a.author.as_str()).collect::<Vec<_>>(), ["A. Researcher"]);
+    assert_eq!(h.app.id_name, "A. Researcher");
+    // What was begun goes on after the answer, also without a name.
+    h.app.settings.author_asked = false;
+    h.app.click_tool = ClickTool::None;
+    h.app.named(|app| app.status_message = format!("by [{}]", app.author));
+    h.frames(3);
+    h.click_text("Leave out my name", None);
+    assert_eq!(h.app.status_message, "by []");
 }

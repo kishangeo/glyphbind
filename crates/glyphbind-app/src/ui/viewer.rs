@@ -244,6 +244,10 @@ fn short_cite(app: &GlyphbindApp, page: u32) -> String {
 
 /// Carries out `action` on the current text selection.
 pub fn apply_selection(ctx: &egui::Context, app: &mut GlyphbindApp, action: SelAction) {
+    if matches!(action, SelAction::Highlight | SelAction::Underline | SelAction::StrikeOut | SelAction::Note) && !app.settings.author_asked {
+        let ctx = ctx.clone();
+        return app.named(move |app| apply_selection(&ctx, app, action));
+    }
     let Some(sel) = &app.text_selection else { return };
     let text = sel.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
     let boxes: Vec<[f64; 4]> = sel.lines.iter().map(|l| l.bbox).collect();
@@ -480,9 +484,11 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
         ui.close();
     }
     if ui.button("📝  Add a sticky note here").clicked() {
-        let author = app.author.clone();
-        app.edit(|d| ann::add_note(d, page, at.0, at.1, "", &author).map(|_| format!("Added a note on page {page} — type it in the Comment panel")));
-        app.start_comment_edit(page, None);
+        app.named(move |app| {
+            let author = app.author.clone();
+            app.edit(|d| ann::add_note(d, page, at.0, at.1, "", &author).map(|_| format!("Added a note on page {page} — type it in the Comment panel")));
+            app.start_comment_edit(page, None);
+        });
         ui.close();
     }
     ui.separator();
