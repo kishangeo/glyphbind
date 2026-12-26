@@ -4,6 +4,7 @@
 //! grid (thumbnail scale), palette (Ctrl+K query), search (sidebar), manual_search, full_check (1),
 //! compare (path of the newer version), highlight (words, comma-separated), status, hand (1),
 //! calib ("50 µm@fx0 fy0 fx1 fy1", the scale bar's ends), view ("fx fy" at the top-left),
+//! touch (1: as on a phone, with its bars and its keyboard's room),
 //! area (outline points "fx fy,fx fy,…", closed), recent ("path:page|…"), tick (recent indices).
 //!
 //! `GLYPHBIND_PLAY=script` plays a session and saves its pictures (raw RGBA, `n_WxH.rgba`) into
@@ -146,6 +147,27 @@ pub fn apply(app: &mut GlyphbindApp, ctx: &egui::Context) {
         app.status_message = s;
     }
     ctx.request_repaint();
+}
+
+/// touch=1: as on a phone or tablet.
+pub fn touch() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| value("touch").is_some())
+}
+
+static KEYBOARD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// After each frame: whether a phone's keyboard would now be up.
+pub fn keyboard(ctx: &egui::Context) {
+    let up = crate::ui::keyboard_wanted(ctx, KEYBOARD.load(std::sync::atomic::Ordering::Relaxed)).0;
+    KEYBOARD.store(up, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// With touch=1, the room a phone's bars and its on-screen keyboard take, in points.
+pub fn insets(ctx: &egui::Context) -> egui::epaint::MarginF32 {
+    let up = KEYBOARD.load(std::sync::atomic::Ordering::Relaxed);
+    let wide = ctx.viewport_rect().width() > ctx.viewport_rect().height();
+    egui::epaint::MarginF32 { left: if wide { 30.0 } else { 0.0 }, right: 0.0, top: 28.0, bottom: if up { if wide { 200.0 } else { 330.0 } } else { 20.0 } }
 }
 
 fn value(key: &str) -> Option<String> {

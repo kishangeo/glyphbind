@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.5.0",
+    "softwareVersion": "0.5.1",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.5.0</a>
+        <a href="#new">New in 0.5.1</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.5.0, 26 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.5.1, 26 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -204,14 +204,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.5.0</h2>
-      <p class="section-lead reveal">Tables leave the paper with their format, and lengths from scale bars are right in many more figures.</p>
+      <h2 class="reveal">New in 0.5.1</h2>
+      <p class="section-lead reveal">Repairs for the Android app, and figures, references and scale bars read better everywhere.</p>
       <ul class="news reveal">
-        <li><strong>Export tables</strong><span>The tables of a paper are found and shown, and those you tick are saved to Excel, Word or CSV. If one is missed, say which page it is on.</span></li>
-        <li><strong>Tables as printed</strong><span>Captions, merged heads, bold, small letters, lines and notes are kept, and 38.20 stays 38.20 in Excel. In 209 papers, 591 of 611 captioned tables are found.</span></li>
-        <li><strong>Scale bars</strong><span>Frayed bars, boxed labels and panel edges no longer give a wrong length. Check lengths you took with earlier versions.</span></li>
-        <li><strong>Equations in Word</strong><span>Equations on their own line look as printed, and small bold or italic subheadings are headings.</span></li>
-        <li><strong>DOIs in Springer papers</strong><span>DOIs printed with gaps are read whole, so Check references can look them up.</span></li>
+        <li><strong>Android keyboard</strong><span>The on-screen keyboard stays open in every field, and the field you type in moves above it.</span></li>
+        <li><strong>Android page panel</strong><span>A clear button closes it, and a phone held sideways shows the tool beside the page.</span></li>
+        <li><strong>Scale bars</strong><span>More are found: ragged ones, those under the last row of a figure, and those next to a bright crack.</span></li>
+        <li><strong>Figures in scans</strong><span>The figure itself is cut out and exported, where the whole page was exported before.</span></li>
+        <li><strong>References</strong><span>DOIs broken over two lines are read whole, and authors printed with initials first get the right name in BibTeX.</span></li>
       </ul>
     </section>
 
@@ -282,8 +282,8 @@
           <img src="/assets/shots/reading.webp" width="1376" height="899" alt="Two files open as tabs, the manual in continuous scrolling, dark theme" loading="lazy">
           <span>Tabs and continuous scrolling</span>
         </button>
-        <button class="shot reveal" data-full="/assets/shots/tabs.webp" data-caption="New in 0.3.5: eighteen papers open; the tabs narrow to share the bar, as in Acrobat, and the arrows at the right reach the rest. Hover a tab for its full name.">
-          <img src="/assets/shots/tabs.webp" width="1376" height="899" alt="Eighteen papers open as narrow tabs with arrow buttons at the end of the tab bar" loading="lazy">
+        <button class="shot reveal" data-full="/assets/shots/tabs.webp" data-caption="New in 0.3.5: eighteen files open; the tabs narrow to share the bar, as in Acrobat, and the arrows at the right reach the rest. Hover a tab for its full name.">
+          <img src="/assets/shots/tabs.webp" width="1376" height="899" alt="Eighteen files open as narrow tabs with arrow buttons at the end of the tab bar" loading="lazy">
           <span>Many papers, tabs that fit</span>
         </button>
         <button class="shot reveal" data-full="/assets/shots/recent.webp" data-caption="New in 0.3.5: tick recent files on the start screen (or in File, Open recent, Choose several) and open them together, each in its own tab.">
@@ -539,7 +539,25 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.5.0 <span class="tag">Latest</span></h3><time datetime="2026-12-26">26 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.5.0">Downloads for 0.5.0</a></header>
+        <header><h3>0.5.1 <span class="tag">Latest</span></h3><time datetime="2026-12-26">26 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.5.1">Downloads for 0.5.1</a></header>
+        <ul>
+          <li>Android: the on-screen keyboard comes up, and stays, in every field. On phones without a button bar at the bottom the field lost its focus as soon as the keyboard came, and the keyboard went again; tapping the field also brings back a keyboard that was put away. The field typed in is scrolled above the keyboard.</li>
+          <li>Android: the page panel has a close button that can be seen and tapped (it was squeezed to a sliver at the edge), and opening the panel no longer jumps to another page.</li>
+          <li>Android: a phone held sideways gets the phone's layout, with the tool beside the page, and nothing lies under the camera's hole or the button bar at the side. Long button labels are no longer cut off, and names in the command list no longer overlap.</li>
+          <li>Android: the app no longer freezes when the text size or language of the phone is changed, when a foldable is opened, or when the app is put in split screen.</li>
+          <li>Scale bars: more are found, and fewer strokes are taken for one. Bars with ragged edges, under a figure's last row, beside a label the first reading missed, or with a bright crack near the label are found; the ground under the letters "µm", the edge of the label's box and scratches in the picture are left out.</li>
+          <li>DOIs broken over two lines in a reference list ("10.1016/j.pepi." / "2010.02.002") are read whole. They were cut short or not seen, so Check references and the BibTeX export missed them.</li>
+          <li>Tables: entries set close together in groups are rows of their own again; two or three of them were put into one row.</li>
+          <li>Columns set close together (scans, some older journals) are read one after the other also where a line reaches almost to the next column; text, Word export, references and figure captions ran across both there.</li>
+          <li>BibTeX: the number of a reference ("[1]", "8.") no longer becomes part of the first author's name, and initials such as "C. M. O'D.", "H-K." and "HStC" are told from the surname.</li>
+          <li>Figures: those of scans stored in strips, of scans whose hidden text is stretched past the page, those that fill the page before or after their caption, and drawn ones beside their caption are exported. On scans the figure is cut out, where the whole page was exported before.</li>
+          <li>Tables: a heading set over the middle of a wide column no longer makes an empty column of its own, so long lists with such heads become one table; words of the next text column are kept out of tables in scans.</li>
+          <li>References printed with the initials first ("D. E. Cox") get the surname in BibTeX keys and in Check references; "We thank …" among the numbered notes is no longer taken for a reference, nor the text after the list for part of the last one.</li>
+          <li>The command box (Ctrl+K) finds figures, Word export, highlights and scale bars; the "Use" buttons beside the scale bars found are no longer cut off.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.5.0</h3><time datetime="2026-12-26">26 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.5.0">Downloads for 0.5.0</a></header>
         <ul>
           <li>New: Export → Export tables finds the tables of a paper by itself, shows each one, and saves those you tick to Excel, Word or CSV. When a table is missing or cut, type the pages it is on and it is read there.</li>
           <li>Tables keep their format: caption, heads over several columns as merged cells, bold and italic, raised and lowered letters, ruled lines and notes. In Excel, numbers are numbers and show the decimals printed (38.20 stays 38.20).</li>

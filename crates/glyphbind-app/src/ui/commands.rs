@@ -91,6 +91,9 @@ pub fn all() -> Vec<Command> {
         c("side_panel", "▣", "Show or hide side panel", "View"),
         c("theme", "☀", "Light or dark theme", "View"),
         c("export_tables", "📊", "Export tables to Excel, Word or CSV", "Tools"),
+        c("export_figures", "🖼", "Export figures with their captions", "Tools"),
+        c("export_word", "📄", "Export to Word (.docx)", "Tools"),
+        c("export_notes", "📝", "Export highlights and notes to Word", "Tools"),
         c("grain_batch", "🔬", "Grain sizes of a folder of micrographs", "Tools"),
         // Research features inside tool panels: "section:<tool>:<section>[:<name>]".
         c("section:Inspect:reference", "📋", "Cite this paper: citation, BibTeX, RIS from its DOI", "Research"),
@@ -99,6 +102,7 @@ pub fn all() -> Vec<Command> {
         c("section:Comment:peer_review:manuscript", "📝", "Check the manuscript: captions, abbreviations, units", "Research"),
         c("section:Comment:peer_review:bib", "📚", "Reference list to BibTeX (for Zotero, LaTeX)", "Research"),
         c("section:Comment:response_letter", "✉", "Response to reviewers", "Research"),
+        c("section:Measure:", "🔍", "Find the scale bar of a micrograph", "Research"),
         c("section:Measure:grains", "🔬", "Count grains in a micrograph", "Research"),
         c("section:Measure:digitize", "📈", "Digitize a plot: read data and curves", "Research"),
         c("section:Library:", "📚", "Search your library (also by value, e.g. 20-25 GPa), citation map", "Research"),
@@ -288,6 +292,9 @@ pub fn run(ctx: &Context, app: &mut GlyphbindApp, id: &str) {
         }
         "read_aloud" if has => actions::toggle_read_aloud(app),
         "export_tables" => super::tables::open(ctx, app),
+        "export_figures" => super::tools::export_figures(ctx, app),
+        "export_word" => super::tools::export_doc(ctx, app, "docx"),
+        "export_notes" => super::tools::export_notes(app, "docx"),
         "grain_batch" => app.grain_batch.open = true,
         "equation_latex" => crate::ui::more::start_equation(app),
         "side_panel" => app.show_left = !app.show_left,
@@ -557,7 +564,10 @@ pub fn palette_window(ctx: &Context, app: &mut GlyphbindApp) {
                 for (i, c) in hits.iter().enumerate() {
                     let row = ui.horizontal(|ui| {
                         let r = ui.selectable_label(i == sel, format!("{}  {}", c.icon, c.label));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.weak(c.group));
+                        // (On a phone the group's name lay over the command's.)
+                        if !super::compact(ctx) {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.weak(c.group));
+                        }
                         r
                     });
                     if i == sel && (up || down) {
@@ -606,7 +616,7 @@ mod tests {
         }
         assert!(by_id("tool:Measure").is_some() && by_id("tool:Library").is_some());
         // The research features are reached by the words people type for them.
-        for (query, id) in [("bibtex", "section:Inspect:reference"), ("cite", "section:Inspect:reference"), ("ris", "section:Inspect:reference"), ("retracted", "section:Comment:peer_review"), ("manuscript", "section:Comment:peer_review:manuscript"), ("grains", "section:Measure:grains"), ("digitize", "section:Measure:digitize"), ("rename", "section:Inspect:reference:rename"), ("reviewers", "section:Comment:response_letter")] {
+        for (query, id) in [("bibtex", "section:Inspect:reference"), ("cite", "section:Inspect:reference"), ("ris", "section:Inspect:reference"), ("retracted", "section:Comment:peer_review"), ("manuscript", "section:Comment:peer_review:manuscript"), ("grains", "section:Measure:grains"), ("digitize", "section:Measure:digitize"), ("rename", "section:Inspect:reference:rename"), ("reviewers", "section:Comment:response_letter"), ("figures", "export_figures"), ("word", "export_word"), ("highlights", "export_notes"), ("find scale bar", "section:Measure:"), ("tables", "export_tables")] {
             assert!(palette_hits(query, true).iter().take(3).any(|c| c.id == id), "{query}: {:?}", palette_hits(query, true).iter().take(3).map(|c| &c.label).collect::<Vec<_>>());
         }
     }

@@ -11,8 +11,51 @@
 use crate::state::GlyphbindApp;
 use std::path::PathBuf;
 
-#[cfg(not(any(target_os = "android", target_os = "linux")))]
+#[cfg(not(any(target_os = "android", target_os = "linux", feature = "demo")))]
 pub use rfd::FileDialog;
+
+#[cfg(all(feature = "demo", not(any(target_os = "android", target_os = "linux"))))]
+pub use demo::FileDialog;
+
+/// Scripted sessions (see `demo.rs`) show no windows of the system: files are saved in the folder
+/// `GLYPHBIND_SAVE`, and choosing one to open is cancelled.
+#[cfg(all(feature = "demo", not(any(target_os = "android", target_os = "linux"))))]
+mod demo {
+    use std::path::{Path, PathBuf};
+
+    #[derive(Default)]
+    pub struct FileDialog(String);
+
+    impl FileDialog {
+        pub fn new() -> Self {
+            Self::default()
+        }
+        pub fn add_filter(self, _: impl Into<String>, _: &[impl ToString]) -> Self {
+            self
+        }
+        pub fn set_title(self, _: impl Into<String>) -> Self {
+            self
+        }
+        pub fn set_directory(self, _: impl AsRef<Path>) -> Self {
+            self
+        }
+        pub fn set_file_name(self, name: impl Into<String>) -> Self {
+            FileDialog(name.into())
+        }
+        pub fn pick_file(self) -> Option<PathBuf> {
+            None
+        }
+        pub fn pick_files(self) -> Option<Vec<PathBuf>> {
+            None
+        }
+        pub fn pick_folder(self) -> Option<PathBuf> {
+            std::env::var_os("GLYPHBIND_SAVE").map(PathBuf::from)
+        }
+        pub fn save_file(self) -> Option<PathBuf> {
+            Some(self.0).and_then(|n| Some(PathBuf::from(std::env::var_os("GLYPHBIND_SAVE")?).join(n)))
+        }
+    }
+}
 
 #[cfg(target_os = "linux")]
 pub use linux::FileDialog;

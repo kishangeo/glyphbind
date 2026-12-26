@@ -143,6 +143,12 @@ pub struct RefIssue {
     pub page: u32,
 }
 
+/// Science and Nature number their thanks with the references: "30. We thank Y. Tatsumi …".
+fn is_thanks(text: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"^\s*[\[(]?\d{1,3}[\]).]*\s+(?:We (?:are|thank|acknowledge|gratefully)|I thank|Thanks|Supported by|Acknowledg|(?:This|The|Our) (?:work|research|study|paper) (?:was|is|has))").unwrap()).is_match(text)
+}
+
 fn label(r: &Reference) -> String {
     match r.number {
         Some(n) => format!("[{n}]"),
@@ -181,8 +187,8 @@ pub fn check_references(doc: &Document, online: bool) -> crate::error::Result<Ve
         }
         let text = crate::citations::plain(&text.split_whitespace().collect::<Vec<_>>().join(" "));
         for (r, c) in refs.entries.iter().zip(cited.iter_mut()) {
-            if *c || r.author.is_empty() || r.year.is_empty() {
-                *c |= r.year.is_empty(); // no year to look for: not reported
+            if *c || r.author.chars().count() < 2 || r.year.is_empty() {
+                *c = true; // no name or no year to look for: not reported
                 continue;
             }
             let pat = format!(r"(?:^|\PL){}\b.{{0,60}}?\b{}\b", regex::escape(&r.author).replace(' ', " ?"), regex::escape(&r.year));
@@ -193,7 +199,7 @@ pub fn check_references(doc: &Document, online: bool) -> crate::error::Result<Ve
         .entries
         .iter()
         .zip(&cited)
-        .filter(|(_, c)| !**c)
+        .filter(|(r, c)| !**c && !is_thanks(&r.text))
         .map(|(r, _)| RefIssue { what: label(r), problem: "never cited in the text".into(), page: r.page })
         .collect();
     if online {
@@ -344,9 +350,9 @@ fn bibtex_authors(text: &str) -> Option<String> {
     static INITIALS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static AFTER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static BEFORE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let initials = INITIALS.get_or_init(|| regex::Regex::new(r"^(?:\p{Lu}[a-z]?\.?[ -]*){1,4}$").unwrap());
-    let after = AFTER.get_or_init(|| regex::Regex::new(r"^(\D+?) ((?:\p{Lu}[a-z]?\.[ -]*){1,4}|\p{Lu}{1,3})$").unwrap());
-    let before = BEFORE.get_or_init(|| regex::Regex::new(r"^((?:\p{Lu}[a-z]?\.[ -]*){1,4})(\D+)$").unwrap());
+    let initials = INITIALS.get_or_init(|| regex::Regex::new(r"^(?:(?:\p{Lu}(?:[a-z]|['’]\p{Lu}|-\p{L})?\.?[ -]*){1,4}|HSt\.?C\.?)$").unwrap());
+    let after = AFTER.get_or_init(|| regex::Regex::new(r"^(\D+?) ((?:\p{Lu}(?:[a-z]|['’]\p{Lu}|-\p{L})?\.[ -]*){1,4}|\p{Lu}{1,3}|\p{Lu}-\p{L}|HSt\.?C\.?)$").unwrap());
+    let before = BEFORE.get_or_init(|| regex::Regex::new(r"^((?:\p{Lu}(?:[a-z]|['’]\p{Lu}|-\p{L})?\.[ -]*){1,4})(\D+)$").unwrap());
     let text = text.replace(" and ", ", ").replace('&', ", ").replace("et al.", ", others").replace("et al", ", others");
     let mut out: Vec<String> = Vec::new();
     let mut bare = false; // the last one is a surname without initials
@@ -382,8 +388,11 @@ fn bibtex_authors(text: &str) -> Option<String> {
 fn printed_article(text: &str) -> Option<[String; 5]> {
     static YEAR: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static PLACE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static NUMBER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let year = YEAR.get_or_init(|| regex::Regex::new(r"[,.]? ?\(?\b(?:1[89]|20)\d\d[a-z]?\)?[.,:]* ").unwrap());
     let place = PLACE.get_or_init(|| regex::Regex::new(r"[,.]? (?:v\. ?|[Vv]ol\. ?)?(\d{1,4}(?:[–-]\d{1,4})?|[A-Z]\d{1,3}) ?(?:\([^)]{1,12}\))?[,:] ?(?:pp?\. ?|no\. ?[\d-]+, p\. ?)?([A-Z]{0,2}\d[\d.]{0,9}(?: ?[–—^e-] ?[A-Z]{0,2}\d+)?)").unwrap());
+    // (Its number in the list is no part of the first name.)
+    let text = NUMBER.get_or_init(|| regex::Regex::new(r"^\s*(?:[\[(]\d{1,3}[\])]\.?|\d{1,3}\.)\s+").unwrap()).find(text).map_or(text, |m| &text[m.end()..]);
     let y = year.find(text)?;
     let author = bibtex_authors(text[..y.start() + usize::from(y.as_str().starts_with('.'))].trim())?;
     let rest = &text[y.end()..];
@@ -498,7 +507,7 @@ pub fn references_bibtex(doc: &Document, online: bool) -> crate::error::Result<S
         return Err(no_list(doc));
     }
     let mut out = String::new();
-    for (i, r) in refs.entries.iter().enumerate() {
+    for (i, r) in refs.entries.iter().enumerate().filter(|(_, r)| !is_thanks(&r.text)) {
         let doi = crate::reference::reference_doi(&r.text);
         if let (true, Some(d)) = (online, &doi) {
             if let Ok(w) = crate::reference::lookup(d) {
@@ -545,6 +554,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn thanks_among_the_references() {
+        assert!(is_thanks("30. We thank Y. Tatsumi, T. Tsuchiya and D. Yuen for discussions."));
+        assert!(is_thanks("[41] This work was supported by JSPS."));
+        assert!(!is_thanks("12. Weidner, D. J. Phys. Earth Planet. Inter. 3, 4 (1990)."));
+    }
+
+    #[test]
     fn printed_references_become_articles() {
         let f = |t: &str| printed_article(t).unwrap_or_else(|| panic!("not read: {t}"));
         let a = f("Xie X. and Sharp T. G. (2004) Majorite in shock veins from Kankan, Guinea. Earth Planet. Sci. Lett. 304(1–2), 257–270. http://dx.doi.org/10.1/x");
@@ -553,6 +569,8 @@ mod tests {
         assert_eq!(a, ["Lin, J.-F. and Heinz, D. L. and Mao, H. K.", "Stability of magnesiowustite", "J. Geophys. Res.", "108", "B12345"].map(String::from));
         let a = f("Ohta, K., et al., 2012. Conductivity of (Mg, Fe)O solid solutions. Nature 439, 192–194.");
         assert_eq!((a[0].as_str(), a[1].as_str(), a[2].as_str()), ("Ohta, K. and others", "Conductivity of (Mg, Fe)O solid solutions", "Nature"));
+        let a = f("[12]  Alexander C. M. O’D., Flank A-M, and O'Neill HStC (2004) Conductivity of the solid solutions. Nature 439, 192–194.");
+        assert_eq!(a[0], "Alexander, C. M. O’D. and Flank, A-M and O'Neill, HStC");
         let a = f("Raymond, S. N., & Izidoro, A. 2017, Icar, 297, 134");
         assert_eq!(a, ["Raymond, S. N. and Izidoro, A.", "", "Icar", "297", "134"].map(String::from));
         let a = f("Shim, S.H., Shen, G., 2000. The equation of state of CaSiO3 perovskite to 108 GPa at 300 K. Phys. Earth Planet. Inter. 120, 327–338.");

@@ -43,7 +43,9 @@ extract_native_libs = true
 
 [package.metadata.android.application.activity]
 name = "in.kishantiwari.glyphbind.MainActivity"
-config_changes = "orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density"
+# Every change the app draws through by itself (split screen, folding, text size, language, SIM):
+# for one left out, Android destroys the activity and makes a new one.
+config_changes = "orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|touchscreen|uiMode|density|fontScale|locale|layoutDirection|colorMode|mcc|mnc"
 launch_mode = "singleTask"
 
 # "Open with" for PDF files (file managers, mail, downloads) ...

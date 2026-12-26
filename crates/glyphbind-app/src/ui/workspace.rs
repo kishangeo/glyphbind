@@ -9,6 +9,11 @@ use crate::state::{GlyphbindApp, Pending, Tool, ViewMode};
 use crate::theme;
 
 pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
+    // Under a phone's page panel the page is not laid out: with no width left for it, it shrank
+    // and another page became the current one.
+    if app.session.is_some() && root.available_rect_before_wrap().width() < 60.0 {
+        return;
+    }
     let frame = egui::Frame::central_panel(&ctx.global_style()).fill(theme::canvas(app.dark)).inner_margin(0.0);
     CentralPanel::default().frame(frame).show(root, |ui| {
         tab_bar(ui, ctx, app);

@@ -738,6 +738,16 @@ fn regions(side: &Side, faces: &mut Faces, sure: bool) -> Vec<Region> {
             r.area[1] = l.bottom;
         }
     }
+    // An edge that cuts through the words of line after line stands in the next column of the page.
+    for r in out.iter_mut().filter(|r| r.rules.is_empty() && r.caption.is_some()) {
+        let [x0, y0, x1, y1] = r.area;
+        let cut: Vec<f64> = lines.iter().filter(|l| l.y > y0 && l.y < y1).flat_map(|l| l.chunks(1.2).into_iter().map(|(a, b)| (l.words[a].x0, l.words[b].x1))).filter(|w| w.0 < x1 - 1.0 && w.1 > x1 + 6.0).map(|w| w.0).collect();
+        // (Where most of its lines start.)
+        let level = |x: f64| cut.iter().filter(|c| (**c - x).abs() < 2.0).count();
+        if let Some(from) = cut.iter().copied().max_by_key(|x| level(*x)).filter(|x| level(*x) >= 5 && *x > (x0 + x1) / 2.0) {
+            r.area[2] = from - 8.0;
+        }
+    }
     out.sort_by(|a, b| b.area[3].total_cmp(&a.area[3]));
     out
 }
@@ -1194,7 +1204,7 @@ fn read(side: &Side, region: &Region, faces: &mut Faces) -> Option<Table> {
     let cut: Vec<Vec<(usize, usize)>> = lines.iter().map(pieces).collect();
     let spans: Vec<Vec<(f64, f64)>> = lines.iter().zip(&cut).map(|(l, c)| c.iter().map(|(a, b)| (l.words[*a].x0, l.words[*b].x1)).collect()).collect();
     let down: Vec<f64> = side.down.iter().filter(|d| d.0 > x0 + 4.0 && d.0 < x1 - 4.0 && overlap((d.1, d.2), (y0, y1)) > (y1 - y0) * 0.5).map(|d| d.0).collect();
-    let cols = columns(&spans, &down);
+    let mut cols = columns(&spans, &down);
     if cols.len() < 2 || lines.len() < 2 {
         return None;
     }
@@ -1296,6 +1306,28 @@ fn read(side: &Side, region: &Region, faces: &mut Faces) -> Option<Table> {
             }
         }
     }
+    // A head set over the middle of a wide column whose entries mostly end before it: one column.
+    let mut c = 1;
+    while c < cols.len() && head > 0 && region.caption.is_some() {
+        let on = |r: &[Piece], c: usize| r.iter().any(|p| p.col <= c && c < p.col + p.span);
+        let (top, body) = rows.split_at(head);
+        let alone = !body.iter().flatten().any(|p| p.col == c) && top.iter().any(|r| r.iter().any(|p| p.col == c && p.span == 1));
+        let nameless = |n: usize| body.iter().any(|r| on(r, n)) && !top.iter().any(|r| r.iter().any(|p| p.col <= n && n < p.col + p.span && !(p.col <= c && c < p.col + p.span)));
+        let Some(to) = [Some(c - 1), (c + 1 < cols.len()).then_some(c + 1)].into_iter().flatten().find(|n| alone && nameless(*n)) else {
+            c += 1;
+            continue;
+        };
+        let k = c.min(to);
+        cols[k] = (cols[k].0, cols[k + 1].1);
+        cols.remove(k + 1);
+        for p in rows.iter_mut().flatten() {
+            if p.col > k {
+                p.col -= 1;
+            } else if p.col + p.span > k + 1 {
+                p.span -= 1;
+            }
+        }
+    }
     // Numbers in fewer than a third of the cells: a table of words, whose cells may have several lines.
     let cells = || rows.iter().skip(head).flatten().filter(|p| p.col > 0);
     let words = cells().filter(|p| p.number()).count() * 3 < cells().count();
@@ -1329,6 +1361,18 @@ fn read(side: &Side, region: &Region, faces: &mut Faces) -> Option<Table> {
         groups >= 2 && level * 3 >= groups * 2
     };
     let words = words && !listed;
+    // Text goes on below only when its next word had no room: "n.o." over "n.o." are two entries.
+    let room: Vec<f64> = (0..cols.len()).map(|c| rows.iter().flatten().filter(|p| p.col == c && p.span == 1).map(|p| p.x().1 - p.x().0).fold(0.0, f64::max)).collect();
+    let had_room = |k: usize| {
+        let pairs: Vec<bool> = rows[k].iter().filter(|p| p.span == 1).filter_map(|p| {
+            let above = rows[k - 1].iter().find(|q| q.col == p.col && q.span == 1)?;
+            let next = p.words.first()?;
+            Some(above.x().1 - above.x().0 + size * 0.3 + next.x1 - next.x0 < room[p.col])
+        }).collect();
+        // (With something in every column of both lines, one is enough.)
+        let full = |r: &[Piece]| r.len() == cols.len();
+        full(&rows[k]) && full(&rows[k - 1]) && pairs.contains(&true) || pairs.len() > 1 && pairs.iter().filter(|f| **f).count() * 2 >= pairs.len() && rows[k].first().is_some_and(|p| p.col == 0)
+    };
     let mut out: Vec<Vec<Cell>> = Vec::new();
     let mut header = 0;
     // For each printed row, the columns that hold text.
@@ -1361,7 +1405,7 @@ fn read(side: &Side, region: &Region, faces: &mut Faces) -> Option<Table> {
                 // A name on two lines, with the row's values at the middle of them.
                 let named = |r: &[Piece]| r.len() == 1 && r[0].col == 0 && r[0].span == 1 && (!r[0].number() || r[0].text().starts_with('('));
                 let beside = step[k - 1] < size * 0.9 && (named(row) || named(above) && !row.iter().any(|p| filled(p.col)));
-                beside || near && (wraps || name || words && spaced >= 2 && step[k - 1] < least * 1.15 && !entries(k) && !(first && above.len() == 1 && row.len() > 1))
+                beside || near && (wraps || name || words && spaced >= 2 && step[k - 1] < least * 1.15 && !entries(k) && !had_room(k) && !(first && above.len() == 1 && row.len() > 1))
             }
         };
         if !on {
@@ -1579,7 +1623,37 @@ mod tests {
         assert_eq!((found[0].rows.len(), found[0].columns), (13, 6));
     }
 
+    /// Entries in groups with some space between: each is a row of its own, a wrapped name is not.
+    #[test]
+    fn entries_set_close_together_are_rows() {
+        let mut c = put(50, 700, "Table 1. Jadeite in ordinary chondrites");
+        let mut row = |y: i32, t: [&str; 4]| (0..4).filter(|k| !t[*k].is_empty()).for_each(|k| c.push_str(&put([50, 190, 290, 400][k], y, t[k])));
+        row(680, ["Meteorite", "Coexistence", "Mechanism", "Reference"]);
+        row(660, ["Chelyabinsk", "n.o.", "c.f.m.", "Ozawa et al. (2014)"]);
+        row(649, ["Chug Chug 011", "n.o.", "", ""]);
+        row(638, ["(this study)", "", "", ""]);
+        row(616, ["GRV 052082", "n.o.", "n.p.", "Feng et al. (2017)"]);
+        row(605, ["Novosibirsk", "n.o.", "c.f.m.", "Bazhan et al. (2017)"]);
+        row(583, ["Peace River and more", "gl", "possible s.s.t.", "Miyahara et al. (2008b)"]);
+        row(572, ["Taiban", "n.o.", "c.f.m.", "Acosta et al. (2013)"]);
+        let found = page_with(&c);
+        let first: Vec<String> = found[0].rows.iter().map(|r| r[0].text()).collect();
+        assert_eq!(first, ["Meteorite", "Chelyabinsk", "Chug Chug 011 (this study)", "GRV 052082", "Novosibirsk", "Peace River and more", "Taiban"]);
+    }
+
     /// A caption over running text (its table is a picture) names no table.
+    #[test]
+    fn a_head_beside_the_entries_is_theirs() {
+        let mut c = put(50, 700, "Table 1. Symbols") + &put(50, 680, "Name") + &put(160, 680, "Symbol") + &put(330, 680, "Name") + &put(420, 680, "Symbol");
+        for (i, (a, b)) in [("Albite", "Ab"), ("Aenigmatite", "Aen"), ("Augite", "Aug"), ("Axinite", "Ax"), ("Azurite", "Azu"), ("Barite", "Brt")].into_iter().enumerate() {
+            let y = 660 - 12 * i as i32;
+            c += &(put(50, y, a) + &put(160, y, b) + &put(240, y, a) + &put(420, y, b));
+        }
+        let t = page_with(&c);
+        assert_eq!((t.len(), t[0].columns), (1, 4));
+        assert!(t[0].rows[0].iter().map(|c| c.col).eq(0..4));
+    }
+
     #[test]
     fn running_text_in_two_columns_is_no_table() {
         let mut c = put(50, 700, "Table 1. Composition of the olivine");

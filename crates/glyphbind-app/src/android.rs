@@ -47,6 +47,8 @@ struct State {
     /// Typed on the on-screen keyboard since the last frame.
     typed: Vec<egui::Event>,
     keyboard: bool,
+    /// When the keyboard was last asked to come or go.
+    resizing: Option<Instant>,
     /// The voice has started (it takes a moment).
     voice_on: bool,
 }
@@ -311,11 +313,15 @@ pub fn typed() -> Vec<egui::Event> {
 /// Shows the keyboard while a text field is edited. While it is up, its input is fetched
 /// 30 times a second. (ponytail: polling; Java could wake the window instead.)
 fn keyboard(ctx: &egui::Context) {
-    let want = ctx.output(|o| o.ime.is_some());
-    if STATE.with_borrow_mut(|s| std::mem::replace(&mut s.keyboard, want)) != want {
+    let was = STATE.with_borrow(|s| s.keyboard);
+    let (want, tapped) = crate::ui::keyboard_wanted(ctx, was);
+    if want != was || tapped {
+        STATE.with_borrow_mut(|s| s.keyboard = want);
         java(|env, class| env.call_static_method(class, "keyboard", "(Z)V", &[JValue::Bool(want.into())]).map(|_| ()));
+        // The window changes its size a moment later: draw it then.
+        STATE.with_borrow_mut(|s| s.resizing = Some(Instant::now()));
     }
-    if want {
+    if want || STATE.with_borrow(|s| s.resizing.is_some_and(|t| t.elapsed() < Duration::from_secs(1))) {
         ctx.request_repaint_after(Duration::from_millis(33));
     }
 }

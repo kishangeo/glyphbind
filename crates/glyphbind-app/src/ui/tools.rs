@@ -45,19 +45,22 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     let max_w = (ctx.content_rect().width() * 0.5).max(320.0);
     // Narrow screens: a sheet along the bottom, so the page stays in sight above it; drag its top
     // edge to make it taller or shorter.
-    let phone = super::compact(ctx);
+    let phone = super::compact(ctx) && !super::lying(ctx);
     let grab = root.style().interaction.resize_grab_radius_side;
+    // The keyboard squeezes the sheet: its height from before comes back when the keyboard goes.
+    let (height, typing) = (egui::Id::unique("tool_sheet_height"), super::typing(ctx));
+    let (before, squeezed) = ctx.data(|d| d.get_temp::<(f32, bool)>(height)).unwrap_or((140.0, false));
     let panel = if phone {
         let h = root.available_height();
         // Its edge, with the handle, is caught by a finger. (Only here: the side panels have
         // buttons that near to their edges.)
         root.style_mut().interaction.resize_grab_radius_side = 14.0;
-        egui::Panel::bottom("tool_sheet").resizable(true).default_size(h * 0.6).min_size(140.0).max_size((h - 120.0).max(160.0))
+        egui::Panel::bottom("tool_sheet").resizable(true).default_size(h * 0.6).max_size((h - 120.0).max(160.0)).min_size(if squeezed && !typing { before.min((h - 120.0).max(160.0)) } else { 140.0 })
     } else {
         egui::Panel::right("tool_panel").resizable(true).default_size(320.0).min_size(280.0).max_size(max_w)
     };
     let click_tool = app.click_tool;
-    panel.show(root, |ui| {
+    let shown = panel.show(root, |ui| {
         if phone {
             // The grab handle of the sheet.
             let top = ui.max_rect().center_top();
@@ -68,7 +71,7 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
             ui.label(RichText::new(app.tool.icon()).size(20.0).color(theme::accent(app.dark)));
             ui.label(RichText::new(app.tool.label()).heading().strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Close tool").clicked() {
+                if super::close_button(ui, "×", "Close tool") {
                     app.tool = Tool::View;
                     app.click_tool = ClickTool::None;
                 }
@@ -79,7 +82,12 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
                 }
             });
         });
-        hint(ui, app, app.tool.hint());
+        if super::typing(ctx) {
+            // (The fields below keep their ids, and so the focus.)
+            ui.skip_ahead_auto_ids(1);
+        } else {
+            hint(ui, app, app.tool.hint());
+        }
         ui.separator();
         // Each tool keeps its own scroll position (one panel opened halfway down hid the next one's top).
         // Sideways too: a row wider than the panel scrolls inside it, and cannot push the panel off the window.
@@ -105,6 +113,7 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
                 Tool::Production => production(ui, ctx, app),
             }
             ui.add_space(20.0);
+            super::keep_field_in_sight(ui);
         });
         // The panel widens to fit its widest row, as far as its cap; past that the row scrolls.
         // Not while a tool is being used on the page: at Fit width a wider panel makes the page
@@ -120,6 +129,9 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
             ui.set_min_width((rows.content_size.x + 6.0).min(max_w - 20.0));
         }
     });
+    if phone {
+        ctx.data_mut(|d| d.insert_temp(height, (if typing { before } else { shown.response.rect.height() }, typing)));
+    }
     root.style_mut().interaction.resize_grab_radius_side = grab;
     // Narrow screens: a tool that works on the page (sticky note, highlight, measure…) was
     // chosen: show the page to use it on.
@@ -1944,7 +1956,7 @@ fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     super::more::plugin_exports(ui, app);
 }
 
-fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {
+pub fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {
     let Some(s) = &app.session else { return };
     let Some(dir) = crate::dialog::FileDialog::new().set_title("Folder for the figures").pick_folder() else { return };
     let doc = s.document.clone();
@@ -1977,7 +1989,7 @@ fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {
     });
 }
 
-fn export_notes(app: &mut GlyphbindApp, ext: &str) {
+pub fn export_notes(app: &mut GlyphbindApp, ext: &str) {
     let Some(s) = &app.session else { return };
     let notes = glyphbind_core::annotations::review_notes(&s.document);
     if notes.is_empty() {
@@ -1995,7 +2007,7 @@ fn export_notes(app: &mut GlyphbindApp, ext: &str) {
     };
 }
 
-fn export_doc(ctx: &Context, app: &mut GlyphbindApp, ext: &'static str) {
+pub fn export_doc(ctx: &Context, app: &mut GlyphbindApp, ext: &'static str) {
     let Some(s) = &app.session else { return };
     let Some(path) = crate::dialog::FileDialog::new().add_filter(ext.to_uppercase(), &[ext]).set_file_name(format!("{}.{ext}", actions::stem(app))).save_file() else {
         return;
@@ -2905,7 +2917,7 @@ fn measure_panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             let ok = parse_length(text).is_some();
             ui.add(egui::TextEdit::singleline(text).desired_width(70.0).text_color_opt((!ok).then_some(theme::danger(ui))))
                 .on_hover_text(if b.from_image { "Read from the image: check it against the figure" } else { "From the page's text" });
-            ui.label(RichText::new(format!("{} pt bar{}", fmt(b.length_pt), if b.from_image { " · read from image" } else { "" })).small());
+            ui.label(RichText::new(format!("{:.1} pt{}", b.length_pt, if b.from_image { " · from image" } else { " bar" })).small());
             if ui.add_enabled(ok, egui::Button::new("Use")).on_hover_text("Calibrate this page with this bar").clicked() {
                 use_bar = Some(i);
             }

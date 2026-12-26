@@ -92,6 +92,8 @@ pub fn thumb_cell(
         }
     }
     if resp.clicked() {
+        // (A phone's page panel closes, also when its current page is tapped.)
+        set_phone_pages(ui.ctx(), false);
         if super::touch() && !vertical {
             tap_select(app, page);
         } else {
@@ -729,23 +731,35 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     }
     // Collapsed: a thin strip on the left edge with a button to open the panel again.
     if !app.show_left {
-        egui::Panel::left("page_sidebar_collapsed").exact_size(26.0).resizable(false).show(root, |ui| {
+        egui::Panel::left("page_sidebar_collapsed").exact_size(if super::touch() { 60.0 } else { 26.0 }).resizable(false).show(root, |ui| {
             ui.add_space(6.0);
-            if ui.add(egui::Button::new(RichText::new("»").size(16.0)).frame(false)).on_hover_text("Show the page panel (thumbnails, bookmarks, comments, search)").clicked() {
+            if super::close_button(ui, "»", "Show the page panel (thumbnails, bookmarks, comments, search)") {
                 app.show_left = true;
             }
         });
         return;
     }
     // At most 40 % of the window: whatever is in it, the page stays in view.
-    let max_w = (ctx.content_rect().width() * 0.4).max(CELL_W + 24.0);
-    egui::Panel::left("page_sidebar").resizable(true).default_size(CELL_W + 40.0).min_size(CELL_W + 24.0).max_size(max_w).show(root, |ui| panel(ui, ctx, app));
+    // (On a touch screen its tabs and the button to close it are wider.)
+    let min_w = if super::touch() { 330.0 } else { CELL_W + 24.0 };
+    let max_w = (ctx.content_rect().width() * 0.4).max(min_w);
+    egui::Panel::left("page_sidebar").resizable(true).default_size(min_w + 16.0).min_size(min_w).max_size(max_w).show(root, |ui| panel(ui, ctx, app));
 }
 
 /// The page panel's tabs and the chosen tab.
 fn panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
+    // The way out first, at the right edge: the tabs take the room that is left. After the tabs,
+    // which are wider on a touch screen, it had almost none and could not be seen or tapped.
+    let row = vec2(ui.available_width(), ui.spacing().interact_size.y.max(28.0));
+    ui.allocate_ui_with_layout(row, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if super::close_button(ui, if super::compact(ctx) { "×" } else { "«" }, "Collapse the page panel") {
+            app.show_left = false;
+        }
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        // (Close together, or the last tab lies over the button in the narrowest panel.)
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.spacing_mut().button_padding.x = if super::touch() { 10.0 } else { 6.0 };
         for (tab, icon, tip) in [
             (LeftTab::Pages, "🗐", "Pages"),
             (LeftTab::Bookmarks, "🔖", "Bookmarks"),
@@ -759,10 +773,6 @@ fn panel(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 app.left_tab = tab;
             }
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add(egui::Button::new(RichText::new("«").size(16.0)).frame(false)).on_hover_text("Collapse the page panel").clicked() {
-                app.show_left = false;
-            }
         });
     });
     ui.separator();

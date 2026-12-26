@@ -672,7 +672,8 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
             egui::Frame::popup(ui.style()).inner_margin(2.0).show(ui, |ui| {
                 let (_, _, _, text, asked) = app.type_box.as_mut().unwrap();
                 let r = ui.add(egui::TextEdit::multiline(text).font(egui::FontId::proportional(px)).desired_rows(1).desired_width(px * 14.0).hint_text("Type here"));
-                ui.label(RichText::new(crate::ui::keys("Click the page or Ctrl+Enter to place · Esc to cancel")).small().weak());
+                let how = if crate::ui::touch() { "Tap the page to place it".into() } else { crate::ui::keys("Click the page or Ctrl+Enter to place · Esc to cancel") };
+                ui.label(RichText::new(how).small().weak());
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     text.clear();
                     done = true;
