@@ -72,6 +72,11 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.5.1:
+- More scale bars are found, and fewer other strokes are taken for one.
+- Figures of scanned papers are cut out of the page when exported.
+- References, broken DOIs and closely set tables are read better.
+
 Version 0.5.0:
 - Export tables: the tables of a paper are found, shown and saved to Excel, Word or CSV with their format.
 - Lengths from scale bars are right in many more figures.

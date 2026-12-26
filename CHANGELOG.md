@@ -5,7 +5,7 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.5.1 - 2026-12-26
 - Android: the on-screen keyboard comes up, and stays, in every field. On phones without a button bar at the bottom the field lost its focus as soon as the keyboard came, and the keyboard went again; tapping the field also brings back a keyboard that was put away. The field typed in is scrolled above the keyboard.
 - Android: the page panel has a close button that can be seen and tapped (it was squeezed to a sliver at the edge), and opening the panel no longer jumps to another page.
 - Android: a phone held sideways gets the phone's layout, with the tool beside the page, and nothing lies under the camera's hole or the button bar at the side. Long button labels are no longer cut off, and names in the command list no longer overlap.
