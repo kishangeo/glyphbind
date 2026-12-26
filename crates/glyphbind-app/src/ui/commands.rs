@@ -90,6 +90,7 @@ pub fn all() -> Vec<Command> {
         c("read_aloud", "🔊", "Read page aloud", "View"),
         c("side_panel", "▣", "Show or hide side panel", "View"),
         c("theme", "☀", "Light or dark theme", "View"),
+        c("export_tables", "📊", "Export tables to Excel, Word or CSV", "Tools"),
         c("grain_batch", "🔬", "Grain sizes of a folder of micrographs", "Tools"),
         // Research features inside tool panels: "section:<tool>:<section>[:<name>]".
         c("section:Inspect:reference", "📋", "Cite this paper: citation, BibTeX, RIS from its DOI", "Research"),
@@ -286,6 +287,7 @@ pub fn run(ctx: &Context, app: &mut GlyphbindApp, id: &str) {
             app.settings.save();
         }
         "read_aloud" if has => actions::toggle_read_aloud(app),
+        "export_tables" => super::tables::open(ctx, app),
         "grain_batch" => app.grain_batch.open = true,
         "equation_latex" => crate::ui::more::start_equation(app),
         "side_panel" => app.show_left = !app.show_left,

@@ -8,6 +8,7 @@ pub mod more;
 pub mod present;
 pub mod rail;
 pub mod sidebar;
+pub mod tables;
 pub mod tools;
 pub mod topbar;
 pub mod viewer;
@@ -387,6 +388,8 @@ pub fn back(ctx: &Context, app: &mut GlyphbindApp) -> bool {
     } else if let Some(field) = ctx.memory(|m| m.focused()) {
         ctx.memory_mut(|m| m.surrender_focus(field));
     } else if topbar::close_phone_search(ctx) {
+    } else if app.table_export.open {
+        app.table_export.open = false;
     } else if app.click_tool != ClickTool::None {
         app.click_tool = ClickTool::None;
     } else if sidebar::phone_pages(ctx) {

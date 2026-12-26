@@ -974,8 +974,14 @@ enum Commands {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
     },
-    /// Tables to .xlsx (one sheet each) or .csv
-    Tables { input: PathBuf, output: PathBuf },
+    /// Tables to .xlsx (one sheet each), .docx, .csv, .md or .tex, as printed
+    Tables {
+        input: PathBuf,
+        output: PathBuf,
+        /// The pages the tables are on (such as 3,5-7), for tables that are not found by themselves
+        #[arg(long)]
+        pages: Option<String>,
+    },
     /// Highlights and comments to .md or .docx
     Notes { input: PathBuf, output: PathBuf },
     /// Figures as PNG files plus a Markdown list of captions, into a folder
@@ -2521,44 +2527,29 @@ fn run(cli: Cli) -> Res {
             std::fs::write(&output, bytes)?;
             println!("{} form(s), {} field(s) → {}", table.len() - 1, table[0].len() - 1, output.display());
         }
-        Commands::Tables { input, output } => {
+        Commands::Tables { input, output, pages } => {
             let s = open(&input)?;
-            let mut sheets = Vec::new();
-            for p in 1..=s.document.get_pages().len() as u32 {
-                for t in glyphbind_core::accessibility::extract_tables(&s.document, p) {
-                    sheets.push((format!("Table {} (p. {p})", sheets.len() + 1), t));
-                }
+            let list = glyphbind_core::pages::parse_page_ranges(pages.as_deref().unwrap_or(""), s.document.get_pages().len() as u32)?;
+            let tables = glyphbind_core::tables::find_tables(&s.document, &list, pages.is_some());
+            for (page, label) in glyphbind_core::tables::pictured(&s.document, &list, &tables) {
+                eprintln!("{label} (page {page}) is a picture: run OCR on the page first");
             }
-            if sheets.is_empty() {
-                return Err("No tables found".into());
+            if tables.is_empty() {
+                return Err(if pages.is_some() { "No table could be read on these pages (scanned pages need OCR first)" } else { "No tables found (scanned pages need OCR first; --pages names the pages they are on)" }.into());
             }
             let ext = output.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            if ext == "md" || ext == "tex" {
-                let body: Vec<String> = sheets.iter().map(|(n, t)| if ext == "md" { format!("### {n}
-
-{}", glyphbind_core::review::table_markdown(t)) } else { format!("% {n}
-{}", glyphbind_core::review::table_latex(t)) }).collect();
-                std::fs::write(&output, body.join("
-"))?;
-                println!("Wrote {} table(s).", sheets.len());
-                return Ok(());
+            let bytes = match ext.as_str() {
+                "md" => tables.iter().map(|t| format!("### {}\n\n{}", glyphbind_core::tables::title(t), glyphbind_core::review::table_markdown(&t.grid()))).collect::<Vec<_>>().join("\n").into_bytes(),
+                "tex" => tables.iter().map(|t| format!("% {}\n{}", glyphbind_core::tables::title(t), glyphbind_core::review::table_latex(&t.grid()))).collect::<Vec<_>>().join("\n").into_bytes(),
+                "csv" => glyphbind_core::office::tables_csv(&tables).into_bytes(),
+                "docx" => glyphbind_core::office::tables_docx(&tables)?,
+                _ => glyphbind_core::office::tables_xlsx(&tables)?,
+            };
+            std::fs::write(&output, bytes)?;
+            for t in &tables {
+                println!("page {}\t{} rows x {} columns\t{}", t.page, t.rows.len(), t.columns, glyphbind_core::tables::title(t));
             }
-            if output.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv")) {
-                let cell = |c: &str| if c.contains([',', '"', '\n']) { format!("\"{}\"", c.replace('"', "\"\"")) } else { c.to_string() };
-                let mut csv = String::new();
-                for (name, rows) in &sheets {
-                    csv.push_str(&format!("{name}\n"));
-                    for r in rows {
-                        csv.push_str(&r.iter().map(|c| cell(c)).collect::<Vec<_>>().join(","));
-                        csv.push('\n');
-                    }
-                    csv.push('\n');
-                }
-                std::fs::write(&output, csv)?;
-            } else {
-                std::fs::write(&output, glyphbind_core::office::xlsx_from_sheets(&sheets)?)?;
-            }
-            println!("Exported {} table(s).", sheets.len());
+            println!("Exported {} table(s).", tables.len());
         }
         Commands::Notes { input, output } => {
             let s = open(&input)?;

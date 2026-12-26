@@ -394,6 +394,7 @@ pub fn reference_list(doc: &Document) -> References {
         }
     }
     for e in &mut entries {
+        close_doi_gaps(&mut e.text);
         e.year = year_in(&e.text);
     }
     // Without a heading, only a list whose entries mostly carry a year (not a figure's labels).
@@ -401,6 +402,21 @@ pub fn reference_list(doc: &Document) -> References {
         return References::default();
     }
     References { entries, numbered, start: Some((hp, start_top)), column }
+}
+
+/// Springer prints a reference's DOI with spaces to break it at ("https:// doi. org/ 10. 1016/j.
+/// gca. 2012. 12. 021"): closes them, up to a word that is not part of it.
+fn close_doi_gaps(text: &mut String) {
+    let Some(at) = text.find("https:// doi. org/ 10. ") else { return };
+    let tail = text.split_off(at);
+    let mut words = tail.split(' ').peekable();
+    while let Some(w) = words.next_if(|w| w.len() < 6 || !w.chars().all(char::is_alphabetic)) {
+        text.push_str(w);
+    }
+    for w in words {
+        text.push(' ');
+        text.push_str(w);
+    }
 }
 
 /// One line as a string, with the glyph behind every character.
@@ -790,6 +806,19 @@ pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doi_gaps_are_closed() {
+        for (a, b) in [
+            ("Acta 107:299–315. https:// doi. org/ 10. 1016/j. gca. 2012. 12. 021", "Acta 107:299–315. https://doi.org/10.1016/j.gca.2012.12.021"),
+            ("Science 271. https:// doi. org/ 10. 1126/ scien ce. 271. 5255. 1570 Accessed 3 May", "Science 271. https://doi.org/10.1126/science.271.5255.1570 Accessed 3 May"),
+            ("Sci Rep 8. https://doi.org/10.1038/s41598-018-28191-6 (open access)", "Sci Rep 8. https://doi.org/10.1038/s41598-018-28191-6 (open access)"),
+        ] {
+            let mut t = a.to_string();
+            close_doi_gaps(&mut t);
+            assert_eq!(t, b);
+        }
+    }
 
     #[test]
     fn parsing_helpers() {

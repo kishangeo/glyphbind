@@ -198,7 +198,8 @@ fn pages_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let top = app.selected_page.saturating_sub(1) as f32 * (ROW_H + ui.spacing().item_spacing.y);
     let mut scroll = ScrollArea::vertical().id_salt("thumbs").auto_shrink(false);
     if app.selected_page != last_sel {
-        if top < from {
+        // (Height 0: the list is shown for the first time.)
+        if top < from || height == 0.0 {
             scroll = scroll.vertical_scroll_offset(top);
         } else if top + ROW_H > from + height {
             scroll = scroll.vertical_scroll_offset((top + ROW_H - height).max(0.0));

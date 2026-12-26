@@ -5,6 +5,12 @@
 //! compare (path of the newer version), highlight (words, comma-separated), status, hand (1),
 //! calib ("50 µm@fx0 fy0 fx1 fy1", the scale bar's ends), view ("fx fy" at the top-left),
 //! area (outline points "fx fy,fx fy,…", closed), recent ("path:page|…"), tick (recent indices).
+//!
+//! `GLYPHBIND_PLAY=script` plays a session and saves its pictures (raw RGBA, `n_WxH.rgba`) into
+//! the folder `GLYPHBIND_REC`, for the short films; `packaging/film.py` makes GIF and MP4 of
+//! them. One step a line, places in window points: `wait N` (frames, 15 a second), `to X Y N`,
+//! `click`, `down`, `up`, `scroll DY N`, `type TEXT`, `key Enter`, `rec`, `cut`, `end`.
+//! The mouse and keyboard of the computer are left out meanwhile.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 use crate::state::{GlyphbindApp, Tool};
@@ -13,6 +19,7 @@ use crate::state::{GlyphbindApp, Tool};
 const WAIT_FRAMES: u32 = 20;
 
 pub fn apply(app: &mut GlyphbindApp, ctx: &egui::Context) {
+    film(ctx);
     static FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = FRAME.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if n == 2 {
@@ -147,4 +154,135 @@ fn value(key: &str) -> Option<String> {
         let (k, v) = kv.split_once('=')?;
         (k.trim() == key).then(|| v.trim().to_string())
     })
+}
+
+/// Frames a second of a film.
+const FPS: f64 = 15.0;
+
+#[derive(Default)]
+struct Film {
+    /// Steps still to come, one for each frame.
+    steps: std::collections::VecDeque<Step>,
+    at: egui::Pos2,
+    n: u64,
+    on: bool,
+    saved: u32,
+    /// Frames since the last click (drawn as a ring).
+    clicked: u32,
+}
+
+#[derive(Clone)]
+enum Step {
+    Wait,
+    To(egui::Pos2),
+    Press(bool),
+    Scroll(f32),
+    Type(char),
+    Key(egui::Key),
+    On(bool),
+    End,
+}
+
+static FILM: std::sync::Mutex<Option<Film>> = std::sync::Mutex::new(None);
+
+fn script() -> Film {
+    let text = std::env::var("GLYPHBIND_PLAY").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let mut f = Film { at: egui::pos2(700.0, 450.0), clicked: 99, ..Default::default() };
+    let mut at = f.at;
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (what, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let n: Vec<f32> = rest.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        let num = |i: usize, other: f32| n.get(i).copied().unwrap_or(other);
+        match what {
+            "wait" => f.steps.extend(std::iter::repeat_n(Step::Wait, num(0, 1.0) as usize)),
+            "to" => {
+                let (to, count) = (egui::pos2(num(0, at.x), num(1, at.y)), num(2, 12.0).max(1.0));
+                for i in 1..=count as usize {
+                    let t = i as f32 / count;
+                    f.steps.push_back(Step::To(at + (to - at) * (t * t * (3.0 - 2.0 * t))));
+                }
+                at = to;
+            }
+            "click" => f.steps.extend([Step::Press(true), Step::Press(false)]),
+            "down" => f.steps.push_back(Step::Press(true)),
+            "up" => f.steps.push_back(Step::Press(false)),
+            "scroll" => f.steps.extend(std::iter::repeat_n(Step::Scroll(num(0, 0.0) / num(1, 1.0).max(1.0)), num(1, 1.0) as usize)),
+            "type" => f.steps.extend(rest.chars().flat_map(|c| [Step::Type(c), Step::Wait])),
+            "key" => f.steps.extend(egui::Key::from_name(rest).map(Step::Key)),
+            "rec" => f.steps.push_back(Step::On(true)),
+            "cut" => f.steps.push_back(Step::On(false)),
+            "end" => f.steps.push_back(Step::End),
+            _ => eprintln!("demo: unknown step {line}"),
+        }
+    }
+    f
+}
+
+/// The next step of the film in place of what the mouse and keyboard did.
+pub fn play(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    if std::env::var_os("GLYPHBIND_PLAY").is_none() {
+        return;
+    }
+    // One frame of the film, whatever the screen's speed; what is drawn in the background has its time.
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    let mut film = FILM.lock().unwrap();
+    let f = film.get_or_insert_with(script);
+    f.n += 1;
+    f.clicked += 1;
+    raw.time = Some(f.n as f64 / FPS);
+    raw.predicted_dt = 1.0 / FPS as f32;
+    raw.focused = true;
+    // A pointer at rest sends nothing, or no hint would ever open.
+    raw.events = if f.n == 1 { vec![egui::Event::PointerMoved(f.at)] } else { Vec::new() };
+    let mut step = f.steps.pop_front();
+    while let Some(Step::On(on)) = step {
+        f.on = on;
+        step = f.steps.pop_front();
+    }
+    let modifiers = egui::Modifiers::NONE;
+    match step {
+        Some(Step::To(p)) => {
+            f.at = p;
+            raw.events = vec![egui::Event::PointerMoved(p)];
+        }
+        Some(Step::Press(pressed)) => {
+            f.clicked = 0;
+            raw.events.push(egui::Event::PointerButton { pos: f.at, button: egui::PointerButton::Primary, pressed, modifiers });
+        }
+        Some(Step::Scroll(y)) => raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, y), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers }),
+        Some(Step::Type(c)) => raw.events.push(egui::Event::Text(c.to_string())),
+        Some(Step::Key(key)) => raw.events.extend([true, false].map(|pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers })),
+        Some(Step::End) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        _ => {}
+    }
+    ctx.request_repaint();
+}
+
+/// The pointer, and the picture of this frame.
+fn film(ctx: &egui::Context) {
+    let mut film = FILM.lock().unwrap();
+    let Some(f) = film.as_mut() else { return };
+    let paint = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("demo_pointer")));
+    if f.clicked < 6 {
+        let t = f.clicked as f32 / 6.0;
+        paint.circle_stroke(f.at, 6.0 + 16.0 * t, egui::Stroke::new(2.5, egui::Color32::from_rgb(99, 102, 241).gamma_multiply(1.0 - t)));
+    }
+    let shape = [(0.0, 0.0), (0.0, 17.0), (4.0, 13.4), (6.8, 19.6), (9.6, 18.4), (6.9, 12.3), (12.2, 12.0)].map(|(x, y)| f.at + egui::vec2(x, y) * 1.15);
+    let middle = shape[0] + (shape[2] - shape[0]) * 0.75;
+    // (Drawn as three pieces: egui fills convex shapes only.)
+    for piece in [vec![shape[0], shape[1], shape[2], shape[6]], vec![shape[2], shape[3], shape[4], shape[5]], vec![shape[0], middle, shape[5], shape[6]]] {
+        paint.add(egui::Shape::convex_polygon(piece, egui::Color32::BLACK, egui::Stroke::NONE));
+    }
+    paint.add(egui::Shape::closed_line(shape.to_vec(), egui::Stroke::new(1.4, egui::Color32::WHITE)));
+    if let (true, Some(dir)) = (f.on, std::env::var_os("GLYPHBIND_REC")) {
+        let n = f.saved;
+        f.saved += 1;
+        let dir = std::path::PathBuf::from(dir);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |image| {
+            let bytes: Vec<u8> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
+            if let Err(e) = std::fs::write(dir.join(format!("{n:05}_{}x{}.rgba", image.resolution()[0], image.resolution()[1])), bytes) {
+                eprintln!("demo: {e}");
+            }
+        })));
+    }
 }

@@ -1616,7 +1616,45 @@ fn make_line(gs: &[&Glyph], f: &Frame) -> TextLine {
         prev = Some(g);
     }
     let size = gs.iter().map(|g| g.size).fold(0.0, f64::max);
-    TextLine { text: text.trim().to_string(), bbox, size }
+    TextLine { text: closed_up(text.trim(), gs, f, size), bbox, size }
+}
+
+/// "T A B L E 1", "a b s t r a c t": words set wide, letter by letter, put back together.
+/// Letters further apart, or not evenly, are columns or symbols and stay as they are.
+fn closed_up(text: &str, gs: &[&Glyph], f: &Frame, size: f64) -> String {
+    let single = |t: &&str| t.chars().count() == 1 && t.chars().all(char::is_alphabetic);
+    let tokens: Vec<&str> = text.split(' ').collect();
+    if !tokens.windows(5).any(|w| w.iter().all(|t| single(&t))) {
+        return text.to_string();
+    }
+    // Where each character stands that is no space.
+    let at: Vec<(f64, f64)> = gs.iter().flat_map(|g| g.text.chars().filter(|c| *c != ' ').map(|_| f.span(g))).collect();
+    if at.len() != text.chars().filter(|c| *c != ' ').count() {
+        return text.to_string();
+    }
+    let mut first = vec![0; tokens.len()];
+    for k in 1..tokens.len() {
+        first[k] = first[k - 1] + tokens[k - 1].chars().count();
+    }
+    let gap = |k: usize| at[first[k]].0 - at[first[k] - 1].1; // before token k
+    let run = |k: usize| {
+        let more = (k + 1..tokens.len()).take_while(|j| single(&tokens[k]) && single(&tokens[*j]) && gap(*j) < size * 0.6 && (gap(*j) - gap(k + 1)).abs() < size * 0.12).count();
+        more + 1
+    };
+    let Some(wide) = (0..tokens.len()).find(|k| run(*k) >= 5).map(|k| gap(k + 1)) else { return text.to_string() };
+    let mut out = String::new();
+    let mut k = 0;
+    while k < tokens.len() {
+        // Short words only beside a long one set the same way: "a r t i c l e i n f o".
+        let m = run(k);
+        let m = if m >= 5 || m >= 3 && (gap(k + 1) - wide).abs() < size * 0.12 { m } else { 1 };
+        if k > 0 {
+            out.push(' ');
+        }
+        out.push_str(&tokens[k..k + m].concat());
+        k += m;
+    }
+    out
 }
 
 /// The page's main-direction glyphs grouped into lines (top to bottom, each left to
@@ -1626,6 +1664,14 @@ pub fn glyph_lines(glyphs: &[Glyph]) -> Vec<Vec<&Glyph>> {
     let Some(main) = by_direction(&refs).into_iter().next() else { return vec![] };
     let f = Frame::of(&main);
     bucket_lines(&main, &f)
+}
+
+/// Upright glyphs grouped into lines, top to bottom, each left to right.
+pub(crate) fn lines_of<'g>(glyphs: &[&'g Glyph]) -> Vec<Vec<&'g Glyph>> {
+    if glyphs.is_empty() {
+        return vec![];
+    }
+    bucket_lines(glyphs, &Frame { dx: 1.0, dy: 0.0 })
 }
 
 /// Groups glyphs into lines (same baseline band), each sorted left to right,
@@ -2762,6 +2808,18 @@ mod tests {
         let lines: Vec<String> = reading_lines(&page_glyphs(&page_of(c), 1).unwrap()).into_iter().map(|l| l.text).collect();
         assert_eq!(&lines[1..7], ["Keyword 0", "Keyword 1", "Keyword 2", "Keyword 3", "Keyword 4", "abstract line 0 runs on to the right margin of the page"], "{lines:?}");
         assert_eq!(lines[14], "left column body text line 0 here");
+    }
+
+    #[test]
+    fn words_set_letter_by_letter_are_put_together() {
+        let mut c = String::from("BT /F1 10 Tf 3 Tc 72 700 Td (TABLE) Tj 0 Tc 48 0 Td (1 Olivine) Tj ET ");
+        c.push_str("BT /F1 10 Tf 3 Tc 72 680 Td (article) Tj 55 0 Td (info) Tj ET ");
+        // The heads of columns stay apart.
+        for (i, h) in ["A", "B", "C", "D", "E", "F"].iter().enumerate() {
+            c.push_str(&format!("BT /F1 10 Tf {} 660 Td ({h}) Tj ET ", 72 + i * 40));
+        }
+        let lines: Vec<String> = reading_lines(&page_glyphs(&page_of(c), 1).unwrap()).into_iter().map(|l| l.text).collect();
+        assert_eq!(lines, ["TABLE 1 Olivine", "article info", "A B C D E F"]);
     }
 
     #[test]

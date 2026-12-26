@@ -9,6 +9,21 @@ Author: [Kishan Tiwari](https://kishangeo.github.io/) (kishantiwari@iitkgp.ac.in
 **The PDF editor built for research.** Free and open source, written in Rust, for Windows,
 macOS, Linux and Android, with the same engine on the command line.
 
+![Scale bars are found in a figure and a length is measured in µm](docs/media/measure.gif)
+
+| Hover a citation, click, come back | Tables to Excel, Word or CSV |
+|---|---|
+| ![A citation shows its references and opens the list](docs/media/citations.gif) | ![The tables of a paper are found and previewed](docs/media/tables.gif) |
+
+<sub>Paper shown: Tiwari K, Ghosh S, Miyahara M, Ray D (2025) [*Progress in Earth and Planetary Science* 12:81](https://doi.org/10.1186/s40645-025-00721-7), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).</sub>
+
+## Quick start
+
+1. Download it for your system from <https://glyphbind.vercel.app> or the
+   [Releases page](https://github.com/kishangeo/glyphbind/releases/latest). There is no account.
+2. Open a paper and rest the pointer on a citation.
+3. Try **Measure → Find scale bar** on a micrograph, or **Export → Export tables**.
+
 ## Why Glyphbind
 
 Most PDF editors are made for contracts and forms. Glyphbind is made for the way researchers
@@ -58,7 +73,7 @@ made: [packaging/README.md](packaging/README.md).
 | **Forms and signatures** | Fill and create fields (text, check box, radio, list, date, image, QR barcode), number / percent / date formats, calculations and calculation order (Acrobat-compatible), XFDF; drawn signatures; certificate signatures (PKCS#7, co-signing, RFC 3161 timestamps, trust list, revocation via OCSP and CRL) |
 | **Protect** | AES-256 passwords and permissions, true redaction (text and images are removed), remove hidden content |
 | **Scan and OCR** | Scanner (WIA), straighten and clean scans, built-in OCR (PP-OCRv6, offline; Latin scripts, Greek letters, Chinese, Japanese; Russian, Hindi, Arabic and others by the bundled Tesseract) |
-| **Export** | Word (with headings, tables and figures), Excel, PowerPoint, HTML, RTF, text, images; tables to Excel/CSV; highlights and notes to Markdown/Word; figures with captions |
+| **Export** | Word (with headings, tables and figures), Excel, PowerPoint, HTML, RTF, text, images; tables to Excel, Word or CSV as printed; highlights and notes to Markdown/Word; figures with captions |
 | **Create** | From images, scanner, Office files (through Microsoft Office) and web pages (through Edge/Chrome) |
 | **Standards and print** | PDF/A-2b, PDF/X-4, PDF/E-1, embed missing fonts, CMYK conversion through ICC press profiles, grayscale, ink separations and coverage, Fast Web View (linearization) |
 | **Accessibility** | Auto-tagging (headings, paragraphs, lists, tables, figures), alt text, checks |
@@ -71,9 +86,9 @@ lists what could come next.
 
 ## Running it
 
-**Requirements:** Windows 10/11 and the Rust toolchain from <https://rustup.rs>
-(the `stable-x86_64-pc-windows-gnu` toolchain is used here; MSVC works too, but the
-.exe then has no embedded icon). Optional:
+To build it yourself you need the Rust toolchain from <https://rustup.rs>, on Windows 10/11, macOS
+or Linux. (On Windows the `stable-x86_64-pc-windows-gnu` toolchain is used here; MSVC works too,
+but the .exe then has no embedded icon.) Optional:
 
 - Tesseract for OCR of Russian, Hindi, Arabic and similar scripts: the released packages bring it;
   for your own build, `sh packaging/tesseract/build.sh windows-x64 target/release/tesseract`;
@@ -144,7 +159,8 @@ git difftool -x "glyphbind diff" -- paper.pdf
 
 The interface tests (`crates/glyphbind-app/src/ui_tests.rs`) run the real app without a
 window, feeding it mouse and keyboard events and finding buttons by their text; they never
-touch your settings. `.github/workflows/ci.yml` runs the same checks on GitHub.
+touch your settings. `.github/workflows/build.yml` builds and
+tests it on Windows, macOS and Linux on GitHub.
 `docs/build_manual.py` rebuilds `docs/USER_MANUAL.pdf` from the Markdown (needs Word).
 
 ## Where Glyphbind keeps its data
@@ -161,7 +177,7 @@ All in `%APPDATA%\Glyphbind`:
 
 ## Code layout
 
-A Cargo workspace with three crates:
+A Cargo workspace with four crates:
 
 - **`crates/glyphbind-core`**: the PDF engine, no user interface. Built on
   [lopdf](https://crates.io/crates/lopdf) (reading/writing) and
@@ -178,5 +194,6 @@ A Cargo workspace with three crates:
   `state.rs` holds the app state and tabs, `actions.rs` file actions, `ui/` the panels,
   `render_worker.rs` background rendering, `print.rs` printing, `settings.rs`, `recovery.rs`, `openwith.rs`.
 - **`crates/glyphbind-cli`**: the `glyphbind` command-line tool.
+- **`crates/glyphbind-android`**: the wrapper that makes the Android app from `glyphbind-app`.
 
 `assets/logo` holds the logo (SVG sources, PNG and .ico).

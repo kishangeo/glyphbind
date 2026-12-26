@@ -1,0 +1,15 @@
+wait 50
+rec
+wait 8
+type export tables
+wait 12
+key Enter
+wait 50
+to 545 225 16
+wait 4
+click
+wait 40
+to 247 336 14
+wait 25
+cut
+end

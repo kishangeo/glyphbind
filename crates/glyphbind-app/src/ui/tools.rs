@@ -1854,15 +1854,10 @@ fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     });
 
     section(ui, "Tables");
-    hint(ui, app, "Finds tables (aligned columns of short cells, e.g. XRD or EPMA data) on every page; one worksheet per table.");
-    ui.columns(2, |c| {
-        if wide(&mut c[0], "📊 Tables → Excel…").clicked() {
-            export_tables(ctx, app, false);
-        }
-        if wide(&mut c[1], "Tables → CSV…").on_hover_text("All tables in one CSV file, each under a heading line").clicked() {
-            export_tables(ctx, app, true);
-        }
-    });
+    hint(ui, app, "The tables of the paper as they are printed: caption, merged heads, small letters, lines and notes. You can name the pages when one is not found.");
+    if wide(ui, "📊 Export tables…").on_hover_text("Finds the tables, shows them, and saves the ones you choose to Excel, Word or CSV").clicked() {
+        super::tables::open(ctx, app);
+    }
 
     section(ui, "Figures");
     hint(ui, app, "Each figure (found from its \"Fig. N\" caption) as a picture, plus a Markdown file with all captions.");
@@ -1947,45 +1942,6 @@ fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     super::more::export(ui, app);
     super::more::tables(ui, app);
     super::more::plugin_exports(ui, app);
-}
-
-fn export_tables(ctx: &Context, app: &mut GlyphbindApp, csv: bool) {
-    let Some(s) = &app.session else { return };
-    let ext = if csv { "csv" } else { "xlsx" };
-    let Some(path) = crate::dialog::FileDialog::new().add_filter(ext.to_uppercase(), &[ext]).set_file_name(format!("{}_tables.{ext}", actions::stem(app))).save_file() else {
-        return;
-    };
-    let doc = s.document.clone();
-    app.spawn_job(ctx, "Finding tables", move || {
-        let mut sheets: Vec<(String, Vec<Vec<String>>)> = Vec::new();
-        for p in 1..=doc.get_pages().len() as u32 {
-            for t in glyphbind_core::accessibility::extract_tables(&doc, p) {
-                sheets.push((format!("Table {} (p. {p})", sheets.len() + 1), t));
-            }
-        }
-        if sheets.is_empty() {
-            return JobResult::Status("No tables found (scanned pages need OCR first).".into());
-        }
-        let bytes = if csv {
-            let cell = |c: &str| if c.contains([',', '"', '\n']) { format!("\"{}\"", c.replace('"', "\"\"")) } else { c.to_string() };
-            let mut out = String::new();
-            for (name, rows) in &sheets {
-                out.push_str(&format!("{name}\n"));
-                for r in rows {
-                    out.push_str(&r.iter().map(|c| cell(c)).collect::<Vec<_>>().join(","));
-                    out.push('\n');
-                }
-                out.push('\n');
-            }
-            Ok(out.into_bytes())
-        } else {
-            glyphbind_core::office::xlsx_from_sheets(&sheets).map_err(|e| e.to_string())
-        };
-        JobResult::Status(match bytes.and_then(|b| std::fs::write(&path, b).map_err(|e| e.to_string())) {
-            Ok(()) => format!("Exported {} table(s) to {}", sheets.len(), path.display()),
-            Err(e) => format!("⚠ {e}"),
-        })
-    });
 }
 
 fn export_figures(ctx: &Context, app: &mut GlyphbindApp) {

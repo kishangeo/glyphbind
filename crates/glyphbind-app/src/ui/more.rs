@@ -477,7 +477,7 @@ pub fn tables(ui: &mut Ui, app: &mut GlyphbindApp) {
         for (label, latex) in [("Copy as Markdown", false), ("Copy as LaTeX (booktabs)", true)] {
             if crate::ui::small(ui, label).clicked() {
                 if let Some(d) = doc(app) {
-                    let t = glyphbind_core::accessibility::extract_tables(&d, app.selected_page);
+                    let t: Vec<_> = glyphbind_core::tables::find_tables(&d, &[app.selected_page], false).iter().map(|t| t.grid()).collect();
                     if t.is_empty() {
                         app.status_message = "No table found on this page".into();
                     } else {

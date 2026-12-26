@@ -294,3 +294,14 @@ dialog#viewer { overscroll-behavior: contain; }
 @media (max-width: 540px) { .news { grid-template-columns: 1fr; } }
 @media (max-width: 900px) { .spot { grid-template-columns: 1fr; gap: 24px; } .spot-flip .spot-text { order: 0; } }
 @media (max-width: 480px) { .stats { grid-template-columns: 1fr 1fr; } .spot-demo { padding: 18px; } }
+
+/* Films of the app: one large, two beside it. */
+.clips { margin-top: 28px; display: grid; grid-template-columns: 2fr 1fr; gap: 28px 32px; align-items: start; }
+.clip { margin: 0; }
+.clip-big { grid-row: span 2; }
+.clip video { display: block; width: 100%; height: auto; aspect-ratio: 1100 / 720; border: 1px solid var(--line); border-radius: var(--radius); background: var(--line); }
+.clip video:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.clip h3 { margin: 14px 0 4px; }
+.clip p, .credit { margin: 0; color: var(--muted); }
+.credit { margin-top: 24px; font-size: 0.88rem; }
+@media (max-width: 900px) { .clips { grid-template-columns: 1fr; } .clip-big { grid-row: auto; } }

@@ -147,6 +147,17 @@ SHA256SUMS.txt), run `winget validate --manifest <folder>`, and submit the folde
 https://github.com/microsoft/winget-pkgs as a pull request. Once merged:
 `winget install KishanTiwari.Glyphbind`.
 
+## Scoop (Windows)
+
+`scoop/glyphbind.json` installs the portable zip. Put it in a repository `kishangeo/scoop-bucket`
+(folder `bucket/`); then `scoop bucket add kishangeo https://github.com/kishangeo/scoop-bucket` and
+`scoop install glyphbind`. For a new release, change `version`, the two addresses and `hash`.
+
+## Films for the README and the website
+
+`docs/media/*.txt` are the scripts of the three films. A build with `--features demo` plays one and
+saves its frames; `film.py` makes the GIF, the MP4 and the still picture from them.
+
 ## Homebrew (macOS)
 
 `homebrew/glyphbind.rb` is a cask. Put it in a tap repository

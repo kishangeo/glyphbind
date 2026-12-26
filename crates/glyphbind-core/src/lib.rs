@@ -67,6 +67,7 @@ pub mod spell;
 pub mod stamp;
 pub mod standards;
 pub mod synctex;
+pub mod tables;
 pub mod text;
 pub mod winstore;
 pub mod xps;

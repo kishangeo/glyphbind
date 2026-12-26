@@ -284,6 +284,15 @@ fn thumbnail_menu_copies_and_pastes_a_page() {
 }
 
 #[test]
+fn page_strip_opens_at_the_first_page() {
+    let mut h = Harness::new();
+    h.open_paper("t.pdf", &["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"]);
+    h.settle();
+    let (page, from, height) = h.ctx.data(|d| d.get_temp::<(u32, f32, f32)>(egui::Id::unique("thumb_follow"))).expect("the page strip is shown");
+    assert!(page == 1 && from == 0.0 && height > 0.0, "page {page}, from {from}, height {height}");
+}
+
+#[test]
 fn digitizer_turns_clicks_into_values() {
     let mut h = Harness::new();
     h.open_paper("d.pdf", &["Plot"]);
@@ -2712,4 +2721,36 @@ fn saving_does_not_reload_the_file() {
     poll(&mut h);
     assert!(!h.app.status_message.contains("Reloaded"), "{}", h.app.status_message);
     assert_eq!(h.app.undo.len(), undo, "the undo steps are kept");
+}
+
+/// Export tables: finds the tables by itself, shows them, and reads the pages the user names.
+#[test]
+fn export_tables_finds_shows_and_rereads() {
+    let mut h = Harness::new();
+    h.open_paper("tables.pdf", &["Table 1. Olivine in the vein", "Oxide          Core          Rim", "SiO2          38.21          39.14", "FeO          21.75          18.32", "MgO          39.94          42.51"]);
+    h.settle();
+    let ctx = h.ctx.clone();
+    crate::ui::commands::run(&ctx, &mut h.app, "export_tables");
+    h.settle();
+    h.frames(3);
+    assert!(h.find_text("1 table(s) found", None).is_some(), "{:?}", h.texts());
+    assert!(h.find_text("p. 1   Table 1. Olivine in the vein", None).is_some());
+    assert!(h.find_text("1 selected", None).is_some());
+    h.click_text("Select none", None);
+    h.frames(2);
+    assert!(h.find_text("0 selected", None).is_some());
+    // Named pages are read again, and take the place of what was found there.
+    let field = h.find_text("3, 5-7", None).expect("the page field").center();
+    h.click(field);
+    h.frame_with(vec![Event::Text("1".into())], Modifiers::NONE);
+    h.click_text("Find there", None);
+    h.settle();
+    h.frames(3);
+    assert!(h.find_text("1 table(s) found", None).is_some() && h.find_text("1 selected", None).is_some(), "{:?}", h.texts());
+    // Pages the paper does not have.
+    h.click(field);
+    h.frame_with(vec![Event::Text("99".into())], Modifiers::NONE);
+    h.click_text("Find there", None);
+    h.frames(3);
+    assert!(h.app.status_message.starts_with('⚠'), "{}", h.app.status_message);
 }
