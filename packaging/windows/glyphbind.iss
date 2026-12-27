@@ -4,11 +4,12 @@
 ;
 ;   iscc /DAppVersion=0.1.0 /DArch=x64 /DSourceDir=..\..\dist\stage-x64 packaging\windows\glyphbind.iss
 ;
-; SourceDir holds glyphbind-app.exe, glyphbind.exe, tesseract\ (packaging/tesseract), the manual PDF and LICENSE-Inter.txt.
+; SourceDir holds glyphbind-app.exe, glyphbind.exe, tesseract\ (packaging/tesseract), office\
+; (packaging/office/build.ps1: the Office add-in and the LibreOffice extension), the manual PDF and LICENSE-Inter.txt.
 ; Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 #ifndef AppVersion
-  #define AppVersion "0.5.1"
+  #define AppVersion "0.6.0"
 #endif
 #ifndef Arch
   #define Arch "x64"
@@ -50,17 +51,23 @@ SolidCompression=yes
 WizardStyle=modern
 ChangesAssociations=yes
 ChangesEnvironment=yes
+; Word, Excel and PowerPoint hold the add-in open: they are never closed for an update (below).
+CloseApplicationsFilter=*.exe
 MinVersion=10.0.17763
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "openwith"; Description: "Add Glyphbind to ""Open with"" for PDF files"; GroupDescription: "Files:"
+Name: "officetab"; Description: "Add the Glyphbind tab to Word, Excel and PowerPoint"; GroupDescription: "Office and printing:"
+Name: "printer"; Description: "Add the ""Glyphbind PDF"" printer (Windows asks for an administrator's consent)"; GroupDescription: "Office and printing:"
 Name: "path"; Description: "Add the glyphbind command-line tool to PATH"; GroupDescription: "Command line:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\glyphbind-app.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\glyphbind.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\tesseract\*"; DestDir: "{app}\tesseract"; Flags: ignoreversion recursesubdirs
+Source: "{#SourceDir}\office\GlyphbindOffice.dll"; DestDir: "{app}\office"; Flags: ignoreversion; BeforeInstall: SetAsideAddin
+Source: "{#SourceDir}\office\Glyphbind.oxt"; DestDir: "{app}\office"; Flags: ignoreversion
 Source: "{#SourceDir}\*.pdf"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\LICENSE-Inter.txt"; DestDir: "{app}\licences"; Flags: ignoreversion
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
@@ -95,9 +102,34 @@ Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; Value
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsPath(True); Tasks: path
 
 [Run]
+Filename: "{app}\glyphbind.exe"; Parameters: "office-addin"; Flags: runhidden runasoriginaluser; Tasks: officetab
+; Not in a silent installation (winget, an update), where nobody expects Windows' question.
+Filename: "{app}\glyphbind.exe"; Parameters: "printer"; Flags: runhidden skipifsilent; Tasks: printer
 Filename: "{app}\glyphbind-app.exe"; Description: "{cm:LaunchProgram,Glyphbind}"; Flags: nowait postinstall skipifsilent
 
+[UninstallRun]
+Filename: "{app}\glyphbind.exe"; Parameters: "office-addin --remove"; Flags: runhidden; RunOnceId: "OfficeTab"
+Filename: "{app}\glyphbind.exe"; Parameters: "printer --remove"; Flags: runhidden; RunOnceId: "Printer"
+
+[UninstallDelete]
+Type: files; Name: "{app}\office\GlyphbindOffice.old*"
+
 [Code]
+{ An add-in in use cannot be overwritten, but it can be renamed: Office takes the new one at its
+  next start. }
+procedure SetAsideAddin;
+var
+  Dll, Aside: string;
+  N: Integer;
+begin
+  Dll := ExpandConstant('{app}\office\GlyphbindOffice.dll');
+  for N := 1 to 9 do begin
+    Aside := ExpandConstant('{app}\office\GlyphbindOffice.old') + IntToStr(N);
+    DeleteFile(Aside);
+    if FileExists(Dll) and not FileExists(Aside) then RenameFile(Dll, Aside);
+  end;
+end;
+
 function NeedsPath(Machine: Boolean): Boolean;
 var
   Old: string;

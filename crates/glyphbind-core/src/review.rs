@@ -46,7 +46,13 @@ fn nums(doc: &Document, o: Option<&Object>) -> Vec<f64> {
     }
 }
 
-/// Every comment (not links, widgets or pop-ups), with the text under text markups.
+/// The comments as lines of page, author, words marked and comment, parted by tabs: read by the
+/// Word add-in (packaging/office), which puts each on the same words.
+pub fn comments_tsv(doc: &Document) -> String {
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    comments(doc).iter().filter(|c| !(c.contents.trim().is_empty() && c.marked_text.trim().is_empty())).map(|c| format!("{}\t{}\t{}\t{}\n", c.page, flat(&c.author), flat(&c.marked_text), flat(&c.contents))).collect()
+}
+
 /// The words under a highlight, underline or strike-out (its /QuadPoints).
 pub fn marked_text(glyphs: &[crate::text::Glyph], quads: &[f64]) -> String {
     quads

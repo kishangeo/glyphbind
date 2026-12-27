@@ -40,7 +40,7 @@ pub fn delete_pages(doc: &mut Document, page_numbers: &[u32]) -> Result<()> {
             "Cannot delete all pages from a PDF document".into(),
         ));
     }
-    doc.delete_pages(&unique);
+    crate::carry::drop_pages(doc, &unique)?;
     doc.prune_objects();
     Ok(())
 }
@@ -92,7 +92,7 @@ pub fn extract_pages(doc: &Document, page_numbers: &[u32]) -> Result<Document> {
     let mut cloned = doc.clone();
     let to_delete: Vec<u32> = (1..=total).filter(|p| !page_numbers.contains(p)).collect();
     if !to_delete.is_empty() {
-        cloned.delete_pages(&to_delete);
+        crate::carry::drop_pages(&mut cloned, &to_delete)?;
         cloned.prune_objects();
         // Close the gaps left by removed objects, so the file's object count is right.
         cloned.renumber_objects();
@@ -200,11 +200,26 @@ fn flattened_page(doc: &Document, page_id: ObjectId) -> Result<Dictionary> {
 }
 
 /// Replaces the page tree with one flat /Pages node listing `order`. Pages not in
-/// `order`, and the old tree nodes, become unreferenced and are pruned.
+/// `order`, and the old tree nodes, become unreferenced and are pruned. Page labels go with
+/// their pages; a new page after 60 is 60a.
 pub(crate) fn rebuild_page_tree(doc: &mut Document, order: &[ObjectId]) -> Result<()> {
     if order.is_empty() {
         return Err(GlyphbindError::InvalidArgument("A PDF needs at least one page".into()));
     }
+    let labels = crate::carry::numbers(doc).map(|l| {
+        let old: std::collections::HashMap<ObjectId, usize> = page_ids(doc).into_iter().enumerate().map(|(i, id)| (id, i)).collect();
+        let mut at = 0;
+        order
+            .iter()
+            .map(|id| match old.get(id) {
+                Some(i) => {
+                    at = i + 1;
+                    l[*i].clone()
+                }
+                None => crate::carry::between(doc, at),
+            })
+            .collect::<Vec<_>>()
+    });
     let dicts = order
         .iter()
         .map(|id| flattened_page(doc, *id))
@@ -223,6 +238,9 @@ pub(crate) fn rebuild_page_tree(doc: &mut Document, order: &[ObjectId]) -> Resul
         ])),
     );
     doc.catalog_mut()?.set("Pages", pages_id);
+    if let Some(l) = labels {
+        crate::carry::set_numbers(doc, &l)?;
+    }
     doc.prune_objects();
     Ok(())
 }
@@ -300,21 +318,36 @@ pub fn insert_blank_page(doc: &mut Document, after: u32, width: f64, height: f64
 }
 
 /// Inserts every page of `other` after page `after` (0 = at the start).
-/// `other`'s catalog-level data (outlines, forms, names) is not carried over.
-/// Returns the number of pages inserted.
-pub fn insert_document(doc: &mut Document, mut other: Document, after: u32) -> Result<usize> {
+/// Their links, form fields, layers and page labels come along; `other`'s bookmarks and
+/// attachments do not. Returns the number of pages inserted.
+pub fn insert_document(doc: &mut Document, other: Document, after: u32) -> Result<usize> {
+    insert(doc, other, after, None)
+}
+
+fn insert(doc: &mut Document, mut other: Document, after: u32, bookmarks: Option<&str>) -> Result<usize> {
     let mut order = page_ids(doc);
     if after as usize > order.len() {
         return Err(GlyphbindError::InvalidPage { page: after, total: order.len() as u32 });
     }
+    crate::outline::free_names(&mut other, doc);
     other.renumber_objects_with(doc.max_id + 1);
+    let marks = other.catalog().ok().and_then(|c| c.get(b"Outlines").ok()).and_then(|o| crate::inspect::deref(&other, o).as_dict().ok()).cloned().unwrap_or_default();
+    let labels = match (crate::carry::numbers(doc), crate::carry::numbers(&other)) {
+        (None, None) => None,
+        (a, b) => {
+            let mut l = a.unwrap_or_else(|| crate::carry::counted(order.len()));
+            l.splice(after as usize..after as usize, b.unwrap_or_else(|| crate::carry::counted(other.get_pages().len())));
+            Some(l)
+        }
+    };
+    let bag = crate::carry::pack(&mut other, doc, bookmarks.is_some());
     let mut incoming = Vec::new();
     for page_id in page_ids(&other) {
         incoming.push((page_id, flattened_page(&other, page_id)?));
     }
     for (id, object) in std::mem::take(&mut other.objects) {
         match object.type_name().unwrap_or(b"") {
-            b"Catalog" | b"Pages" | b"Page" | b"Outlines" | b"Outline" => {}
+            b"Catalog" | b"Pages" | b"Page" => {} // (what nothing refers to is pruned below)
             _ => {
                 doc.objects.insert(id, object);
             }
@@ -322,12 +355,23 @@ pub fn insert_document(doc: &mut Document, mut other: Document, after: u32) -> R
     }
     let count = incoming.len();
     let new_ids: Vec<ObjectId> = incoming.iter().map(|(id, _)| *id).collect();
+    let first_page = new_ids.first().copied();
     for (id, dict) in incoming {
         doc.objects.insert(id, Object::Dictionary(dict));
     }
     doc.max_id = doc.max_id.max(other.max_id);
     order.splice(after as usize..after as usize, new_ids);
+    if let (Some(name), Some(page)) = (bookmarks, first_page) {
+        crate::outline::append_bookmarks(doc, &marks, name, page)?;
+        crate::carry::add_files(doc, &bag)?;
+        crate::carry::add_tags(doc, &bag)?;
+    }
+    crate::carry::add_fields(doc, &bag)?;
     rebuild_page_tree(doc, &order)?;
+    crate::carry::add_layers(doc, &bag)?;
+    if let Some(l) = labels {
+        crate::carry::set_numbers(doc, &l)?;
+    }
     Ok(count)
 }
 
@@ -337,10 +381,13 @@ pub fn replace_pages(doc: &mut Document, start: u32, end: u32, other: Document) 
     if start == 0 || end < start || end > total {
         return Err(GlyphbindError::InvalidArgument(format!("Invalid page range {start}-{end}")));
     }
+    let labels = crate::carry::numbers(doc);
     let n = insert_document(doc, other, end)?;
-    let old: Vec<u32> = (start..=end).collect();
-    doc.delete_pages(&old);
-    doc.prune_objects();
+    delete_pages(doc, &(start..=end).collect::<Vec<u32>>())?;
+    // As many as before: they stand for the old ones, also in number.
+    if let Some(l) = labels.filter(|_| n as u32 == end - start + 1) {
+        crate::carry::set_numbers(doc, &l)?;
+    }
     Ok(n)
 }
 
@@ -348,16 +395,29 @@ pub fn replace_pages(doc: &mut Document, start: u32, end: u32, other: Document) 
 ///
 /// Every page is re-parented under one flat /Pages root, so attributes it used to
 /// inherit from its original tree are copied onto the page first. The first
-/// input's catalog (bookmarks, forms, names) is kept; later inputs contribute pages.
+/// input's catalog (forms, names) is kept; every input keeps its links, page labels and
+/// bookmarks, the latter under one with the file's name.
 pub fn merge_documents<P: AsRef<Path>>(inputs: &[P]) -> Result<Document> {
+    let names: Vec<String> = inputs.iter().map(|p| p.as_ref().file_stem().unwrap_or_default().to_string_lossy().into_owned()).collect();
+    merge_named(inputs, &names)
+}
+
+/// As [`merge_documents`], with the name of each file's bookmark.
+pub(crate) fn merge_named<P: AsRef<Path>>(inputs: &[P], names: &[String]) -> Result<Document> {
+    use crate::outline::append_bookmarks;
     if inputs.len() < 2 {
         return Err(GlyphbindError::InsufficientInputs { min: 2 });
     }
     let mut merged = Document::load(inputs[0].as_ref())?;
-    for path in &inputs[1..] {
+    let outlines = |d: &Document| d.catalog().ok().and_then(|c| c.get(b"Outlines").ok()).and_then(|o| crate::inspect::deref(d, o).as_dict().ok()).cloned().unwrap_or_default();
+    if let (own, Some(page)) = (outlines(&merged), page_ids(&merged).first().copied()) {
+        merged.catalog_mut()?.remove(b"Outlines");
+        append_bookmarks(&mut merged, &own, &names[0], page)?;
+    }
+    for (path, name) in inputs[1..].iter().zip(&names[1..]) {
         let other = Document::load(path.as_ref())?;
         let at = merged.get_pages().len() as u32;
-        insert_document(&mut merged, other, at)?;
+        insert(&mut merged, other, at, Some(name))?;
     }
     merged.renumber_objects();
     merged.compress();
@@ -620,6 +680,9 @@ mod split_tests {
         for p in 1..6 {
             insert_blank_page(&mut doc, p, 200.0, 200.0).unwrap();
         }
+        for id in page_ids(&doc) {
+            doc.get_dictionary_mut(id).unwrap().set("Note", Object::string_literal("x".repeat(2000)));
+        }
         // Six pages; chapters at pages 2 and 5.
         crate::outline::add_bookmark(&mut doc, "Chapter 1: Shock", 2).unwrap();
         crate::outline::add_bookmark(&mut doc, "Chapter 2: Raman/XRD", 5).unwrap();
@@ -630,7 +693,7 @@ mod split_tests {
         // A limit of about two pages gives three files of two pages.
         let mut one = Vec::new();
         extract_pages(&doc, &[1]).unwrap().save_to(&mut one).unwrap();
-        let parts = split_by(&doc, SplitBy::Size(one.len() as u64 * 2 + 10)).unwrap();
+        let parts = split_by(&doc, SplitBy::Size(one.len() as u64 * 2 + 500)).unwrap();
         assert_eq!(parts.iter().map(|(_, d)| d.get_pages().len()).collect::<Vec<_>>(), [2, 2, 2]);
         assert_eq!(split_by(&doc, SplitBy::Pages(4)).unwrap().len(), 2);
     }

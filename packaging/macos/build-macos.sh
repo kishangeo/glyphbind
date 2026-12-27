@@ -34,6 +34,7 @@ sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.pl
 cp packaging/macos/glyphbind.icns "$APP/Contents/Resources/glyphbind.icns"
 cp docs/*.pdf "$APP/Contents/Resources/" 2>/dev/null || true
 cp assets/fonts/LICENSE-Inter.txt "$APP/Contents/Resources/"
+python3 packaging/libreoffice/build.py "$APP/Contents/Resources"
 
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
   codesign --force --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP/Contents/Resources/bin/glyphbind" "$APP/Contents/Helpers/tesseract"

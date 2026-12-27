@@ -317,6 +317,10 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
         app.zoom = 1.0;
     }
 
+    if ctx.input(|i| i.key_pressed(Key::F3)) {
+        app.step_hit(ctx.input(|i| i.modifiers.shift));
+    }
+
     // Page navigation and Organize keys, only when no text field has focus.
     if ctx.memory(|m| m.focused().is_some()) {
         return;
@@ -375,14 +379,9 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
             app.show_left = true;
             app.focus_search = true;
         }
-        // n / N: the next / previous page with a search hit.
+        // n / N: the next / previous search hit.
         if nn || shift_n {
-            let mut pages: Vec<u32> = app.search_hits.iter().map(|h| h.page).collect();
-            pages.dedup();
-            let next = if nn { pages.iter().find(|p| **p > target).or(pages.first()) } else { pages.iter().rev().find(|p| **p < target).or(pages.last()) };
-            if let Some(p) = next {
-                target = *p;
-            }
+            app.step_hit(shift_n);
         }
     }
     // Scrolling views: Page Up / Down move by a screen, less a little to find the line again,
@@ -554,14 +553,14 @@ fn status_details(ui: &mut Ui, app: &mut GlyphbindApp) {
         for (i, e) in trail.iter().enumerate().rev() {
             let name: String = if e.title.chars().count() > 28 { format!("{}…", e.title.chars().take(27).collect::<String>()) } else { e.title.clone() };
             if ui.add(egui::Label::new(RichText::new(name).small().color(muted)).sense(egui::Sense::click())).on_hover_text(format!("{} (page {})", e.title, e.page.unwrap_or(1))).clicked() {
-                go = e.page;
+                go = e.page.map(|p| (p, e.top));
             }
             if i > 0 {
                 ui.label(RichText::new("›").small().color(muted));
             }
         }
-        if let Some(p) = go {
-            app.select_page(p);
+        if let Some((p, top)) = go {
+            app.show_spot(p, top);
         }
     }
 }

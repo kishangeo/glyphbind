@@ -306,6 +306,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                     ("Ctrl+P", "Print"),
                     ("Ctrl+Z / Ctrl+Y", "Undo / Redo"),
                     ("Ctrl+F", "Find"),
+                    ("F3 / Shift+F3", "Next / previous match"),
                     ("Ctrl++ / Ctrl+-", "Zoom in / out"),
                     ("Ctrl+wheel", "Zoom"),
                     ("Ctrl+0 / Ctrl+1", "Fit page / Actual size"),

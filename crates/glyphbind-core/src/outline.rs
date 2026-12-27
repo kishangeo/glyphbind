@@ -15,6 +15,8 @@ pub struct BookmarkEntry {
     pub level: usize,
     /// Target page, if the destination points into this document.
     pub page: Option<u32>,
+    /// The height on that page (PDF points), where the destination says one.
+    pub top: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +115,171 @@ fn dest_page(doc: &Document, dest: &Object, pages: &HashMap<ObjectId, u32>, name
             })
         }
         _ => None,
+    }
+}
+
+/// Before `other`'s pages go into `doc`: every link and bookmark that names its place by a name
+/// kept in `other`'s catalog gets the place itself, since the names stay behind (and two papers
+/// of one publisher use the same ones). A name that leads nowhere is emptied, or it would lead
+/// to `doc`'s place of that name; pages copied within one file keep it, where it still works.
+pub(crate) fn free_names(other: &mut Document, doc: &Document) {
+    let same_file = same_file(other, doc);
+    let pages: HashMap<ObjectId, u32> = other.get_pages().into_iter().map(|(n, id)| (id, n)).collect();
+    let mut places: HashMap<Vec<u8>, Object> = HashMap::new();
+    let mut all = catalog_names(other, b"Dests");
+    if let Some(d) = other.catalog().ok().and_then(|c| c.get(b"Dests").ok()).and_then(|o| deref(other, o).as_dict().ok()) {
+        all.splice(0..0, d.iter().map(|(k, v)| (k.clone(), v.clone()))); // these win, as in a lookup
+    }
+    for (k, v) in all {
+        let v = match deref(other, &v) {
+            Object::Dictionary(d) => d.get(b"D").map(|o| deref(other, o).clone()).unwrap_or(Object::Null),
+            o => o.clone(),
+        };
+        if v.as_array().ok().and_then(|a| a.first()?.as_reference().ok()).is_some_and(|p| pages.contains_key(&p)) {
+            places.entry(k).or_insert(v);
+        }
+    }
+    // Names kept as objects of their own ("/Dest 12 0 R").
+    let texts: HashMap<ObjectId, Vec<u8>> = other.objects.iter().filter_map(|(id, o)| name_of(o).map(|n| (*id, n))).collect();
+    fn name_of(o: &Object) -> Option<Vec<u8>> {
+        match o {
+            Object::Name(n) | Object::String(n, _) => Some(n.clone()),
+            _ => None,
+        }
+    }
+    for o in other.objects.values_mut() {
+        each_object(o, &mut |o| {
+            let Object::Dictionary(d) = o else { return };
+            let goto = d.get(b"S").and_then(Object::as_name).ok() == Some(b"GoTo");
+            for key in [b"Dest".as_slice(), b"D"] {
+                if key == b"D" && !goto {
+                    continue;
+                }
+                let Ok(v) = d.get_mut(key) else { continue };
+                let name = match &*v {
+                    Object::Reference(r) => texts.get(r).cloned(),
+                    v => name_of(v),
+                };
+                let Some(name) = name else { continue };
+                match places.get(&name) {
+                    Some(p) => *v = p.clone(),
+                    None if !same_file => *v = Object::Null,
+                    None => {}
+                }
+            }
+        });
+    }
+}
+
+/// Whether both are (parts of) one file, by the identifier every PDF should carry.
+pub(crate) fn same_file(a: &Document, b: &Document) -> bool {
+    let id = |d: &Document| d.trailer.get(b"ID").ok().and_then(|o| deref(d, o).as_array().ok()?.first()?.as_str().ok().map(<[u8]>::to_vec));
+    id(a).is_some_and(|i| Some(i) == id(b))
+}
+
+/// Calls `f` for an object and everything inside it.
+pub(crate) fn each_object(o: &mut Object, f: &mut dyn FnMut(&mut Object)) {
+    f(o);
+    match o {
+        Object::Array(a) => a.iter_mut().for_each(|o| each_object(o, f)),
+        Object::Dictionary(d) => d.iter_mut().for_each(|(_, o)| each_object(o, f)),
+        Object::Stream(s) => s.dict.iter_mut().for_each(|(_, o)| each_object(o, f)),
+        _ => {}
+    }
+}
+
+/// Puts the bookmarks of a file whose objects are already in `doc` after `doc`'s own.
+/// `root` is that file's /Outlines dictionary. As in Acrobat they stand under one bookmark with
+/// the file's `name`, which opens its first page; a file whose bookmarks already have one at
+/// the top (journals put the paper's title there) keeps that.
+pub(crate) fn append_bookmarks(doc: &mut Document, root: &Dictionary, name: &str, page: ObjectId) -> Result<()> {
+    let mut root = root.clone();
+    let mut first = root.get(b"First").and_then(Object::as_reference).ok().filter(|f| doc.get_dictionary(*f).is_ok());
+    if first.is_none_or(|f| doc.get_dictionary(f).is_ok_and(|d| d.has(b"Next"))) {
+        let mut item = lopdf::dictionary! { "Title" => encode_text_string(name), "Dest" => vec![page.into(), Object::Name(b"Fit".to_vec())] };
+        let mut kids = HashSet::new();
+        let own = doc.new_object_id();
+        while let Some(id) = first.filter(|id| kids.insert(*id)) {
+            let Ok(d) = doc.get_dictionary_mut(id) else { break };
+            d.set("Parent", own);
+            first = d.get(b"Next").and_then(Object::as_reference).ok();
+        }
+        let shown = root.get(b"Count").and_then(Object::as_i64).unwrap_or(0).abs().max(kids.len() as i64);
+        if let Some(f) = root.get(b"First").ok().filter(|_| !kids.is_empty()) {
+            item.set("First", f.clone());
+            item.set("Last", root.get(b"Last").cloned().unwrap_or(f.clone()));
+            item.set("Count", shown);
+        }
+        doc.objects.insert(own, Object::Dictionary(item));
+        root = lopdf::dictionary! { "First" => own, "Count" => shown + 1 };
+        first = Some(own);
+    }
+    let Some(first) = first else { return Ok(()) };
+    let own = match doc.catalog()?.get(b"Outlines") {
+        Ok(Object::Reference(id)) if doc.get_dictionary(*id).is_ok() => *id,
+        _ => {
+            let id = doc.add_object(lopdf::dictionary! { "Type" => "Outlines" });
+            doc.catalog_mut()?.set("Outlines", id);
+            id
+        }
+    };
+    let (mut at, mut last, mut top) = (Some(first), first, HashSet::new());
+    while let Some(id) = at.filter(|id| top.insert(*id)) {
+        let Ok(d) = doc.get_dictionary_mut(id) else { break };
+        d.set("Parent", own);
+        at = d.get(b"Next").and_then(Object::as_reference).ok();
+        last = id;
+    }
+    let end = doc.get_dictionary(own)?.get(b"Last").and_then(Object::as_reference).ok();
+    if let Some(end) = end {
+        doc.get_dictionary_mut(end)?.set("Next", first);
+        doc.get_dictionary_mut(first)?.set("Prev", end);
+    }
+    let shown = root.get(b"Count").and_then(Object::as_i64).unwrap_or(0).abs().max(top.len() as i64);
+    let o = doc.get_dictionary_mut(own)?;
+    if end.is_none() {
+        o.set("First", first);
+    }
+    o.set("Last", last);
+    let count = o.get(b"Count").and_then(Object::as_i64).unwrap_or(0).abs();
+    o.set("Count", count + shown);
+    Ok(())
+}
+
+/// Pages were scaled onto new paper: moves the places that links, bookmarks and names give on
+/// them. `maps` is, for each page, the matrix from its old coordinates to the new.
+pub(crate) fn move_places(doc: &mut Document, maps: &HashMap<ObjectId, [f64; 6]>) {
+    for o in doc.objects.values_mut() {
+        each_object(o, &mut |o| {
+            // [page /XYZ …]: nothing else in a PDF looks like this.
+            let Object::Array(a) = o else { return };
+            let Some(m) = a.first().and_then(|p| p.as_reference().ok()).and_then(|p| maps.get(&p)) else { return };
+            let Some(kind) = a.get(1).and_then(|k| k.as_name().ok()).map(<[u8]>::to_vec) else { return };
+            let n = |i: usize| a.get(i).and_then(|v| v.as_float().ok()).map(f64::from);
+            let at = |x: f64, y: f64| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+            let real = |v: f64| Object::Real(v as f32);
+            let upright = m[1].abs() + m[2].abs() < 1e-9;
+            let new = match (kind.as_slice(), n(2), n(3)) {
+                (b"XYZ", x, y) if upright || (x.is_some() && y.is_some()) => {
+                    let p = at(x.unwrap_or(0.0), y.unwrap_or(0.0));
+                    let z = a.get(4).cloned().unwrap_or(Object::Null);
+                    vec![x.map_or(Object::Null, |_| real(p.0)), y.map_or(Object::Null, |_| real(p.1)), z]
+                }
+                (b"FitH" | b"FitBH", Some(y), _) if upright => vec![real(at(0.0, y).1)],
+                (b"FitV" | b"FitBV", Some(x), _) if upright => vec![real(at(x, 0.0).0)],
+                (b"FitR", Some(x), Some(y)) => {
+                    let (p, q) = (at(x, y), at(n(4).unwrap_or(x), n(5).unwrap_or(y)));
+                    vec![real(p.0.min(q.0)), real(p.1.min(q.1)), real(p.0.max(q.0)), real(p.1.max(q.1))]
+                }
+                (b"XYZ" | b"FitH" | b"FitBH" | b"FitV" | b"FitBV", ..) => {
+                    a[1] = Object::Name(b"Fit".to_vec());
+                    vec![]
+                }
+                _ => return,
+            };
+            a.truncate(2);
+            a.extend(new);
+        });
     }
 }
 
@@ -227,17 +394,13 @@ pub fn list_bookmarks(doc: &Document) -> Vec<BookmarkEntry> {
             Ok(Object::String(s, _)) => decode_text_string(s),
             _ => String::new(),
         };
-        let page = d
-            .get(b"Dest")
-            .ok()
-            .and_then(|dest| dest_page(doc, dest, &pages, &names, true))
-            .or_else(|| {
-                let action = deref(doc, d.get(b"A").ok()?).as_dict().ok()?;
-                (action.get(b"S").ok()?.as_name().ok()? == b"GoTo")
-                    .then(|| dest_page(doc, action.get(b"D").ok()?, &pages, &names, true))
-                    .flatten()
-            });
-        out.push(BookmarkEntry { title, level, page });
+        let action = || {
+            let action = deref(doc, d.get(b"A").ok()?).as_dict().ok()?;
+            (action.get(b"S").ok()?.as_name().ok()? == b"GoTo").then(|| action.get(b"D").ok()).flatten()
+        };
+        let found = |dest: &Object| dest_page(doc, dest, &pages, &names, true).map(|p| (p, dest_top(doc, dest, &names)));
+        let to = d.get(b"Dest").ok().and_then(found).or_else(|| action().and_then(found));
+        out.push(BookmarkEntry { title, level, page: to.map(|t| t.0), top: to.and_then(|t| t.1) });
         // Visit children before siblings.
         stack.push((d.get(b"Next").and_then(Object::as_reference).ok(), level));
         stack.push((d.get(b"First").and_then(Object::as_reference).ok(), level + 1));
@@ -321,7 +484,7 @@ pub fn attachment_data(doc: &Document, name: &str) -> Result<Vec<u8>> {
 }
 
 /// Rewrites /EmbeddedFiles as one flat, sorted name tree.
-fn write_embedded(doc: &mut Document, mut entries: Vec<(Vec<u8>, Object)>) -> Result<()> {
+pub(crate) fn write_embedded(doc: &mut Document, mut entries: Vec<(Vec<u8>, Object)>) -> Result<()> {
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     let flat: Vec<Object> = entries
         .into_iter()
@@ -614,6 +777,91 @@ fn internal_dest(doc: &Document, d: &Dictionary) -> Option<Object> {
     (a.get(b"S").ok()?.as_name().ok()? == b"GoTo").then(|| a.get(b"D").ok().cloned()).flatten()
 }
 
+/// Where a link on a page leads.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LinkTo {
+    /// A web or mail address, complete with its scheme: safe to hand to the browser.
+    Web(String),
+    /// A page of this file, and the height on it (PDF points) where the link says one.
+    Page(u32, Option<f64>),
+    /// Anything else (a program, a file, a script): shown to the reader, never opened.
+    Other(String),
+}
+
+/// A web address as the browser needs it; None for every other kind ("file:", "javascript:", …),
+/// since a PDF from anywhere may carry them.
+fn web_address(uri: &str) -> Option<String> {
+    let uri = uri.trim();
+    let low = uri.to_ascii_lowercase();
+    if uri.chars().any(char::is_control) {
+        None
+    } else if ["http://", "https://", "mailto:"].iter().any(|s| low.starts_with(s)) {
+        Some(uri.to_string())
+    } else {
+        low.starts_with("www.").then(|| format!("https://{uri}"))
+    }
+}
+
+/// The links on a page: the area of each (PDF points) and where it leads.
+pub fn page_links(doc: &Document, page: u32) -> Vec<([f64; 4], LinkTo)> {
+    let pages: HashMap<ObjectId, u32> = doc.get_pages().into_iter().map(|(n, id)| (id, n)).collect();
+    let Some(id) = pages.iter().find(|(_, n)| **n == page).map(|(id, _)| *id) else { return vec![] };
+    let names = DestNames::new();
+    let mut out = Vec::new();
+    for o in crate::annotations::page_annots(doc, id) {
+        let Ok(d) = deref(doc, &o).as_dict() else { continue };
+        let hidden = d.get(b"F").ok().and_then(|f| deref(doc, f).as_i64().ok()).is_some_and(|f| f & 2 != 0);
+        if hidden || d.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Link".as_slice()) {
+            continue;
+        }
+        let Some(r) = d.get(b"Rect").ok().and_then(|r| deref(doc, r).as_array().ok()).filter(|r| r.len() == 4) else { continue };
+        let r: Vec<f64> = r.iter().filter_map(|v| deref(doc, v).as_float().ok()).map(f64::from).collect();
+        let [x0, y0, x1, y1] = r[..] else { continue };
+        let to = if let Some(dest) = internal_dest(doc, d) {
+            let Some(p) = dest_page(doc, &dest, &pages, &names, true) else { continue };
+            LinkTo::Page(p, dest_top(doc, &dest, &names))
+        } else {
+            let Some(a) = d.get(b"A").ok().and_then(|a| deref(doc, a).as_dict().ok()) else { continue };
+            let text = |o: &Object| match deref(doc, o) {
+                Object::String(s, _) => Some(decode_text_string(s)),
+                Object::Dictionary(f) => f.get(b"UF").or_else(|_| f.get(b"F")).ok().and_then(|n| n.as_str().ok()).map(decode_text_string),
+                _ => None,
+            };
+            match a.get(b"URI").or_else(|_| a.get(b"F")).ok().and_then(text) {
+                Some(u) => web_address(&u).map_or(LinkTo::Other(u), LinkTo::Web),
+                None => continue,
+            }
+        };
+        out.push(([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)], to));
+    }
+    out
+}
+
+/// The height on the page a destination names ("/XYZ left top zoom", "/FitH top",
+/// and "/FitR left bottom right top", which Elsevier's papers use for every reference).
+fn dest_top(doc: &Document, dest: &Object, names: &DestNames) -> Option<f64> {
+    let named = |n: &Vec<u8>| -> Option<Object> {
+        let old = doc.catalog().ok()?.get(b"Dests").ok().and_then(|o| deref(doc, o).as_dict().ok()).and_then(|d| d.get(n).ok().cloned());
+        old.or_else(|| names.get()?.get(n).cloned())
+    };
+    let found = match deref(doc, dest) {
+        Object::Name(n) | Object::String(n, _) => named(n)?,
+        o => o.clone(),
+    };
+    let array = match deref(doc, &found) {
+        Object::Dictionary(d) => deref(doc, d.get(b"D").ok()?),
+        o => o,
+    };
+    let a = array.as_array().ok()?;
+    let at = match a.get(1)?.as_name().ok()? {
+        b"XYZ" => 3,
+        b"FitH" | b"FitBH" => 2,
+        b"FitR" => 5,
+        _ => return None,
+    };
+    deref(doc, a.get(at)?).as_float().ok().map(f64::from)
+}
+
 /// Acrobat's Optimizer "Discard … invalid bookmarks / invalid links / unused named
 /// destinations": links and childless bookmarks that point nowhere are removed, and
 /// named destinations nothing uses are dropped.
@@ -646,8 +894,41 @@ pub fn clean_links(doc: &mut Document) -> Result<LinkReport> {
         }
     }
 
-    // Bookmarks: unlink childless ones that point nowhere.
+    report.bookmarks_removed = drop_dead_bookmarks(doc)?;
+
+    // Named destinations nothing points to.
+    let entries = catalog_names(doc, b"Dests");
+    if !entries.is_empty() {
+        let mut used = std::collections::HashSet::new();
+        for o in doc.objects.values() {
+            let Ok(d) = o.as_dict() else { continue };
+            if let Some(Object::Name(n) | Object::String(n, _)) = internal_dest(doc, d) {
+                used.insert(n);
+            }
+            // Actions that are not annotations or bookmarks (OpenAction, page actions…).
+            if d.get(b"S").and_then(Object::as_name).ok() == Some(b"GoTo".as_slice()) {
+                if let Ok(Object::Name(n) | Object::String(n, _)) = d.get(b"D") {
+                    used.insert(n.clone());
+                }
+            }
+        }
+        let kept: Vec<(Vec<u8>, Object)> = entries.iter().filter(|(k, _)| used.contains(k)).cloned().collect();
+        report.destinations_removed = entries.len() - kept.len();
+        report.destinations_kept = kept.len();
+        if report.destinations_removed > 0 {
+            write_tree(doc, "Dests", kept)?;
+        }
+    }
+    Ok(report)
+}
+
+/// Unlinks the bookmarks that lead to no page and have no children that do; how many.
+pub(crate) fn drop_dead_bookmarks(doc: &mut Document) -> Result<usize> {
+    let pages: HashMap<ObjectId, u32> = doc.get_pages().into_iter().map(|(n, id)| (id, n)).collect();
+    let names = DestNames::new();
+    let mut removed = 0;
     let mut items = Vec::new();
+    let mut headings = Vec::new();
     if let Some(first) = doc.catalog().ok().and_then(|c| c.get(b"Outlines").ok()).and_then(|o| deref(doc, o).as_dict().ok()).and_then(|o| o.get(b"First").ok()).and_then(|f| f.as_reference().ok()) {
         let mut stack = vec![first];
         let mut seen = std::collections::HashSet::new();
@@ -662,9 +943,8 @@ pub fn clean_links(doc: &mut Document) -> Result<LinkReport> {
             if let Ok(c) = d.get(b"First").and_then(Object::as_reference) {
                 stack.push(c);
             }
-            let bad = !d.has(b"First") && internal_dest(doc, d).is_some_and(|dest| !valid(doc, &dest));
-            if bad {
-                items.push(id);
+            if internal_dest(doc, d).is_some_and(|dest| dest_page(doc, &dest, &pages, &names, true).is_none()) {
+                if d.has(b"First") { headings.push(id) } else { items.push(id) }
             }
         }
     }
@@ -712,33 +992,18 @@ pub fn clean_links(doc: &mut Document) -> Result<LinkReport> {
             }
         }
         doc.objects.remove(&id);
-        report.bookmarks_removed += 1;
+        removed += 1;
     }
-
-    // Named destinations nothing points to.
-    let entries = catalog_names(doc, b"Dests");
-    if !entries.is_empty() {
-        let mut used = std::collections::HashSet::new();
-        for o in doc.objects.values() {
-            let Ok(d) = o.as_dict() else { continue };
-            if let Some(Object::Name(n) | Object::String(n, _)) = internal_dest(doc, d) {
-                used.insert(n);
-            }
-            // Actions that are not annotations or bookmarks (OpenAction, page actions…).
-            if d.get(b"S").and_then(Object::as_name).ok() == Some(b"GoTo".as_slice()) {
-                if let Ok(Object::Name(n) | Object::String(n, _)) = d.get(b"D") {
-                    used.insert(n.clone());
-                }
-            }
-        }
-        let kept: Vec<(Vec<u8>, Object)> = entries.iter().filter(|(k, _)| used.contains(k)).cloned().collect();
-        report.destinations_removed = entries.len() - kept.len();
-        report.destinations_kept = kept.len();
-        if report.destinations_removed > 0 {
-            write_tree(doc, "Dests", kept)?;
-        }
+    if removed > 0 {
+        return Ok(removed + drop_dead_bookmarks(doc)?); // their parents may now be without children
     }
-    Ok(report)
+    // What still has children stays as their heading, leading nowhere itself.
+    for id in headings {
+        let d = doc.get_dictionary_mut(id)?;
+        d.remove(b"Dest");
+        d.remove(b"A");
+    }
+    Ok(removed)
 }
 
 pub fn set_javascript(doc: &mut Document, name: &str, code: &str) -> Result<()> {
@@ -797,6 +1062,129 @@ mod tests {
     }
 
     #[test]
+    fn links_say_where_they_lead_and_only_web_addresses_open() {
+        let mut doc = crate::pages::blank_document(100.0, 600.0);
+        for _ in 0..2 {
+            crate::pages::insert_blank_page(&mut doc, 1, 100.0, 600.0).unwrap();
+        }
+        let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+        add_destination(&mut doc, "results", 3).unwrap();
+        let uri = |u: &str| lopdf::dictionary! { "S" => "URI", "URI" => Object::string_literal(u) };
+        let mut annots = Vec::new();
+        for (key, value) in [
+            ("A", Object::Dictionary(uri("https://example.org/a?b=1&c=2"))),
+            ("A", Object::Dictionary(uri("mailto:a@example.org"))),
+            ("A", Object::Dictionary(uri("www.example.org"))),
+            ("A", Object::Dictionary(uri("file:///C:/Windows/notepad.exe"))),
+            ("A", Object::Dictionary(lopdf::dictionary! { "S" => "Launch", "F" => Object::string_literal("calc.exe") })),
+            ("Dest", Object::Array(vec![ids[1].into(), "XYZ".into(), 0.into(), 500.into(), 0.into()])),
+            ("Dest", Object::string_literal("results")),
+            ("Dest", Object::Array(vec![ids[2].into(), "FitR".into(), 0.into(), 580.into(), 90.into(), 587.into()])),
+        ] {
+            let mut d = lopdf::dictionary! { "Subtype" => "Link", "Rect" => vec![90.into(), 40.into(), 10.into(), 20.into()] };
+            d.set(key, value);
+            annots.push(Object::Reference(doc.add_object(d)));
+        }
+        doc.get_dictionary_mut(ids[0]).unwrap().set("Annots", annots);
+        let links = page_links(&doc, 1);
+        assert_eq!(links[0].0, [10.0, 20.0, 90.0, 40.0]);
+        let to: Vec<LinkTo> = links.into_iter().map(|l| l.1).collect();
+        let web = |s: &str| LinkTo::Web(s.into());
+        assert_eq!(to[..3], [web("https://example.org/a?b=1&c=2"), web("mailto:a@example.org"), web("https://www.example.org")]);
+        assert_eq!(to[3..5], [LinkTo::Other("file:///C:/Windows/notepad.exe".into()), LinkTo::Other("calc.exe".into())]);
+        assert_eq!(to[5], LinkTo::Page(2, Some(500.0)));
+        assert!(matches!(to[6], LinkTo::Page(3, _)));
+        assert_eq!(to[7], LinkTo::Page(3, Some(587.0)));
+        // Bookmarks carry the height too, from a destination or an action.
+        add_bookmark(&mut doc, "Results", 2).unwrap();
+        let item = doc.catalog().unwrap().get(b"Outlines").unwrap().as_reference().and_then(|o| doc.get_dictionary(o)).unwrap().get(b"First").unwrap().as_reference().unwrap();
+        let d = doc.get_dictionary_mut(item).unwrap();
+        d.remove(b"Dest");
+        d.set("A", lopdf::dictionary! { "S" => "GoTo", "D" => vec![ids[1].into(), "XYZ".into(), Object::Null, 321.into(), Object::Null] });
+        let b = &list_bookmarks(&doc)[0];
+        assert_eq!((b.page, b.top), (Some(2), Some(321.0)));
+        assert!(page_links(&doc, 2).is_empty() && page_links(&doc, 9).is_empty());
+    }
+
+    /// Three pages, a link on the first to the name "af0005" on page `to`, a bookmark there
+    /// with a height, and a link by name to nowhere.
+    fn paper(to: u32) -> Document {
+        let mut doc = crate::pages::blank_document(100.0, 600.0);
+        for _ in 0..2 {
+            crate::pages::insert_blank_page(&mut doc, 1, 100.0, 600.0).unwrap();
+        }
+        let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+        let place: Object = vec![ids[to as usize - 1].into(), "XYZ".into(), 0.into(), 500.into(), 0.into()].into();
+        write_dests(&mut doc, vec![(b"af0005".to_vec(), lopdf::dictionary! { "D" => place.clone() }.into())]).unwrap();
+        let annots: Vec<Object> = ["af0005", "gone"].iter().map(|n| lopdf::dictionary! { "Subtype" => "Link", "Rect" => vec![10.into(), 20.into(), 90.into(), 40.into()], "A" => lopdf::dictionary! { "S" => "GoTo", "D" => Object::string_literal(*n) } }.into()).collect();
+        doc.get_dictionary_mut(ids[0]).unwrap().set("Annots", annots);
+        for (title, page) in [("Intro", 1), ("Results", to)] {
+            add_bookmark(&mut doc, title, page).unwrap();
+        }
+        let last = doc.catalog().unwrap().get(b"Outlines").unwrap().as_reference().and_then(|o| doc.get_dictionary(o)).unwrap().get(b"Last").unwrap().as_reference().unwrap();
+        doc.get_dictionary_mut(last).unwrap().set("Dest", Object::string_literal("af0005"));
+        doc
+    }
+
+    #[test]
+    fn a_merged_file_keeps_its_links_and_bookmarks() {
+        let dir = std::env::temp_dir().join(format!("gb-merge-links-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<_> = [2, 3, 3].iter().enumerate().map(|(i, to)| {
+            let f = dir.join(format!("{i}.pdf"));
+            let mut d = paper(*to);
+            if i == 0 {
+                d.catalog_mut().unwrap().remove(b"Outlines"); // the first may have none
+            }
+            if i == 1 {
+                set_page_labels(&mut d, &[LabelRange { first_page: 1, style: LabelStyle::Decimal, prefix: String::new(), start: 59 }]).unwrap();
+            }
+            d.save(&f).unwrap();
+            f
+        }).collect();
+        let m = crate::pages::merge_documents(&files).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let to = |p| page_links(&m, p).into_iter().map(|l| l.1).collect::<Vec<_>>();
+        assert_eq!(to(1), [LinkTo::Page(2, Some(500.0))]);
+        assert_eq!(to(4), [LinkTo::Page(6, Some(500.0))], "the second file's own place, not the first's of that name");
+        assert_eq!(to(7), [LinkTo::Page(9, Some(500.0))]);
+        let marks: Vec<_> = list_bookmarks(&m).into_iter().map(|b| (b.title, b.level, b.page, b.top)).collect();
+        assert_eq!(marks, [
+            ("0".into(), 0, Some(1), None),
+            ("1".into(), 0, Some(4), None), ("Intro".into(), 1, Some(4), None), ("Results".into(), 1, Some(6), Some(500.0)),
+            ("2".into(), 0, Some(7), None), ("Intro".into(), 1, Some(7), None), ("Results".into(), 1, Some(9), Some(500.0)),
+        ]);
+        // Each file's pages keep their own numbers; one without any starts at 1.
+        assert_eq!(page_labels(&m), ["1", "2", "3", "59", "60", "61", "1", "2", "3"]);
+        let o = m.catalog().unwrap().get(b"Outlines").unwrap().as_reference().and_then(|o| m.get_dictionary(o)).unwrap();
+        assert_eq!(o.get(b"Count").unwrap().as_i64().unwrap(), 7);
+    }
+
+    #[test]
+    fn pages_fitted_to_paper_keep_links_and_bookmarks() {
+        for turned in [false, true] {
+            let mut doc = paper(3);
+            if turned {
+                crate::pages::rotate_page(&mut doc, 3, 90).unwrap();
+            }
+            let on = |d: &Document, p: u32, r: [f64; 2]| crate::stamp::page_user_to_frac(d, p, r[0], r[1]).unwrap();
+            let a4 = crate::pagetools::scale_to_paper(&doc, (300.0, 1200.0)).unwrap();
+            // 100 × 600 on 300 × 1200: twice the size, 50 points in from the left.
+            let links = page_links(&a4, 1);
+            assert_eq!(links[0].0, [70.0, 40.0, 230.0, 80.0]);
+            let LinkTo::Page(3, Some(top)) = links[0].1 else { panic!("{:?}", links[0].1) };
+            let b = list_bookmarks(&a4);
+            assert_eq!((b.len(), b[0].page, b[1].page, b[1].top), (2, Some(1), Some(3), Some(top)));
+            if !turned {
+                assert_eq!(top, 1000.0);
+            } else {
+                // (0, 500) is on the top edge of the page turned right: still there on the new one.
+                assert!((on(&doc, 3, [0.0, 500.0]).1).abs() < 1e-6 && (top - 250.0).abs() < 1e-3, "{top}");
+            }
+        }
+    }
+
+    #[test]
     fn invalid_links_bookmarks_and_unused_destinations_go() {
         let mut doc = crate::pages::blank_document(200.0, 200.0);
         crate::pages::insert_blank_page(&mut doc, 1, 200.0, 200.0).unwrap();
@@ -851,7 +1239,7 @@ mod breadcrumb_tests {
     use super::*;
 
     fn b(title: &str, level: usize, page: u32) -> BookmarkEntry {
-        BookmarkEntry { title: title.into(), level, page: Some(page) }
+        BookmarkEntry { title: title.into(), level, page: Some(page), top: None }
     }
 
     #[test]

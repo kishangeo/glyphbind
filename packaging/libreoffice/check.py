@@ -1,0 +1,49 @@
+"""Tries the LibreOffice extension in a real LibreOffice without a window: installs it, exports a
+text with a link and a heading through its macro, and looks for both in the PDF.
+    python3 packaging/libreoffice/check.py dist/oxt/Glyphbind.oxt
+Needs libreoffice-writer and python3-uno. Run it where nobody uses LibreOffice (a build machine).
+Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+"""
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+
+import uno
+from com.sun.star.beans import PropertyValue
+
+subprocess.run(["unopkg", "add", "--force", "--suppress-license", sys.argv[1]], check=True)
+office = subprocess.Popen(["soffice", "--headless", "--norestore", "--accept=pipe,name=glyphbind;urp;"])
+try:
+    local = uno.getComponentContext()
+    resolver = local.ServiceManager.createInstanceWithContext("com.sun.star.bridge.UnoUrlResolver", local)
+    for _ in range(60):
+        try:
+            ctx = resolver.resolve("uno:pipe,name=glyphbind;urp;StarOffice.ComponentContext")
+            break
+        except Exception:
+            time.sleep(1)
+    desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
+    hidden = PropertyValue("Hidden", 0, True, 0)
+    doc = desktop.loadComponentFromURL("private:factory/swriter", "_blank", 0, (hidden,))
+    text, cursor = doc.Text, doc.Text.createTextCursor()
+    cursor.ParaStyleName = "Heading 1"
+    text.insertString(cursor, "Shock veins", False)
+    text.insertControlCharacter(cursor, 0, False)
+    cursor.HyperLinkURL = "https://www.example.org/linked"
+    text.insertString(cursor, "a linked word", False)
+    out = pathlib.Path(tempfile.mkdtemp()) / "a b+c.pdf"
+    provider = ctx.getValueByName("/singletons/com.sun.star.script.provider.theMasterScriptProviderFactory").createScriptProvider("")
+    macro = provider.getScript("vnd.sun.star.script:Glyphbind.Create.Export?language=Basic&location=application")
+    for version in (0, 2):
+        macro.invoke((doc, out.as_uri(), version), (), ())
+        pdf = out.read_bytes()
+        assert pdf.startswith(b"%PDF") and b"https://www.example.org/linked" in pdf and b"/Outlines" in pdf, version
+    # The two menu entries are there to be found.
+    for name in ("CreatePdf", "CreatePdfA"):
+        provider.getScript(f"vnd.sun.star.script:Glyphbind.Create.{name}?language=Basic&location=application")
+    doc.close(True)
+    print("The LibreOffice extension works")
+finally:
+    office.terminate()

@@ -291,8 +291,7 @@ pub fn forward_search(app: &mut GlyphbindApp, tex: &Path, line: u32) {
     let a = glyphbind_core::stamp::page_frac_to_user(doc, page, r[0] / w, r[1] / h).unwrap_or((0.0, 0.0));
     let b = glyphbind_core::stamp::page_frac_to_user(doc, page, r[2] / w, r[3] / h).unwrap_or((0.0, 0.0));
     let bbox = [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)];
-    app.select_page(page);
-    app.cite_flash = Some((page, bbox, Instant::now()));
+    app.show_place(page, bbox);
     app.status_message = format!("{}:{line} → page {page}", tex.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
 }
 

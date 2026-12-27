@@ -15,6 +15,7 @@ foreach ($f in "target\release\glyphbind-app.exe", "target\release\glyphbind.exe
 Copy-Item target\release\glyphbind-app.exe (Join-Path $stage "glyphbind-app.exe")
 Copy-Item target\release\glyphbind.exe (Join-Path $stage "glyphbind.exe")
 Copy-Item README.md, LICENSE $stage
+& "$PSScriptRoot\packaging\office\build.ps1" -OutDir (Join-Path $stage "office")
 Get-ChildItem docs -Filter *.pdf | Copy-Item -Destination $stage
 New-Item -ItemType Directory -Force (Join-Path $stage "licences") | Out-Null
 Copy-Item assets\fonts\LICENSE-Inter.txt (Join-Path $stage "licences")
@@ -34,6 +35,7 @@ if ($iscc) {
     New-Item -ItemType Directory -Force $inst | Out-Null
     Copy-Item target\release\glyphbind-app.exe, target\release\glyphbind.exe, assets\fonts\LICENSE-Inter.txt, LICENSE $inst
     Get-ChildItem docs -Filter *.pdf | Copy-Item -Destination $inst
+    Copy-Item -Recurse (Join-Path $stage "office") $inst
     & $iscc /Q "/DAppVersion=$version" "/DArch=x64" packaging\windows\glyphbind.iss
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
     $setup = "dist\Glyphbind-$version-x64-setup.exe"

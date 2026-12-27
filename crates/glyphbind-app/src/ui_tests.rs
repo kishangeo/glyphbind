@@ -1852,6 +1852,18 @@ fn page_panel_folds() {
 /// As in Acrobat: tabs narrow to share the bar as more files open, at most 14 at a time; past
 /// that, arrows move along them (no scroll bar), and every tab stays within the window.
 #[test]
+fn a_long_file_name_ends_before_the_menus() {
+    let mut h = Harness::new();
+    let p = h.write_paper(&format!("Title {}.pdf", "of a long paper ".repeat(12).trim()));
+    h.app.open_path(p);
+    h.settle();
+    h.frame();
+    let help = h.find_text("Help", None).expect("menus shown");
+    let title = h.texts().into_iter().find(|(t, r)| t.contains("of a long paper") && (r.center().y - help.center().y).abs() < 8.0).expect("title shown").1;
+    assert!(title.min.x > help.max.x && title.max.x <= SCREEN.x, "{title:?} beside {help:?}");
+}
+
+#[test]
 fn tabs_share_the_bar_and_arrows_reach_the_rest() {
     let mut h = Harness::new();
     for i in 1..=3 {
@@ -2039,6 +2051,71 @@ fn clicking_a_citation_goes_to_its_reference_in_every_view() {
     }
 }
 
+/// Links of a PDF (made by Word, LaTeX, …): a web address opens in the browser, a link inside the
+/// file goes to its page with a way back, and anything else is never opened.
+#[test]
+fn links_on_the_page_can_be_clicked() {
+    use glyphbind_core::annotations::{add_link, LinkTarget};
+    let mut h = Harness::new();
+    let mut doc = glyphbind_core::pages::blank_document(595.0, 842.0);
+    glyphbind_core::pages::insert_blank_page(&mut doc, 1, 595.0, 842.0).unwrap();
+    for (top, to) in [(0.05, LinkTarget::Url("https://example.org/a?b=1&c=2".into())), (0.15, LinkTarget::Url("file:///C:/Windows/notepad.exe".into())), (0.25, LinkTarget::Page(2))] {
+        add_link(&mut doc, 1, (0.1, top), (0.9, top + 0.05), &to).unwrap();
+    }
+    let path = h.dir.join("links.pdf");
+    doc.save(&path).unwrap();
+    h.app.open_path(path);
+    h.settle();
+    let click_at = |h: &mut Harness, y: f32| {
+        let r = h.app.page_rect.unwrap().1;
+        let p = Pos2::new(r.center().x, r.top() + y * r.height());
+        h.move_to(p);
+        h.button(p, PointerButton::Primary, true);
+        h.button(p, PointerButton::Primary, false);
+        let mut opened = Vec::new();
+        for _ in 0..4 {
+            opened.extend(h.last.as_ref().unwrap().platform_output.commands.iter().filter_map(|c| match c {
+                egui::OutputCommand::OpenUrl(u) => Some(u.url.clone()),
+                _ => None,
+            }));
+            h.frame();
+        }
+        opened
+    };
+    assert_eq!(click_at(&mut h, 0.075), ["https://example.org/a?b=1&c=2"]);
+    assert!(click_at(&mut h, 0.175).is_empty());
+    assert!(h.app.status_message.contains("Not opened"), "{}", h.app.status_message);
+    assert!(click_at(&mut h, 0.275).is_empty());
+    assert_eq!((h.app.selected_page, h.app.cite_back), (2, Some(1)));
+    // A link or bookmark that names a height brings that height near the top of the view,
+    // also with one page at a time, coming from another page.
+    h.app.fit_page = false;
+    h.app.fit_width = false;
+    h.app.zoom = 2.0;
+    for (y, page) in [(500.0, 1), (400.0, 2), (450.0, 1)] {
+        h.app.show_spot(page, Some(y));
+        h.settle();
+        let (p, img) = h.app.page_rect.unwrap();
+        assert_eq!((p, h.app.jump_to), (page, None));
+        let shown = img.top() + (842.0 - y as f32) * 2.0; // where that height is on the screen
+        let view = h.app.view_scroll.1.y;
+        let from_top = 20.0 + (842.0 - y as f32) * 2.0 - h.app.view_scroll.0.y;
+        assert!(shown > 0.0 && (from_top - view * 0.1).abs() < 12.0, "page {page}: {from_top} of {view}");
+    }
+    h.app.view_mode = crate::state::ViewMode::Continuous;
+    h.frame();
+    let mut at = |y: f64| {
+        h.app.show_spot(1, Some(y));
+        for _ in 0..4 {
+            h.frame();
+        }
+        assert_eq!(h.app.selected_page, 1);
+        h.app.cont_offset
+    };
+    let (a, b, c) = (at(600.0), at(500.0), at(400.0));
+    assert!(b - a > 50.0 && ((c - b) - (b - a)).abs() < 2.0, "{a} {b} {c}");
+}
+
 /// The sidebar search: options and results sit right under the box (a full-height row once
 /// centred the box and pushed them out of a short window).
 #[test]
@@ -2061,6 +2138,63 @@ fn search_results_sit_under_the_search_box() {
     let opts = h.find_text("Whole words", None).expect("search options not shown");
     let hit = h.find_text("Page 1", None).expect("result not shown");
     assert!(opts.top() < 250.0 && hit.top() < 400.0, "options at {opts:?}, result at {hit:?}");
+}
+
+/// Find goes to the match itself on a zoomed page, F3 and Enter to the next and back round, and
+/// a click on a result to that one.
+#[test]
+fn find_goes_from_match_to_match() {
+    let mut h = Harness::new();
+    let mut doc = glyphbind_core::pages::blank_document(595.0, 842.0);
+    glyphbind_core::pages::insert_blank_page(&mut doc, 1, 595.0, 842.0).unwrap();
+    let style = glyphbind_core::stamp::TextStyle { size: 12.0, ..Default::default() };
+    for (page, y, text) in [(1, 0.9, "the last olivine of page one"), (1, 0.2, "Olivine comes first"), (2, 0.8, "olivines and olivine")] {
+        glyphbind_core::stamp::add_text_at(&mut doc, page, 0.1, y, text, &style).unwrap();
+    }
+    let path = h.dir.join("find.pdf");
+    doc.save(&path).unwrap();
+    h.app.open_path(path);
+    h.settle();
+    for mode in [crate::state::ViewMode::Rendered, crate::state::ViewMode::Continuous] {
+        h.app.view_mode = mode;
+        h.app.select_page(1);
+        h.app.fit_width = false;
+        h.app.fit_page = false;
+        h.app.zoom = 2.0;
+        h.app.search_opts.whole_words = true;
+        h.app.search_query = "olivine".into();
+        let ctx = h.ctx.clone();
+        h.app.start_search(&ctx);
+        for _ in 0..300 {
+            h.frame();
+            if h.app.search_done {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(h.app.search_hits.len(), 3, "\"olivines\" is another word");
+        // Every hit in turn, then round to the first: the marked place is the word, and in view.
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            for _ in 0..12 {
+                h.frame();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let (page, r, _) = h.app.cite_flash.expect("no place shown");
+            assert_eq!(h.app.selected_page, page);
+            assert!(h.app.jump_to.is_none());
+            assert!(r[2] - r[0] < 60.0 && r[3] - r[1] < 20.0, "{r:?}");
+            seen.push((page, r[0] as i32, r[1] as i32));
+            h.app.step_hit(false);
+        }
+        assert_eq!(seen[0], seen[3]);
+        assert!(seen[0] != seen[1] && seen[1].0 == 1 && seen[2].0 == 2, "{seen:?}");
+        h.app.show_hit(2);
+        h.app.step_hit(true);
+        assert_eq!(h.app.search_at, Some(1));
+        h.app.search_or_next(&ctx);
+        assert_eq!(h.app.search_at, Some(2), "Enter again goes on");
+    }
 }
 
 /// A sticky note placed without text opens for typing in the comment list, and a comment's

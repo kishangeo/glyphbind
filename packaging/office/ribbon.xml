@@ -1,0 +1,35 @@
+<customUI xmlns="http://schemas.microsoft.com/office/2009/07/customui" loadImage="LoadImage">
+  <ribbon>
+    <tabs>
+      <tab id="glyphbindTab" label="Glyphbind">
+        <group id="glyphbindCreate" label="Create Glyphbind PDF">
+          <button id="glyphbindPdf" label="Create PDF" size="large" image="icon.png" onAction="CreatePdf" screentip="Create a PDF" supertip="This document as a PDF, with its links, bookmarks and tags."/>
+          <menu id="glyphbindPrefs" label="Preferences" size="large" imageMso="PropertySheet" screentip="How PDFs are made">
+            <checkBox id="glyphbindOpen" tag="Open" label="Open the PDF in Glyphbind" getPressed="GetPref" onAction="SetPref"/>
+            <checkBox id="glyphbindLinks" tag="Links" label="Make typed web and mail addresses links" getPressed="GetPref" onAction="SetPref"/>
+<!--word-->            <checkBox id="glyphbindMarks" tag="Bookmarks" label="Bookmarks from headings" getPressed="GetPref" onAction="SetPref"/>
+            <checkBox id="glyphbindTags" tag="Tags" label="Tags for screen readers" getPressed="GetPref" onAction="SetPref"/>
+<!--/word--><!--excel-->            <checkBox id="glyphbindBook" tag="Workbook" label="The whole workbook, not only this sheet" getPressed="GetPref" onAction="SetPref"/>
+<!--/excel-->            <checkBox id="glyphbindInfo" tag="Info" label="Keep the author and title" getPressed="GetPref" onAction="SetPref"/>
+            <checkBox id="glyphbindPdfA" tag="PdfA" label="Always make PDF/A (archiving)" getPressed="GetPref" onAction="SetPref"/>
+          </menu>
+        </group>
+        <group id="glyphbindShare" label="Create and Share">
+          <button id="glyphbindMail" label="Create and E-mail" size="large" imageMso="FileSendAsAttachment" onAction="Mail" screentip="Create a PDF and attach it to a new e-mail" supertip="The message opens in your mail program; nothing is sent until you send it."/>
+<!--word-->          <button id="glyphbindMerge" label="Mail Merge" size="large" imageMso="MailMergeMergeToPrinter" onAction="Merge" screentip="One PDF for each record of the mail merge"/>
+<!--/word-->        </group>
+<!--word-->        <group id="glyphbindReview" label="Review and Comment">
+          <button id="glyphbindComments" label="Comments from PDF" size="large" imageMso="ReviewNewComment" onAction="ImportComments" screentip="Bring a PDF's comments into this document" supertip="Each comment goes on the words it marks in the PDF."/>
+        </group>
+<!--/word-->        <group id="glyphbindMore" label="Create and Run Action">
+          <button id="glyphbindSmaller" label="Create Small PDF" size="large" image="small" onAction="Smaller" screentip="Create a PDF and make the file smaller"/>
+          <button id="glyphbindArchive" label="Create PDF/A" size="large" imageMso="FileMarkAsFinal" onAction="Archive" screentip="Create a PDF for archiving (PDF/A-2b)"/>
+          <button id="glyphbindApp" label="Open Glyphbind" size="large" image="icon.png" onAction="OpenGlyphbind"/>
+        </group>
+      </tab>
+    </tabs>
+  </ribbon>
+  <backstage>
+    <button id="glyphbindSaveAs" label="Save as Glyphbind PDF" insertBeforeMso="TabPrint" onAction="CreatePdf" isDefinitive="true"/>
+  </backstage>
+</customUI>

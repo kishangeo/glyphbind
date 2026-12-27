@@ -62,6 +62,7 @@ jobs:
           Copy-Item target/$env:TARGET/release/glyphbind-app.exe, target/$env:TARGET/release/glyphbind.exe $stage/
           Copy-Item docs/*.pdf, assets/fonts/LICENSE-Inter.txt, README.md, LICENSE $stage/
           Copy-Item -Recurse dist/tesseract-${{ matrix.arch == 'x64' && 'windows-x64' || 'windows-arm64' }} $stage/tesseract
+          ./packaging/office/build.ps1 -OutDir $stage/office
       - name: Every text recognition model, used from the package (x64)
         # In a folder with letters of other scripts, as a user's name can put it.
         if: matrix.arch == 'x64'
@@ -76,7 +77,7 @@ jobs:
         run: |
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP/sign.pfx", [Convert]::FromBase64String($env:PFX))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          & $signtool sign /fd SHA256 /f "$env:RUNNER_TEMP/sign.pfx" /p "${{ secrets.WINDOWS_PFX_PASSWORD }}" /tr http://timestamp.digicert.com /td SHA256 dist/stage-${{ matrix.arch }}/*.exe dist/stage-${{ matrix.arch }}/tesseract/tesseract.exe
+          & $signtool sign /fd SHA256 /f "$env:RUNNER_TEMP/sign.pfx" /p "${{ secrets.WINDOWS_PFX_PASSWORD }}" /tr http://timestamp.digicert.com /td SHA256 dist/stage-${{ matrix.arch }}/*.exe dist/stage-${{ matrix.arch }}/tesseract/tesseract.exe dist/stage-${{ matrix.arch }}/office/GlyphbindOffice.dll
       - name: Portable zip
         shell: pwsh
         run: |
@@ -135,6 +136,12 @@ jobs:
           $s = Get-Item dist/*-setup.exe
           Start-Process $s.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$env:RUNNER_TEMP\Glyphbind" -Wait
           Get-ChildItem "$env:RUNNER_TEMP\Glyphbind" -Recurse | Select-Object Length, FullName | Format-Table -AutoSize
+          # The Office add-in: registered for this user, and Windows can make it from the registry.
+          if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Office\Word\Addins\Glyphbind.OfficeAddin').LoadBehavior -ne 3) { throw "The Glyphbind tab is not registered" }
+          (New-Object -ComObject Glyphbind.OfficeAddin).GetCustomUI('Microsoft.Word.Document').Substring(0, 60)
+          # The printer (this account is an administrator's).
+          & "$env:RUNNER_TEMP\Glyphbind\glyphbind.exe" printer
+          Get-Printer -Name 'Glyphbind PDF' | Format-Table Name, DriverName, PortName
       - shell: bash
         run: sh packaging/ocr-check.sh "$RUNNER_TEMP/Glyphbind/glyphbind.exe"
 

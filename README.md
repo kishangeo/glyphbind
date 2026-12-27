@@ -74,7 +74,7 @@ made: [packaging/README.md](packaging/README.md).
 | **Protect** | AES-256 passwords and permissions, true redaction (text and images are removed), remove hidden content |
 | **Scan and OCR** | Scanner (WIA), straighten and clean scans, built-in OCR (PP-OCRv6, offline; Latin scripts, Greek letters, Chinese, Japanese; Russian, Hindi, Arabic and others by the bundled Tesseract) |
 | **Export** | Word (with headings, tables and figures), Excel, PowerPoint, HTML, RTF, text, images; tables to Excel, Word or CSV as printed; highlights and notes to Markdown/Word; figures with captions |
-| **Create** | From images, scanner, Office files (through Microsoft Office) and web pages (through Edge/Chrome) |
+| **Create** | From images, scanner, Office files (through Microsoft Office or LibreOffice; also from a Glyphbind tab in Word, Excel and PowerPoint, and a "Glyphbind PDF" printer) and web pages (through Edge/Chrome) |
 | **Standards and print** | PDF/A-2b, PDF/X-4, PDF/E-1, embed missing fonts, CMYK conversion through ICC press profiles, grayscale, ink separations and coverage, Fast Web View (linearization) |
 | **Accessibility** | Auto-tagging (headings, paragraphs, lists, tables, figures), alt text, checks |
 | **Safety nets** | Undo/redo with a history list (Edit → History), autosave with crash recovery, remembered settings, recent files, reopen at the last page |

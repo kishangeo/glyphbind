@@ -523,7 +523,7 @@ pub(crate) fn page_tables(doc: &Document, page: u32, glyphs: &[Glyph], sure: boo
                 let texts: Vec<String> = t.rows.iter().flatten().map(|c| c.text()).collect();
                 let on = texts.iter().filter(|t| t.contains(' ') && (t.starts_with(char::is_lowercase) || t.ends_with('-'))).count();
                 let words: usize = texts.iter().map(|t| t.split_whitespace().count()).sum();
-                let prose = !sure && t.columns < 4 && numbers * 5 < cells && words >= cells * 3 && on * 3 > cells;
+                let prose = !sure && region.rules.len() < 3 && t.columns < 4 && numbers * 5 < cells && words >= cells * 3 && on * 3 > cells;
                 if prose || t.label.is_empty() && !sure && (junk || loose || !figures && (small || poor) || cells * 5 < t.rows.len() * t.columns * 2 || rare * 3 > t.columns) {
                     continue;
                 }
@@ -573,16 +573,23 @@ fn column_lines(side: &Side) -> Vec<Line<'_>> {
     let mut out: Vec<Line> = Vec::new();
     // Where a caption begins inside a line, two columns were read as one: they are parted there.
     let mut at: Option<(f64, usize)> = None;
-    for mut l in crate::text::reading_glyph_lines(&side.glyphs).into_iter().filter_map(Line::of) {
+    let mut near = false;
+    let read: Vec<Line> = crate::text::reading_glyph_lines(&side.glyphs).into_iter().filter_map(Line::of).collect();
+    let starts: Vec<f64> = read.iter().map(Line::x0).collect();
+    for mut l in read {
         let chunks = l.chunks(0.8);
         let cut = chunks.iter().skip(1).map(|c| c.0).find(|i| caption_label(&l.text_from(*i)).is_some());
         // "Table 3" alone, beside running text of the next column.
         let alone = || (chunks.len() == 2 && caption_label(&l.text()).is_none() && caption_label(&l.text_of(0..chunks[0].1 + 1)).is_some()).then(|| chunks[1].0);
         let cut = cut.or_else(alone);
+        // … or right where the lines of the next column start, however near the first one ends.
+        let gutter = cut.is_none();
+        let cut = cut.or_else(|| (1..l.words.len()).find(|i| l.words[*i].glyphs[0].text.starts_with(['T', 't']) && starts.iter().filter(|x| (**x - l.words[*i].x0).abs() < 2.5).count() >= 8 && caption_label(&l.text_from(*i)).is_some()));
         if let Some(i) = cut {
             at = Some((l.words[i].x0, 14));
+            near = gutter;
         }
-        let here = cut.or_else(|| at.filter(|a| a.1 > 0).and_then(|a| l.chunks(0.8).into_iter().skip(1).map(|c| c.0).find(|i| (l.words[*i].x0 - a.0).abs() < l.size * 2.0)));
+        let here = cut.or_else(|| at.filter(|a| a.1 > 0).and_then(|a| l.chunks(0.8).into_iter().skip(1).map(|c| c.0).find(|i| (l.words[*i].x0 - a.0).abs() < l.size * 2.0).or_else(|| near.then(|| (1..l.words.len()).find(|i| (l.words[*i].x0 - a.0).abs() < 2.5))?)));
         at = at.map(|a| (a.0, a.1.saturating_sub(1)));
         match here {
             Some(i) => {
@@ -822,11 +829,26 @@ fn at_captions(b: [f64; 4], lines: &[Line], captions: &[(usize, String)]) -> Vec
     }
     // Two captions side by side over it.
     for c in &caps {
-        let first = caps.iter().any(|o| (o.y - c.y).abs() < 2.0 && o.x1() < c.x0() - 2.0);
-        let Some(k) = out.iter().position(|b| first && c.y > b[3] - c.size && c.y < b[3] + c.size * 6.0 && c.x0() > b[0] + 40.0 && c.x0() < b[2] - 40.0) else { continue };
+        let Some(first) = caps.iter().find(|o| (o.y - c.y).abs() < 2.0 && o.x1() < c.x0() - 2.0) else { continue };
+        let Some(k) = out.iter().position(|b| c.y > b[3] - c.size && c.y < b[3] + c.size * 6.0 && c.x0() > b[0] + 40.0 && c.x0() < b[2] - 40.0) else { continue };
         let [x0, y0, x1, y1] = out[k];
-        out[k] = [x0, y0, c.x0() - 3.0, y1];
-        out.insert(k + 1, [c.x0() - 3.0, y0, x1, y1]);
+        // A caption in the middle over its table: the table ends as far right of it as it begins
+        // left of it, at the free strip nearest to there.
+        let mut edge = c.x0() - 3.0;
+        if first.x0() > x0 + 9.0 {
+            let mut words: Vec<(f64, f64)> = lines.iter().filter(|l| l.y > y0 && l.y < y1).flat_map(|l| &l.words).map(|w| (w.x0, w.x1)).filter(|w| w.1 > first.x1() && w.0 < c.x0()).collect();
+            words.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let (end, mut to, mut free) = (first.x0() + first.x1() - x0, first.x1(), Vec::new());
+            for w in words {
+                if w.0 - to > c.size * 0.8 {
+                    free.push((to + w.0) / 2.0);
+                }
+                to = to.max(w.1);
+            }
+            edge = free.into_iter().min_by(|a, b| (a - end).abs().total_cmp(&(b - end).abs())).unwrap_or(edge);
+        }
+        out[k] = [x0, y0, edge, y1];
+        out.insert(k + 1, [edge, y0, x1, y1]);
     }
     out
 }
@@ -1030,6 +1052,10 @@ fn with_caption(side: &Side, b: [f64; 4], lines: &[Line], captions: &[(usize, St
         for l in lines.iter().skip(*i) {
             // The caption ends where there are columns, a gap or the table itself.
             let next = !std::ptr::eq(l, cap);
+            // (A line of the column before it, read between its own.)
+            if next && l.x1() < cap.x0() - 2.0 && l.prose() && l.y < cap.y {
+                continue;
+            }
             let part = l.chunks(1.4).len() > 1 || at[1] - l.top > l.size * 0.9 || l.y > cap.y + 1.0 || (l.size - cap.size).abs() > cap.size * 0.25 && !(runs.len() == 1) || cap.y > b[3] && l.y < b[3] && l.x1() > b[0] + 2.0;
             if next && (part || aside(l, cap, at[1])) {
                 break;
@@ -1214,6 +1240,13 @@ fn read(side: &Side, region: &Region, faces: &mut Faces) -> Option<Table> {
         let mut row: Vec<Piece> = Vec::new();
         let mut parts: Vec<(usize, usize)> = Vec::new();
         for &(a, b) in cut {
+            // A head set tight, a word to each column: "(0001) {1013} {1012} {1011} {1010}".
+            let over = |i: usize| {
+                let mid = l.words[i].x0 + l.words[i].x1;
+                (0..cols.len()).min_by(|p, q| (cols[*p].0 + cols[*p].1 - mid).abs().total_cmp(&(cols[*q].0 + cols[*q].1 - mid).abs()))
+            };
+            let figures = l.words[a..=b].iter().filter(|w| word(w).contains(|c: char| c.is_ascii_digit())).count();
+            let each = b - a >= 4 && figures * 2 > b - a && (a + 1..=b).all(|i| over(i - 1) < over(i));
             // Two cells closer than usual: parted between their columns, where both are numbers
             // or the gap is the widest by far.
             let mut from = a;
@@ -1221,7 +1254,7 @@ fn read(side: &Side, region: &Region, faces: &mut Faces) -> Option<Table> {
                 let (p, q) = (&l.words[i - 1], &l.words[i]);
                 let between = cols.windows(2).any(|c| p.x1 < c[1].0 + 1.0 && q.x0 > c[0].1 - 1.0 && overlap((p.x0, p.x1), c[0]) > 0.0 && overlap((q.x0, q.x1), c[1]) > 0.0);
                 let usual = middle((a + 1..=b).filter(|k| *k != i).map(|k| l.words[k].x0 - l.words[k - 1].x1).collect()).unwrap_or(l.size * 0.25);
-                if between && (numeric(&word(p)) && numeric(&word(q)) || q.x0 - p.x1 > usual * 1.6 || down.iter().any(|d| p.x1 <= d + 1.0 && *d <= q.x0 + 1.0)) {
+                if each || between && (numeric(&word(p)) && numeric(&word(q)) || q.x0 - p.x1 > usual * 1.6 || down.iter().any(|d| p.x1 <= d + 1.0 && *d <= q.x0 + 1.0)) {
                     parts.push((from, i - 1));
                     from = i;
                 }
@@ -1601,6 +1634,34 @@ mod tests {
         }
         let found = page_with(&c);
         assert_eq!(found.iter().map(|t| (t.label.as_str(), t.rows.len(), t.columns)).collect::<Vec<_>>(), [("Table 1", 5, 3), ("Table 2", 5, 3)]);
+    }
+
+    /// The same without lines, each caption over the middle of its table; and a head set so tight
+    /// that only the columns under it tell its cells apart.
+    #[test]
+    fn captions_in_the_middle_and_tight_heads() {
+        let mut c = String::new();
+        for (x, name) in [(50, "Table 1. Runs"), (320, "Table 2. Runs")] {
+            c.push_str(&put(x + 90, 700, name));
+            for r in 0..7 {
+                for (k, t) in [format!("E{}", 520 + r), format!("{}.25", 10 + r), format!("{}.75", 20 + r), "Pv".to_string()].iter().enumerate() {
+                    c.push_str(&put(x + 75 * k as i32, 670 - 12 * r, t));
+                }
+            }
+        }
+        let found = page_with(&c);
+        assert_eq!(found.iter().map(|t| (t.label.as_str(), t.rows.len(), t.columns)).collect::<Vec<_>>(), [("Table 1", 7, 4), ("Table 2", 7, 4)]);
+        let mut c = put(50, 700, "Table 1. Orientations of the lamellae") + &put(50, 670, "Index") + &put(150, 670, "{1013} {1012} {1011} {1010} {1122}");
+        for r in 0..5 {
+            c.push_str(&put(50, 655 - 12 * r, "Grain"));
+            for k in 0..5 {
+                c.push_str(&put(161 + 32 * k, 655 - 12 * r, "7"));
+            }
+        }
+        for y in [682, 666, 600] {
+            c.push_str(&format!("50 {y} m 340 {y} l S "));
+        }
+        assert_eq!(page_with(&c)[0].grid()[0], ["Index", "{1013}", "{1012}", "{1011}", "{1010}", "{1122}"]);
     }
 
     /// Rows after a line of words, with their cells in the same columns, are of the same table.

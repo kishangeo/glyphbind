@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.5.1",
+    "softwareVersion": "0.6.0",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.5.1</a>
+        <a href="#new">New in 0.6.0</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.5.1, 26 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.6.0, 27 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -204,14 +204,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.5.1</h2>
-      <p class="section-lead reveal">Repairs for the Android app, and figures, references and scale bars read better everywhere.</p>
+      <h2 class="reveal">New in 0.6.0</h2>
+      <p class="section-lead reveal">Glyphbind works from Word, Excel, PowerPoint and LibreOffice, and links and combined files behave as they should.</p>
       <ul class="news reveal">
-        <li><strong>Android keyboard</strong><span>The on-screen keyboard stays open in every field, and the field you type in moves above it.</span></li>
-        <li><strong>Android page panel</strong><span>A clear button closes it, and a phone held sideways shows the tool beside the page.</span></li>
-        <li><strong>Scale bars</strong><span>More are found: ragged ones, those under the last row of a figure, and those next to a bright crack.</span></li>
-        <li><strong>Figures in scans</strong><span>The figure itself is cut out and exported, where the whole page was exported before.</span></li>
-        <li><strong>References</strong><span>DOIs broken over two lines are read whole, and authors printed with initials first get the right name in BibTeX.</span></li>
+        <li><strong>Office tab and printer</strong><span>On Windows, make a PDF from a Glyphbind tab in Word, Excel and PowerPoint, or print to "Glyphbind PDF" from any program.</span></li>
+        <li><strong>LibreOffice menu</strong><span>An extension for Windows, macOS and Linux comes with the app. Add it from Help: Office and printing.</span></li>
+        <li><strong>Links you can click</strong><span>Web addresses and links inside a PDF open, and bookmarks go to the exact heading.</span></li>
+        <li><strong>Find, match by match</strong><span>Enter goes from one match to the next, each outlined in the middle of the view.</span></li>
+        <li><strong>Combined files stay whole</strong><span>Links, bookmarks, form fields, layers, attachments and page numbers of every file are kept.</span></li>
       </ul>
     </section>
 
@@ -539,7 +539,35 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.5.1 <span class="tag">Latest</span></h3><time datetime="2026-12-26">26 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.5.1">Downloads for 0.5.1</a></header>
+        <header><h3>0.6.0 <span class="tag">Latest</span></h3><time datetime="2026-12-27">27 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.6.0">Downloads for 0.6.0</a></header>
+        <ul>
+          <li>Links in a PDF can be clicked: a web or mail address opens in your browser or mail program, a link inside the file goes to its place, with a way back. Pointing at one shows where it leads. Until now links were kept in the file but did nothing on the page. Links to programs and files are never opened.</li>
+          <li>Bookmarks and links go to the exact place they name, such as a heading or one entry of the reference list, not only to the top of its page.</li>
+          <li>Find goes to the match itself, not only to its page: Enter searches and goes to the first match, Enter or F3 again to the next (with Shift to the previous), and a click on a result to that one, in the middle of the view and outlined. The yellow marks keep to "Whole words" and "Match case".</li>
+          <li>One page at a time: links, bookmarks and results open at their place on a zoomed page as well. So do LaTeX lines, redaction marks, articles, map coordinates and the entries of other lists that name a place.</li>
+          <li>Combining files: the links inside the second and later files keep working and their bookmarks are kept, each file's under one with its name, and so are its own page numbers. Links there led nowhere, or into the first file where both came from the same publisher. Pages fitted to A4 or Letter keep their links and bookmarks too.</li>
+          <li>Combining and inserting pages: form fields stay fillable (a name both files use gets a number, so one box does not fill the other), hidden layers stay hidden, and each page keeps its printed number. Combined files also keep their attachments and their tags (alternative texts, reading order).</li>
+          <li>Deleting, extracting and moving pages: the pages left keep their own printed numbers, and the bookmarks and form values of deleted pages go with them. A page inserted after 60 is 60a.</li>
+          <li>A Glyphbind tab in Word, Excel and PowerPoint (Windows): create a PDF of the open document with its links, bookmarks and tags, attach it to an e-mail, make one PDF per record of a mail merge, make it small or PDF/A, and bring a reviewer's comments from a PDF into Word, each on the words it marks. Also File: Save as Glyphbind PDF. The installer adds it; so does Help: Office and printing.</li>
+          <li>A "Glyphbind PDF" printer (Windows), in the Print window of every program. It uses the PDF driver that is part of Windows and asks where to save.</li>
+          <li>A Glyphbind menu for LibreOffice on Windows, macOS and Linux: an extension in Glyphbind's folder, added from Help: Office and printing.</li>
+          <li>PDFs made from Word files get bookmarks from the headings, and web and mail addresses typed as plain text become links. Converting a PowerPoint file no longer closes a PowerPoint you have open.</li>
+          <li>Command line: `from-office`, `office-addin` and `printer`.</li>
+          <li>Comments carry your own name. Before the first one, the app asks for the name to put on them (or none); until now they said "Kishan Tiwari", the author of Glyphbind, unless the name had been changed in the Comment tool. The name and e-mail of a new digital ID, and the text for Add text, start empty too. If comments you made earlier carry that name, it is still in those files.</li>
+          <li>Export figures finds more of them: a caption beside its figure, above it, on the facing page or beginning beside the figure and ending under it, a caption with arrows to the next page, and captions such as "FIGURE 2, Thermal", "Fig. I." or a scan's "Frg.2.".</li>
+          <li>Figures are cut out better: two figures side by side are no longer joined, a figure is no longer cut off at its axis numbers, the head of the page and the journal's logo are left out, and so are tables that stand over the figure or beside it. The page number and the publisher's line at the foot no longer end up in a caption.</li>
+          <li>Captions set side by side in two columns are read one after the other, not mixed line by line.</li>
+          <li>Text: a number or symbol that a scan set a little smaller stays in its sentence ("Fig. 1. Dependence", "where Vm is") instead of standing on a line of its own; this holds for copying, searching and every export.</li>
+          <li>Text of older journals: the joined letters ff, fi and fl are read as such ("effect", not "eVect"), and two lines printed almost on top of each other are no longer mixed letter by letter, nor is the copyright line across the page of accepted manuscripts mixed into the text.</li>
+          <li>Export tables finds more: tables made of text between ruled lines, tables beside each other under centred captions, and those whose caption stands close to the next text column. Heads set tightly side by side each go over their own column.</li>
+          <li>References: lists with the initials first ("N.M. Abreu, A.J. Brearley"), numbered without a full stop, or with initials without full stops ("Bodinier JL") were read as one single reference and are now taken apart; so is another work of the same author, printed as "——— (1993)", which was joined to the one before. This helps Check references, the BibTeX export and the reference shown at a citation.</li>
+          <li>BibTeX: many more references get author, title, journal, volume and pages. New are the styles of Copernicus journals (DOI before the year), Annual Reviews, Chinese and Indian journals ("J Geophys Res, 1998, 103: 20813", "Geosci. Front. 7 265-271"), of "J Pet 1986;27:745-50" and of older issues of the Journal of Geophysical Research, journals without page numbers, names with "Jr", and "ibid.". Titles of two sentences stay whole ("... silicate glasses. III. Raman intensities"), where the second one was taken for the journal.</li>
+          <li>Names in Meteoritics &amp; Planetary Science and other Wiley journals are read with their accents: "Stöffler", not "St€offler"; search, copy and all exports find them.</li>
+          <li>The file's name at the top no longer runs over the menus when it is long: it ends in "…", and the mark of unsaved changes stays visible.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.5.1</h3><time datetime="2026-12-26">26 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.5.1">Downloads for 0.5.1</a></header>
         <ul>
           <li>Android: the on-screen keyboard comes up, and stays, in every field. On phones without a button bar at the bottom the field lost its focus as soon as the keyboard came, and the keyboard went again; tapping the field also brings back a keyboard that was put away. The field typed in is scrolled above the keyboard.</li>
           <li>Android: the page panel has a close button that can be seen and tapped (it was squeezed to a sliver at the edge), and opening the panel no longer jumps to another page.</li>

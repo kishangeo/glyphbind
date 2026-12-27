@@ -9,7 +9,7 @@ use std::sync::Arc;
 use glyphbind_core::annotations::{list_annotations, AnnotationInfo};
 use glyphbind_core::error::GlyphbindError;
 use glyphbind_core::forms::{list_fields, FormField};
-use glyphbind_core::inspect::{DocumentMetadata, DocumentOverview, SearchHit};
+use glyphbind_core::inspect::{DocumentMetadata, DocumentOverview, SearchHit, SearchOptions};
 use glyphbind_core::outline::{list_attachments, list_bookmarks, Attachment, BookmarkEntry};
 use glyphbind_core::preflight::{run_preflight, PreflightIssue};
 use glyphbind_core::render::RenderSnapshot;
@@ -575,6 +575,9 @@ pub struct GlyphbindApp {
     pub cites_serial: u64,
     pub cite_spots: std::collections::HashMap<u32, Vec<glyphbind_core::citations::Spot>>,
     pub cite_spots_gen: u64,
+    /// The links of the pages shown (for this document and edit), read once a page.
+    pub link_spots: std::collections::HashMap<u32, std::sync::Arc<Vec<([f64; 4], glyphbind_core::outline::LinkTo)>>>,
+    pub link_spots_gen: (u64, u64),
     /// Pages that need OCR, found a few per frame: (document, edit), pages looked at, and the ones found.
     pub scans: ((u64, u64), u32, Vec<u32>),
     pub cite_back: Option<u32>,
@@ -1060,6 +1063,10 @@ pub struct GlyphbindApp {
     pub new_bookmark: String,
     pub search_query: String,
     pub search_hits: Vec<SearchHit>,
+    /// The words and options the hits are for, and the hit gone to last.
+    pub searched: (String, SearchOptions),
+    pub search_at: Option<usize>,
+    pub search_spot: Option<(u32, [f64; 4])>,
     pub search_done: bool,
     pub focus_search: bool,
     pub status_message: String,
@@ -1120,6 +1127,8 @@ impl GlyphbindApp {
             cites_serial: 0,
             cite_spots: Default::default(),
             cite_spots_gen: 0,
+            link_spots: Default::default(),
+            link_spots_gen: (0, 0),
             scans: Default::default(),
             cite_back: None,
             cite_back_spot: 0.0,
@@ -1474,6 +1483,9 @@ impl GlyphbindApp {
             new_bookmark: String::new(),
             search_query: String::new(),
             search_hits: Vec::new(),
+            searched: Default::default(),
+            search_at: None,
+            search_spot: None,
             search_done: false,
             focus_search: false,
             status_message: if cfg!(target_os = "android") { "Ready: open a PDF or start a new one.".into() } else { "Ready — open a PDF, drop one on the window, or combine files.".into() },
@@ -1649,13 +1661,67 @@ impl GlyphbindApp {
         }
     }
 
-    /// Applies an edit with undo support. On error the document is left untouched.
+    /// Goes to a page, and to a height on it (PDF points) where one is known.
+    pub fn show_spot(&mut self, page: u32, top: Option<f64>) {
+        self.select_page(page);
+        self.jump_to = top.map(|y| (page, [0.0, y, 0.0, y]));
+    }
+
+    /// Goes to a place on a page: in the middle of the view, outlined for a moment.
+    pub fn show_place(&mut self, page: u32, rect: [f64; 4]) {
+        self.select_page(page);
+        self.jump_to = Some((page, rect));
+        self.cite_flash = Some((page, rect, std::time::Instant::now()));
+    }
+
+    /// Goes to a search hit.
+    pub fn show_hit(&mut self, i: usize) {
+        let Some(hit) = self.search_hits.get(i).cloned() else { return };
+        if hit.page > self.page_count() {
+            return;
+        }
+        self.search_at = Some(i);
+        let boxes = glyphbind_core::text::locate_hit(&self.glyphs(hit.page), &self.searched.0, self.searched.1, &hit);
+        self.search_spot = None;
+        match boxes.into_iter().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) {
+            Some(b) => {
+                self.search_spot = Some((hit.page, b));
+                self.show_place(hit.page, b);
+            }
+            None => self.select_page(hit.page),
+        }
+        self.status_message = format!("Match {} of {} for \"{}\"", i + 1, self.search_hits.len(), self.searched.0.trim());
+    }
+
+    /// Goes to the next (or previous) search hit, round and round; from the page being read
+    /// when none was visited yet.
+    pub fn step_hit(&mut self, back: bool) {
+        let n = self.search_hits.len();
+        if n == 0 {
+            return;
+        }
+        let i = match (self.search_at, back) {
+            (Some(i), false) => (i + 1) % n,
+            (Some(i), true) => (i + n - 1) % n,
+            (None, false) => self.search_hits.iter().position(|h| h.at.is_some() && h.page >= self.selected_page).unwrap_or(0),
+            (None, true) => self.search_hits.iter().rposition(|h| h.at.is_some() && h.page <= self.selected_page).unwrap_or(n - 1),
+        };
+        self.show_hit(i);
+    }
+
+    /// Enter in a find box: the first time it searches, then it goes from hit to hit.
+    pub fn search_or_next(&mut self, ctx: &egui::Context) {
+        if self.search_done && !self.search_hits.is_empty() && self.searched == (self.search_query.clone(), self.search_opts) {
+            self.step_hit(ctx.input(|i| i.modifiers.shift));
+        } else {
+            self.start_search(ctx);
+        }
+    }
+
     /// Shows a comment on the page: its page, in the middle of the view, outlined for a moment.
     pub fn show_comment(&mut self, page: u32, index: usize) {
         if let Some(rect) = self.annotations.iter().find(|a| (a.page, a.index) == (page, index)).map(|a| a.rect) {
-            self.select_page(page);
-            self.jump_to = Some((page, rect));
-            self.cite_flash = Some((page, rect, std::time::Instant::now()));
+            self.show_place(page, rect);
             self.comment_focus = Some((page, index, false));
         }
     }
@@ -1712,6 +1778,7 @@ impl GlyphbindApp {
         true
     }
 
+    /// Applies an edit with undo support. On error the document is left untouched.
     pub fn edit(&mut self, f: impl FnOnce(&mut Document) -> Result<String, GlyphbindError>) {
         let Some(before) = self.take_copy() else { return };
         let Some(session) = &mut self.session else { return };
@@ -1846,6 +1913,8 @@ impl GlyphbindApp {
         self.search_query = t.search_query;
         self.search_hits = t.search_hits;
         self.search_done = t.search_done;
+        self.searched = (self.search_query.clone(), self.search_opts);
+        self.search_at = None;
         self.image_sel = None;
         self.selection.clear();
         self.page_view.clear();
@@ -1904,6 +1973,16 @@ impl GlyphbindApp {
         }
         let doc = &s.document;
         self.cite_spots.entry(page).or_insert_with(|| glyphbind_core::citations::page_citations(doc, page, &refs)).clone()
+    }
+
+    /// The links on a page: their areas and where they lead.
+    pub fn page_links(&mut self, page: u32) -> std::sync::Arc<Vec<([f64; 4], glyphbind_core::outline::LinkTo)>> {
+        let Some(s) = &self.session else { return Default::default() };
+        if self.link_spots_gen != (self.doc_serial, self.edit_gen) {
+            self.link_spots.clear();
+            self.link_spots_gen = (self.doc_serial, self.edit_gen);
+        }
+        self.link_spots.entry(page).or_insert_with(|| glyphbind_core::outline::page_links(&s.document, page).into()).clone()
     }
 
     /// Starts finding the reference list of the shown document, once.
@@ -2474,9 +2553,13 @@ impl GlyphbindApp {
                     });
                 }
                 JobResult::Search(hits) => {
-                    self.status_message = format!("{} match(es) for \"{}\"", hits.len(), self.search_query.trim());
+                    self.status_message = format!("{} match(es) for \"{}\"", hits.len(), self.searched.0.trim());
                     self.search_hits = hits;
                     self.search_done = true;
+                    self.search_at = None;
+                    if self.search_hits.iter().any(|h| h.at.is_some()) {
+                        self.step_hit(false);
+                    }
                 }
             }
         }
@@ -2493,6 +2576,7 @@ impl GlyphbindApp {
         self.show_left = true;
         self.search_done = false;
         let opts = self.search_opts;
+        self.searched = (query.clone(), opts);
         self.spawn_job(ctx, "Searching", move || JobResult::Search(glyphbind_core::inspect::search_with(&doc, &query, opts, 500)));
     }
 }

@@ -36,6 +36,45 @@ fn menu(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// Help → Office and printing: Glyphbind in Word, Excel, PowerPoint and LibreOffice, and as a
+/// printer. Each job runs in the background: Windows may ask the user for consent meanwhile.
+fn office_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
+    use glyphbind_core::officeaddin as addin;
+    let (dll, oxt) = (addin::addin_dll(), addin::libreoffice_extension());
+    if !cfg!(windows) && oxt.is_none() {
+        return;
+    }
+    ui.menu_button("📄  Office and printing", |ui| {
+        let mut job = |ui: &mut Ui, label: &'static str, what: Box<dyn FnOnce() -> Result<String, String> + Send>| {
+            app.spawn_job(ui.ctx(), label, move || crate::state::JobResult::Status(what().unwrap_or_else(|e| format!("⚠ {e}"))));
+            ui.close();
+        };
+        if let Some(dll) = dll {
+            if ui.button("Add the Glyphbind tab to Word, Excel and PowerPoint").on_hover_text("Create PDFs from the ribbon and from File, with links and bookmarks. For your account only").clicked() {
+                job(ui, "Adding the Glyphbind tab", Box::new(move || addin::add_to_office(&dll).map(|_| "Added the Glyphbind tab: close and reopen Word, Excel and PowerPoint to see it".into()).map_err(|e| e.to_string())));
+            }
+            if ui.button("Remove the Glyphbind tab").clicked() {
+                job(ui, "Removing the Glyphbind tab", Box::new(|| addin::remove_from_office().map(|_| "Removed the Glyphbind tab from Word, Excel and PowerPoint".into()).map_err(|e| e.to_string())));
+            }
+            ui.separator();
+        }
+        if cfg!(windows) {
+            if ui.button("Add the \"Glyphbind PDF\" printer…").on_hover_text("Print to it from any program to get a PDF. Windows asks for an administrator's consent").clicked() {
+                job(ui, "Adding the Glyphbind PDF printer", Box::new(|| addin::set_printer(true).map(|_| "Added the printer \"Glyphbind PDF\": pick it in any program's Print window".into()).map_err(|e| e.to_string())));
+            }
+            if ui.button("Remove the \"Glyphbind PDF\" printer…").clicked() {
+                job(ui, "Removing the Glyphbind PDF printer", Box::new(|| addin::set_printer(false).map(|_| "Removed the printer \"Glyphbind PDF\"".into()).map_err(|e| e.to_string())));
+            }
+        }
+        if let Some(oxt) = oxt {
+            ui.separator();
+            if ui.button("Add the Glyphbind menu to LibreOffice…").on_hover_text("LibreOffice opens and asks whether to install the extension").clicked() {
+                job(ui, "Opening LibreOffice", Box::new(move || crate::actions::open_external(&oxt).map(|_| "Confirm the extension in LibreOffice, then restart it".into()).map_err(|e| e.to_string())));
+            }
+        }
+    });
+}
+
 fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     let has = app.session.is_some();
     menu(ui, "File", |ui| {
@@ -414,6 +453,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             };
             ui.close();
         }
+        office_menu(ui, app);
         ui.separator();
         if crate::update::offered() {
             if item(ui, true, "⬆  Check for updates", "") {
@@ -569,9 +609,18 @@ fn toolbar(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             app.focus_search = false;
         }
         if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            app.start_search(ctx);
+            app.search_or_next(ctx);
+            keep_typing(app, &resp);
         }
     });
+}
+
+/// After Enter in a find box: Enter again goes to the next match; with the vim keys that is "n",
+/// typed outside the box.
+pub fn keep_typing(app: &GlyphbindApp, find_box: &egui::Response) {
+    if app.settings.keymap.is_none() {
+        find_box.request_focus();
+    }
 }
 
 const PHONE_SEARCH: &str = "phone_search_row";
@@ -765,7 +814,11 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
                             }
                         });
                     } else {
-                        ui.label(text);
+                        // A long name ends in "…" before the menus; the mark of a change stays.
+                        if app.is_dirty() {
+                            ui.label(RichText::new("●").strong());
+                        }
+                        ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                     }
                 } else if phone {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.label(RichText::new("📘 Glyphbind").strong().color(theme::accent(app.dark))));

@@ -2127,8 +2127,8 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
             app.redaction_marks.remove(i);
         }
         Some((i, false)) => {
-            let p = app.redaction_marks[i].0;
-            app.select_page(p);
+            let (p, r) = app.redaction_marks[i];
+            app.show_place(p, r);
         }
         None => {}
     }
@@ -2305,7 +2305,7 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             let hits = glyphbind_core::text::find_on_page(&glyphs, text.trim());
             let hits = if hits.is_empty() { glyphbind_core::text::find_on_page(&glyphs, text.split_whitespace().take(5).collect::<Vec<_>>().join(" ").as_str()) } else { hits };
             match hits.into_iter().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) {
-                Some(b) => app.cite_flash = Some((p, b, std::time::Instant::now())),
+                Some(b) => app.show_place(p, b),
                 None => app.status_message = "That line could not be found on the page".into(),
             }
         }
@@ -3071,8 +3071,7 @@ fn geospatial_section(ui: &mut Ui, app: &mut GlyphbindApp) {
                         let hit = maps.iter().find_map(|m| m.to_page(lat, lon).filter(|p| m.contains(p.0, p.1)).map(|p| (m.page, p)));
                         match hit {
                             Some((page, (x, y))) => {
-                                app.select_page(page);
-                                app.cite_flash = Some((page, [x - 6.0, y - 6.0, x + 6.0, y + 6.0], std::time::Instant::now()));
+                                app.show_place(page, [x - 6.0, y - 6.0, x + 6.0, y + 6.0]);
                                 app.status_message = format!("{} is on page {page}", geo::format_lat_lon(lat, lon));
                             }
                             None => app.status_message = "That location is not on any map in this document.".into(),
@@ -4222,7 +4221,7 @@ fn spelling(ui: &mut Ui, app: &mut GlyphbindApp) {
             if let Some(p) = page {
                 app.select_page(p);
                 if let Some(r) = m.rects.iter().copied().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) {
-                    app.cite_flash = Some((p, r, std::time::Instant::now()));
+                    app.show_place(p, r);
                 }
             }
         }
@@ -4310,8 +4309,7 @@ fn ocr_suspects_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         match act {
             Some((i, false)) => {
                 let s = app.suspects[i].0.clone();
-                app.select_page(s.page);
-                app.cite_flash = Some((s.page, s.rect, std::time::Instant::now()));
+                app.show_place(s.page, s.rect);
             }
             Some((i, true)) => {
                 let (s, fix) = app.suspects.remove(i);
@@ -4532,7 +4530,7 @@ fn accessibility_full_check(ui: &mut Ui, app: &mut GlyphbindApp) {
                 if let Some((p, area)) = go {
                     app.select_page(p);
                     match area {
-                        Some(b) => app.cite_flash = Some((p, b, std::time::Instant::now())),
+                        Some(b) => app.show_place(p, b),
                         None => app.status_message = format!("A figure on page {p} has no alt text (drawn with lines, so it cannot be outlined)"),
                     }
                 }
