@@ -131,7 +131,9 @@ jobs:
         with:
           name: windows-${{ matrix.arch }}
           path: dist
-      - shell: pwsh
+      # Windows PowerShell: it runs on the .NET Framework, as add-ins in Office do (PowerShell 7
+      # does not, and cannot make them).
+      - shell: powershell
         run: |
           $s = Get-Item dist/*-setup.exe
           Start-Process $s.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$env:RUNNER_TEMP\Glyphbind" -Wait
