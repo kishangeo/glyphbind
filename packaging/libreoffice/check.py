@@ -5,6 +5,7 @@ Needs libreoffice-writer and python3-uno. Run it where nobody uses LibreOffice (
 Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 """
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,8 +32,8 @@ try:
     cursor.ParaStyleName = "Heading 1"
     text.insertString(cursor, "Shock veins", False)
     text.insertControlCharacter(cursor, 0, False)
+    text.insertString(cursor, "a linked word", True)  # (the cursor now spans it)
     cursor.HyperLinkURL = "https://www.example.org/linked"
-    text.insertString(cursor, "a linked word", False)
     out = pathlib.Path(tempfile.mkdtemp()) / "a b+c.pdf"
     provider = ctx.getValueByName("/singletons/com.sun.star.script.provider.theMasterScriptProviderFactory").createScriptProvider("")
     macro = provider.getScript("vnd.sun.star.script:Glyphbind.Create.Export?language=Basic&location=application")
@@ -43,7 +44,8 @@ try:
     for version in (0, 2):
         macro.invoke((doc, out.as_uri(), version), (), ())
         pdf = out.read_bytes()
-        assert pdf.startswith(b"%PDF") and b"https://www.example.org/linked" in pdf and b"/Outlines" in pdf, version
+        for part in (b"%PDF", b"https://www.example.org/linked", b"/Outlines", b"/StructTreeRoot"):
+            assert part in pdf, f"version {version}: no {part} in {len(pdf)} bytes, catalog {re.findall(rb'<<[^>]*/Catalog.{{0,300}}', pdf, re.S)}, links {re.findall(rb'/URI.{{0,80}}', pdf, re.S)}"
     # The two menu entries are there to be found.
     for name in ("CreatePdf", "CreatePdfA"):
         provider.getScript(f"vnd.sun.star.script:Glyphbind.Create.{name}?language=Basic&location=application")
