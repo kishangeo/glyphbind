@@ -8,6 +8,7 @@ use lopdf::content::{Content, Operation};
 use lopdf::Encoding;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 
+use crate::inspect::SearchOptions;
 use crate::error::{GlyphbindError, Result};
 use crate::inspect::{deref, inherited_attr};
 
@@ -162,7 +163,7 @@ pub(crate) fn glyph_name_to_text(name: &[u8]) -> Option<String> {
         "bullet" => "•", "periodcentered" | "middot" => "·", "ellipsis" => "…", "degree" => "°", "plusminus" => "±", "multiply" => "×", "divide" => "÷", "mu" | "micro" => "µ",
         "similar" => "∼", "simequal" => "≃", "openbullet" => "◦", "circleplus" => "⊕", "lessmuch" => "≪", "greatermuch" => "≫", "asteriskmath" => "∗", "square" => "□", "vextendsingle" | "bar" => "|",
         "greaterorequalslant" => "≥", "lessorequalslant" => "≤", "integraldisplay" | "integraltext" => "∫", "summationdisplay" | "summationtext" => "∑", "epsilon1" => "ε", "Gamma1" => "Γ", "Delta1" => "Δ", "Theta1" => "Θ", "Lambda1" => "Λ", "Xi1" => "Ξ", "Pi1" => "Π", "Sigma1" => "Σ", "Phi1" => "Φ", "Psi1" => "Ψ", "Omega1" => "Ω", "lessorsimilar" => "≲", "greaterorsimilar" => "≳", "triangleleftsld" => "◀", "trianglerightsld" => "▶", "star" => "⋆", "theta1" => "ϑ", "phi1" => "ϕ",
-        "copyrightserif" | "circlecopyrt" => "©", "dieresis" => "¨", "acute" => "´", "grave" => "`", "cedilla" => "¸", "ring" => "˚", "caron" => "ˇ", "macron" => "¯",
+        "copyrightserif" | "circlecopyrt" => "©", "Euro" => "€", "dieresis" => "¨", "acute" => "´", "grave" => "`", "cedilla" => "¸", "ring" => "˚", "caron" => "ˇ", "macron" => "¯",
         "parenleftbig" | "parenleftBig" | "parenleftbigg" | "parenleftBigg" => "(", "parenrightbig" | "parenrightBig" | "parenrightbigg" | "parenrightBigg" => ")", "bracketleftbig" | "bracketleftBig" | "bracketleftbigg" | "bracketleftBigg" => "[",
         "bracketrightbig" | "bracketrightBig" | "bracketrightbigg" | "bracketrightBigg" => "]", "braceleftbig" | "braceleftBig" | "braceleftbigg" | "braceleftBigg" => "{", "bracerightbig" | "bracerightBig" | "bracerightbigg" | "bracerightBigg" => "}",
         "approxequal" => "≈", "lessequal" => "≤", "greaterequal" => "≥", "notequal" => "≠", "infinity" => "∞", "arrowright" => "→", "arrowleft" => "←", "dagger" => "†", "daggerdbl" => "‡",
@@ -471,6 +472,11 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
             }
         }
     }
+    for (code, name) in &names {
+        if matches!(name.as_slice(), b"ff" | b"fi" | b"fl" | b"ffi" | b"ffl") {
+            symbols.entry(*code).or_insert_with(|| String::from_utf8_lossy(name).into_owned());
+        }
+    }
     let mut font = Font { two_byte, widths, default_width, scale, encoding, id: None, names, unicode, differences_lost, symbols, private };
     if !two_byte && font.widths.is_empty() {
         // The standard fonts may come without /Widths.
@@ -565,7 +571,7 @@ fn symbol_font_char(font: &str, code: u8, name: &str) -> Option<String> {
         ]),
         "AdvPS7DB7" | "AdvP7DB7" => pick(&[(44, "∼"), (60, "≈"), (107, "⟨"), (108, "⟩")]),
         "AdvPS7CFD" => pick(&[(33, "→"), (104, "⟨"), (105, "⟩"), (163, "×")]),
-        "AdvP4C4E59" | "AdvP4C4E5E" => pick(&[(1, "Δ"), (18, "`"), (19, "´"), (22, "¯"), (23, "˚"), (58, ":"), (59, ";"), (94, "^"), (95, "˙"), (127, "¨"), (128, "¨")]),
+        "AdvP4C4E59" | "AdvP4C4E5E" => pick(&[(1, "Δ"), (18, "`"), (19, "´"), (22, "¯"), (23, "˚"), (58, ":"), (59, ";"), (94, "^"), (95, "˙"), (126, "˜"), (127, "¨"), (128, "¨")]),
         "AdvPSMP1" => pick(&[(160, "†"), (198, "·"), (213, "’"), (225, "·")]),
         "AdvPSMP4" => pick(&[(80, "≥"), (91, ">"), (92, "<")]),
         "AdvPSMPE2" => pick(&[(111, "∂")]),
@@ -612,6 +618,7 @@ fn symbol_font_char(font: &str, code: u8, name: &str) -> Option<String> {
         _ if font.starts_with("Advm1046") => pick(&[
             (39, "’"), (94, "–"), (96, "‘"), (161, "ff"), (162, "fi"), (163, "fl"), (164, "ffi"), (165, "ffl"), (168, "´"), (170, "ˆ"), (171, "¨"), (172, "˜"), (176, "¸"), (179, "°"), (223, "©"), (238, "˚"), (254, "±"),
         ]),
+        "AdvCMR10.f" => pick(&[(65, "ff"), (66, "fi"), (67, "fl")]),
         // The signs of the same papers (Elsevier, 2000 to 2004): "V100 Wm" was "∼100 μm".
         "Advcap001" => pick(&[(67, "→")]),
         "Advcap003" => pick(&[(69, "□"), (98, "●")]),
@@ -704,7 +711,13 @@ fn built_in_names(doc: &Document, dict: &Dictionary) -> Vec<(u8, Vec<u8>)> {
     let file = |k: &[u8]| desc.get(k).ok().and_then(|o| deref(doc, o).as_stream().ok()).and_then(|s| s.get_plain_content_with_limit(16 << 20).ok());
     if let Some(cff) = file(b"FontFile3") {
         let Some(t) = ttf_parser::cff::Table::parse(&cff) else { return vec![] };
-        return (0..=255u8).filter_map(|c| Some((c, t.glyph_name(t.glyph_index(c).filter(|g| g.0 != 0)?)?.as_bytes().to_vec()))).collect();
+        let own: Vec<_> = (0..=255u8).filter_map(|c| Some((c, t.glyph_name(t.glyph_index(c).filter(|g| g.0 != 0)?)?.as_bytes().to_vec()))).collect();
+        if !own.is_empty() {
+            return own;
+        }
+        // An "expert" font for the ligatures alone has them at V to Z: "eVect" is "effect".
+        let has = |n: &str| (1..t.number_of_glyphs()).any(|g| t.glyph_name(ttf_parser::GlyphId(g)) == Some(n));
+        return [(86, "ff"), (87, "fi"), (88, "fl"), (89, "ffi"), (90, "ffl")].into_iter().filter(|(_, n)| has(n)).map(|(c, n)| (c, n.as_bytes().to_vec())).collect();
     }
     let Some(font) = file(b"FontFile") else { return vec![] };
     // "dup 11 /ff put", in the part of the program that is plain text.
@@ -1295,7 +1308,7 @@ const ACCENTS: [(char, &str, &str); 12] = [
     ('˜', "anoiuANO", "ãñõĩũÃÑÕ"),
     ('˚', "auAU", "åůÅŮ"),
     ('¸', "csteCST", "çşţȩÇŞŢ"),
-    ('ˇ', "cszrenSCZRENDTg", "čšžřěňŠČŽŘĚŇĎŤǧ"),
+    ('ˇ', "cszrenSCZRENDTga", "čšžřěňŠČŽŘĚŇĎŤǧǎ"),
     ('˘', "gaueoiGAı", "ğăŭĕŏĭĞĂĭ"),
     ('¯', "aeiouAEOUı", "āēīōūĀĒŌŪī"),
     ('˙', "zgecZIGE", "żġėċŻİĠĖ"),
@@ -1478,9 +1491,66 @@ fn bucket_lines<'g>(glyphs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
             _ => lines.push((vec![g], c)),
         }
     }
-    let mut lines: Vec<Vec<&Glyph>> = lines.into_iter().map(|(l, _)| in_order(l, f)).collect();
+    let mut lines: Vec<Vec<&Glyph>> = lines.into_iter().flat_map(|(l, _)| overprinted(l, f)).map(|l| in_order(l, f)).collect();
     indices_to_their_lines(&mut lines, f);
+    strays_to_their_lines(&mut lines, f);
     lines
+}
+
+/// Two lines that a scan's text has almost on top of each other (2 pt apart, letters of 10 pt) are
+/// two lines, not one with their letters mixed.
+fn overprinted<'g>(mut line: Vec<&'g Glyph>, f: &Frame) -> Vec<Vec<&'g Glyph>> {
+    const LEAST: usize = 6;
+    if line.len() < LEAST * 2 {
+        return vec![line];
+    }
+    line.sort_by(|a, b| f.key(b).1.total_cmp(&f.key(a).1));
+    let gap = |i: usize| f.key(line[i - 1]).1 - f.key(line[i]).1;
+    let Some(at) = (LEAST..=line.len() - LEAST).max_by(|a, b| gap(*a).total_cmp(&gap(*b))).filter(|i| gap(*i) > line[*i].size * 0.1) else { return vec![line] };
+    let (a, b) = line.split_at(at);
+    let (few, many) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    let mut spans: Vec<(f64, f64, &str)> = many.iter().map(|g| (f.span(g).0, f.span(g).1, g.text.as_str())).collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // (Bars over the figures of an index, and the pieces of tall brackets, are no line.)
+    if few.iter().filter(|g| g.text.chars().all(|c| c.is_alphanumeric() || ".,()".contains(c))).count() * 10 < few.len() * 6 {
+        return vec![line];
+    }
+    // (The same letter there is one drawn twice, to look bold.)
+    let over = few.iter().filter(|g| {
+        let mid = f.key(g).0;
+        spans[..spans.partition_point(|s| s.0 < mid)].iter().rev().take(3).any(|s| s.1 > mid && s.2 != g.text)
+    });
+    if over.count() * 10 < few.len() * 6 {
+        return vec![line];
+    }
+    let (a, b) = (a.to_vec(), b.to_vec());
+    let mut out = overprinted(a, f);
+    out.extend(overprinted(b, f));
+    out
+}
+
+/// A number set a little smaller in a scan's text ("Fig. 1 . Dependence") may miss its line when
+/// the column beside stands a little higher: it goes into the gap of the line it fits in.
+fn strays_to_their_lines(lines: &mut Vec<Vec<&Glyph>>, f: &Frame) {
+    for i in 0..lines.len() {
+        if lines[i].is_empty() || lines[i].len() > 3 {
+            continue;
+        }
+        let l = &lines[i];
+        let (x0, x1, y, size) = (f.span(l[0]).0, f.span(l[l.len() - 1]).1, f.key(l[0]).1, l[0].size);
+        let fits = |o: &[&Glyph]| {
+            o.windows(2).position(|w| {
+                let (a, b) = (f.span(w[0]).1, f.span(w[1]).0);
+                a <= x0 && x1 <= b && x0 - a < size && b - x1 < size && w.iter().all(|g| (f.key(g).1 - y).abs() < size * 0.25)
+            })
+        };
+        let to = (i.saturating_sub(2)..(i + 3).min(lines.len())).filter(|j| *j != i).find_map(|j| Some((j, fits(&lines[j])? + 1)));
+        if let Some((j, at)) = to {
+            let l = std::mem::take(&mut lines[i]);
+            lines[j].splice(at..at, l);
+        }
+    }
+    lines.retain(|l| !l.is_empty());
 }
 
 /// The small digits of a formula or power may lie so far below or above the middle of their line
@@ -1772,6 +1842,120 @@ pub fn reading_lines(glyphs: &[Glyph]) -> Vec<TextLine> {
     by_direction(&refs).into_iter().flat_map(|group| reading_lines_one(&group)).collect()
 }
 
+/// [`reading_lines`], but a caption (`starts` tells its beginning, `is_caption` a whole line) is
+/// parted from an axis label before it on its line and from the column beside it. So is every
+/// other line that runs over the edge of that column.
+pub(crate) fn lines_parted(glyphs: &[Glyph], starts: impl Fn(&str) -> bool, is_caption: impl Fn(&str) -> bool) -> Vec<TextLine> {
+    let refs: Vec<&Glyph> = glyphs.iter().filter(|g| !g.text.trim().is_empty()).collect();
+    let mut out: Vec<TextLine> = Vec::new();
+    for group in by_direction(&refs) {
+        let f = Frame::of(&group);
+        let lines = reading_groups(&group, &f);
+        let starts_at = |l: &[&Glyph], x: f64| (f.span(l[0]).0 - x).abs() < 3.0;
+        let gap = |l: &[&Glyph], k: usize| f.span(l[k]).0 - f.span(l[k - 1]).1;
+        // Where a line of words begins, or goes on after a gap (not the numbers of an axis).
+        let begin: Vec<f64> = lines.iter().flat_map(|l| (0..l.len()).filter(|k| (*k == 0 || gap(l, *k) > l[*k].size * 0.9) && l[*k..].iter().filter(|g| g.text.starts_with(char::is_alphabetic)).count() >= 10).map(|k| f.span(l[k]).0).collect::<Vec<_>>()).collect();
+        // A column starts there.
+        let edge = |x: f64| begin.iter().filter(|b| (**b - x).abs() < 3.0).count() >= 4;
+        let inside = |l: &[&Glyph]| {
+            (1..l.len()).find(|k| {
+                let (size, gap, x) = (l[*k].size, gap(l, *k), f.span(l[*k]).0);
+                l[*k].text.starts_with('F') && gap > -0.3 * size && (gap > size * 0.9 || edge(x)) && starts(&make_line(&l[*k..], &f).text)
+            })
+        };
+        // The space between two columns is wider than those between the words of the line.
+        let gutter = |l: &[&Glyph], k: usize| {
+            let mut spaces: Vec<f64> = (1..l.len()).filter(|o| *o != k).map(|o| gap(l, o)).filter(|g| *g > l[k].size * 0.15).collect();
+            spaces.sort_by(f64::total_cmp);
+            gap(l, k) > l[k].size * 0.9 && spaces.get(spaces.len() / 2).is_none_or(|m| gap(l, k) > 2.2 * m)
+        };
+        let words = |l: &[&Glyph]| make_line(l, &f).text.split_whitespace().count();
+        // The label itself is not parted from its text ("Figure   10.   Schematic").
+        let whole = |l: &[&Glyph], k: usize| !is_caption(&make_line(l, &f).text) || words(&l[..k]) > 3 || words(&l[k..]) <= 3 && is_caption(&make_line(&l[..k], &f).text);
+        let mut columns: Vec<f64> = Vec::new();
+        for (n, l) in lines.iter().enumerate() {
+            // Two captions of a few lines side by side: where the next line goes on after a gap.
+            if let Some(k) = inside(l).filter(|k| gap(l, *k) > l[*k].size * 0.9 && !edge(f.span(l[*k]).0) && is_caption(&make_line(&l[..*k], &f).text)) {
+                let x = f.span(l[k]).0;
+                columns.extend(lines.iter().skip(n + 1).take(3).find_map(|o| (1..o.len()).filter(|k| gap(o, *k) > o[*k].size * 0.9).map(|k| f.span(o[k]).0).find(|c| (c - x).abs() < 20.0)));
+            }
+            let found = inside(l).or_else(|| (1..l.len()).find(|k| edge(f.span(l[*k]).0) && gutter(l, *k) && whole(l, *k)).filter(|_| is_caption(&make_line(l, &f).text)));
+            columns.extend(found.map(|k| f.span(l[k]).0).filter(|x| edge(*x)));
+        }
+        // Over a column's edge: with a wide gap, or beside lines that start there.
+        let over = |l: &[&Glyph]| {
+            (1..l.len()).find(|k| {
+                let (size, gap, (x, y)) = (l[*k].size, gap(l, *k), (f.span(l[*k]).0, f.key(l[*k]).1));
+                columns.iter().any(|c| (c - x).abs() < 3.0) && gap > -0.3 * size && (gap > size * 0.6 || lines.iter().any(|o| starts_at(o, x) && (f.key(o[0]).1 - y).abs() < size * 1.6))
+            })
+        };
+        let mut beside = Vec::new();
+        // Lines of a caption end where a gap follows that no text has: axis numbers come after it.
+        let mut left: Option<(f64, f64)> = None;
+        for l in &lines {
+            // (After the letter of a panel at its left.)
+            let from = left.and_then(|(x, _)| (1..l.len()).find(|k| gap(l, *k) > l[*k].size && (f.span(l[*k]).0 - x).abs() < 3.0)).unwrap_or(0);
+            if from > 0 {
+                beside.push(make_line(&l[..from], &f));
+            }
+            let l = &l[from..];
+            let caption = inside(l);
+            if caption.is_none() && left.is_some_and(|(_, x1)| f.span(l[0]).0 > x1) && words(l) <= 3 {
+                // An axis number between two lines of the caption.
+                beside.push(make_line(l, &f));
+                continue;
+            }
+            left = if is_caption(&make_line(l, &f).text) { Some((f.span(l[0]).0, 0.0)) } else { left.filter(|(x, _)| starts_at(l, *x)) };
+            let cut = over(l).filter(|k| whole(l, *k)).or_else(|| left.and_then(|_| (1..l.len()).find(|k| gap(l, *k) > l[*k].size * 2.0 && words(&l[*k..]) <= 3 && whole(l, *k))));
+            // Labels of a figure, and the text beside it.
+            let cut = cut.or_else(|| (1..l.len()).find(|k| edge(f.span(l[*k]).0) && gutter(l, *k) && whole(l, *k)));
+            let cut = cut.or_else(|| (1..l.len()).find(|k| gap(l, *k) > l[*k].size * 2.5 && words(&l[..*k]) <= 3 && words(&l[*k..]) > 3 && whole(l, *k)));
+            // Numbers along an axis after a line of the column beside it.
+            let cut = cut.or_else(|| (1..l.len()).find(|k| gap(l, *k) > l[*k].size * 1.5 && words(&l[..*k]) > 3 && make_line(&l[*k..], &f).text.split_whitespace().all(|w| w.parse::<f64>().is_ok())));
+            if let Some((_, x1)) = &mut left {
+                *x1 = x1.max(f.span(l[cut.unwrap_or(l.len()) - 1]).1);
+            }
+            match caption.or(cut) {
+                Some(k) => {
+                    out.push(make_line(&l[..k], &f));
+                    let right = make_line(&l[k..], &f);
+                    if caption.is_some() { out.push(right) } else { beside.push(right) }
+                }
+                None => {
+                    if left.is_none() {
+                        out.append(&mut beside);
+                    }
+                    out.push(make_line(l, &f));
+                }
+            }
+        }
+        out.append(&mut beside);
+    }
+    // A caption's lines one after another, as they stand on the page.
+    let mut i = 0;
+    while i < out.len() {
+        // (No wider than its first line, unless that is the label alone.)
+        let (mut first, mut right) = (i, if out[i].text.split_whitespace().count() > 3 { out[i].bbox[2] } else { f64::MAX });
+        while is_caption(&out[first].text) {
+            let l = &out[i];
+            let indent = if i == first { 15.0 } else { 4.0 };
+            let under = |o: &TextLine| (o.bbox[0] - l.bbox[0]).abs() < indent && o.bbox[2] < right + 2.0 * l.size && (o.size - l.size).abs() < 0.6 && (-l.size * 0.5..l.size * 0.9).contains(&(l.bbox[1] - o.bbox[3])) && o.bbox[1] < l.bbox[1] - l.size * 0.5;
+            let Some(next) = (0..out.len()).find(|n| !(first..=i).contains(n) && under(&out[*n]) && !is_caption(&out[*n].text)) else { break };
+            let l = out.remove(next);
+            right = if right == f64::MAX { l.bbox[2] } else { right.max(l.bbox[2]) };
+            if next < first {
+                first -= 1;
+            } else {
+                i += 1;
+            }
+            out.insert(i, l);
+        }
+        i += 1;
+    }
+    out.retain(|l| !l.text.is_empty());
+    out
+}
+
 fn reading_lines_one(refs: &[&Glyph]) -> Vec<TextLine> {
     if refs.is_empty() {
         return vec![];
@@ -2006,22 +2190,58 @@ pub fn text_in_rect(glyphs: &[Glyph], rect: [f64; 4]) -> Vec<TextLine> {
 
 /// Boxes (one per line touched) of every case-insensitive occurrence of `query`.
 pub fn find_on_page(glyphs: &[Glyph], query: &str) -> Vec<[f64; 4]> {
-    let needle: Vec<char> = query.to_lowercase().chars().filter(|c| !c.is_whitespace()).map(alike).collect();
-    if needle.is_empty() {
-        return vec![];
-    }
+    find_matches(glyphs, query, SearchOptions::default())
+}
+
+/// [`find_on_page`] with the search's options (whole words, match case).
+pub fn find_matches(glyphs: &[Glyph], query: &str, opts: SearchOptions) -> Vec<[f64; 4]> {
+    let (flat, found) = matches(glyphs, query, opts);
+    found.into_iter().flat_map(|m| match_boxes(glyphs, &flat, m)).collect()
+}
+
+/// The boxes of one hit of [`crate::inspect::search_with`], told from the page's other hits by
+/// the words around it (the search reads a page column by column, the glyphs come as drawn).
+pub fn locate_hit(glyphs: &[Glyph], query: &str, opts: SearchOptions, hit: &crate::inspect::SearchHit) -> Vec<[f64; 4]> {
+    let Some((from, to)) = hit.at else { return vec![] };
+    let (flat, found) = matches(glyphs, query, opts);
+    let around: Vec<char> = hit.snippet.chars().collect();
+    let plain = |s: &[char]| s.iter().filter(|c| !c.is_whitespace() && **c != '…').flat_map(|c| c.to_lowercase()).map(alike).collect::<Vec<char>>();
+    let (before, after) = (plain(&around[..from.min(around.len())]), plain(&around[to.min(around.len())..]));
+    let low = |c: &(char, usize)| c.0.to_lowercase().next().unwrap_or(c.0);
+    let agree = |m: &(usize, usize)| {
+        let left = flat[..m.0].iter().rev().map(low).zip(before.iter().rev()).take_while(|(a, b)| a == *b).count();
+        left + flat[m.1..].iter().map(low).zip(&after).take_while(|(a, b)| a == *b).count()
+    };
+    // (`max_by_key` takes the last of equals; the first is as likely as any and easier to follow.)
+    found.into_iter().rev().max_by_key(agree).map(|m| match_boxes(glyphs, &flat, m)).unwrap_or_default()
+}
+
+/// The boxes, one per line, of the characters `m` of the page's text without its spaces.
+fn match_boxes(glyphs: &[Glyph], flat: &[(char, usize)], m: (usize, usize)) -> Vec<[f64; 4]> {
+    let hit: Vec<&Glyph> = glyphs[flat[m.0].1..=flat[m.1 - 1].1].iter().collect();
+    group_lines(&hit).into_iter().map(|l| l.bbox).collect()
+}
+
+/// The page's characters without spaces, each with its glyph, and where `query` stands in them.
+fn matches(glyphs: &[Glyph], query: &str, opts: SearchOptions) -> (Vec<(char, usize)>, Vec<(usize, usize)>) {
+    let read = |s: &str| if opts.match_case { s.to_string() } else { s.to_lowercase() };
+    let needle: Vec<char> = read(query).chars().filter(|c| !c.is_whitespace()).map(alike).collect();
     // Match on the glyph stream with whitespace ignored, so line breaks and spacing don't matter.
     let flat: Vec<(char, usize)> = glyphs
         .iter()
         .enumerate()
-        .flat_map(|(i, g)| g.text.to_lowercase().chars().filter(|c| !c.is_whitespace()).map(|c| (alike(c), i)).collect::<Vec<_>>())
+        .flat_map(|(i, g)| read(&g.text).chars().filter(|c| !c.is_whitespace()).map(|c| (alike(c), i)).collect::<Vec<_>>())
         .collect();
-    // The hyphen of a word broken at a line end ("ringwood-" / "ite") may be passed over.
-    let breaks = |k: usize| k > 0 && k + 1 < flat.len() && flat[k].0 == '-' && flat[k - 1].0.is_alphabetic() && flat[k + 1].0.is_alphabetic() && {
-        let (a, b) = (&glyphs[flat[k].1], &glyphs[flat[k + 1].1]);
+    let mut out = Vec::new();
+    if needle.is_empty() {
+        return (flat, out);
+    }
+    let off_line = |a: &Glyph, b: &Glyph| {
         let (x, y) = (b.center().0 - a.center().0, b.center().1 - a.center().1);
         (y * a.dir.0 - x * a.dir.1).abs() > a.size * 0.5
     };
+    // The hyphen of a word broken at a line end ("ringwood-" / "ite") may be passed over.
+    let breaks = |k: usize| k > 0 && k + 1 < flat.len() && flat[k].0 == '-' && flat[k - 1].0.is_alphabetic() && flat[k + 1].0.is_alphabetic() && off_line(&glyphs[flat[k].1], &glyphs[flat[k + 1].1]);
     let ends_at = |i: usize| {
         let (mut k, mut n) = (i, 0);
         while n < needle.len() {
@@ -2034,19 +2254,30 @@ pub fn find_on_page(glyphs: &[Glyph], query: &str) -> Vec<[f64; 4]> {
         }
         Some(k)
     };
-    let mut out = Vec::new();
+    // Whether the word goes on from character k - 1 to k.
+    let joined = |k: usize| {
+        if k == 0 || k >= flat.len() || ![flat[k - 1].0, flat[k].0].iter().all(|c| c.is_alphanumeric() || *c == '_') {
+            return false;
+        }
+        let (i, j) = (flat[k - 1].1, flat[k].1);
+        let (a, b) = (&glyphs[i], &glyphs[j]);
+        let along = |g: &Glyph, end: bool| {
+            let half = ((g.bbox[2] - g.bbox[0]) * a.dir.0.abs() + (g.bbox[3] - g.bbox[1]) * a.dir.1.abs()) / 2.0;
+            g.center().0 * a.dir.0 + g.center().1 * a.dir.1 + if end { half } else { -half }
+        };
+        i == j || (j == i + 1 && !a.space_after && !b.space_before && !off_line(a, b) && along(b, false) - along(a, true) < a.size * 0.15)
+    };
     let mut i = 0;
     while i < flat.len() {
-        if let Some(end) = ends_at(i) {
-            let (a, b) = (flat[i].1, flat[end - 1].1);
-            let hit: Vec<&Glyph> = glyphs[a..=b].iter().collect();
-            out.extend(group_lines(&hit).into_iter().map(|l| l.bbox));
-            i = end;
-        } else {
-            i += 1;
+        match ends_at(i).filter(|end| !opts.whole_words || !(joined(i) || joined(*end))) {
+            Some(end) => {
+                out.push((i, end));
+                i = end;
+            }
+            None => i += 1,
         }
     }
-    out
+    (flat, out)
 }
 
 /// Redaction result.
@@ -2462,6 +2693,27 @@ mod tests {
             assert_eq!(crate::inspect::search_text(&d, q, 5).len(), 1, "{q}");
             assert_eq!(find_on_page(&g, q).len(), 1, "{q}");
         }
+    }
+
+    #[test]
+    fn lines_almost_on_top_of_each_other_are_not_mixed() {
+        let d = page("BT 1 0 0 1 72 700 Tm /F1 10 Tf (Here we adopt the gradient) Tj 1 0 0 1 72 698 Tm (estimated by Brown and all) Tj ET", courier());
+        assert_eq!(page_text(&d, 1).split_whitespace().collect::<Vec<_>>().join(" "), "Here we adopt the gradient estimated by Brown and all");
+        // The bars over a crystal's indices stay with them.
+        let d = page("BT 1 0 0 1 72 700 Tm /F1 10 Tf (1013 1012 1011 1120) Tj 1 0 0 1 72 702 Tm (--- --- --- ---) Tj ET", courier());
+        assert_eq!(page_text(&d, 1).lines().filter(|l| !l.trim().is_empty()).count(), 1);
+        // Drawn twice to look bold: one line.
+        let d = page("BT 1 0 0 1 72 700 Tm /F1 10 Tf (Results and discussion) Tj 1 0 0 1 72.3 698.8 Tm (Results and discussion) Tj ET", courier());
+        assert_eq!(page_text(&d, 1).lines().filter(|l| !l.trim().is_empty()).count(), 1);
+    }
+
+    #[test]
+    fn a_smaller_number_stays_in_its_line() {
+        // The left column stands 3 pt higher; the "1." of the caption is set smaller than its words.
+        let at = |t: &str, x: f64, y: f64, size: f64| format!("1 0 0 1 {x} {y} Tm /F1 {size} Tf ({t}) Tj ");
+        let s = [at("in the melt.", 72.0, 703.5, 10.0), at("Fig.", 200.0, 700.0, 10.0), at("1.", 226.0, 699.5, 8.0), at("Dependence", 240.0, 700.0, 10.0)];
+        let d = page(&format!("BT {} ET", s.concat()), courier());
+        assert!(page_text(&d, 1).contains("Fig. 1. Dependence"), "{}", page_text(&d, 1));
     }
 
     #[test]

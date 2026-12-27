@@ -902,6 +902,21 @@ enum Commands {
     },
     /// Convert an XPS or OpenXPS document to PDF (text stays text)
     FromXps { input: PathBuf, output: PathBuf },
+    /// Convert a Word, Excel, PowerPoint or OpenDocument file to PDF with Microsoft Office or
+    /// LibreOffice: links stay links and headings become bookmarks
+    FromOffice { input: PathBuf, output: PathBuf },
+    /// Windows: add the Glyphbind tab to Word, Excel and PowerPoint for this user (--remove takes
+    /// it away)
+    OfficeAddin {
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Windows: add the "Glyphbind PDF" printer (--remove takes it away); Windows asks for an
+    /// administrator's consent
+    Printer {
+        #[arg(long)]
+        remove: bool,
+    },
     /// Page boxes: list them, or --set TrimBox=LEFT,BOTTOM,RIGHT,TOP (margins in points inside
     /// the media box; 0,0,0,0 removes it; CropBox, TrimBox, BleedBox, ArtBox) into --output
     Boxes {
@@ -2045,6 +2060,23 @@ fn run(cli: Cli) -> Res {
             doc.save(&output)?;
             println!("Wrote {} ({} page(s))", output.display(), doc.get_pages().len());
         }
+        Commands::FromOffice { input, output } => {
+            glyphbind_core::create::office_to_pdf(&input, &output)?;
+            println!("Wrote {}", output.display());
+        }
+        Commands::OfficeAddin { remove } => {
+            use glyphbind_core::officeaddin as addin;
+            if remove {
+                addin::remove_from_office()?;
+            } else {
+                addin::add_to_office(&addin::addin_dll().ok_or("The Office add-in (office\\GlyphbindOffice.dll) is not beside this program")?)?;
+            }
+            println!("{} Restart Word, Excel and PowerPoint.", if remove { "Removed the Glyphbind tab." } else { "Added the Glyphbind tab." });
+        }
+        Commands::Printer { remove } => {
+            glyphbind_core::officeaddin::set_printer(!remove)?;
+            println!("{} the {} printer.", if remove { "Removed" } else { "Added" }, glyphbind_core::officeaddin::PRINTER);
+        }
         Commands::Boxes { input, set, pages, output } => {
             let mut s = open(&input)?;
             let total = s.document.get_pages().len() as u32;
@@ -2093,6 +2125,7 @@ fn run(cli: Cli) -> Res {
                         let abs = std::path::absolute(&input).unwrap_or_else(|_| input.clone());
                         std::fs::write(f, glyphbind_core::review::comments_markdown_linked(&s.document, &title, glyphbind_core::review::GroupBy::Page, Some(&abs)))?
                     }
+                    "tsv" => std::fs::write(f, glyphbind_core::review::comments_tsv(&s.document))?,
                     "csv" => std::fs::write(f, glyphbind_core::annotations::comments_csv(&s.document))?,
                     _ => std::fs::write(f, glyphbind_core::annotations::export_comments_fdf(&s.document, &name)?)?,
                 }

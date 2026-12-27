@@ -11,6 +11,7 @@ on:
       - "packaging/linux/**"
       - "packaging/macos/**"
       - "packaging/tesseract/**"
+      - "packaging/libreoffice/**"
       - "packaging/ocr-check.sh"
       - ".github/actions/**"
       - "crates/glyphbind-app/src/macos.rs"
@@ -21,6 +22,12 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - name: The LibreOffice extension
+        run: |
+          sudo apt-get update >/dev/null
+          sudo apt-get install -y --no-install-recommends libreoffice-writer python3-uno >/dev/null
+          python3 packaging/libreoffice/build.py dist/oxt
+          /usr/bin/python3 packaging/libreoffice/check.py dist/oxt/Glyphbind.oxt
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/tesseract

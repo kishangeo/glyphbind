@@ -519,15 +519,19 @@ pub fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
         ui.label(RichText::new(format!("⚠ {b}")).small());
     }
     if !app.redaction_log.is_empty() && ui.button("Save the redaction audit report…").on_hover_text("One page listing every redacted page, the number of areas, the label, when and by whom").clicked() {
-        let title = crate::actions::stem(app);
-        let when = glyphbind_core::sign::now_text();
-        let r = glyphbind_core::review::redaction_report(&format!("{title}.pdf"), &app.author, &when, &app.redaction_log);
-        if let Some(path) = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{title}_redaction_report.pdf")).save_file() {
-            app.status_message = match r.and_then(|mut d| d.save(&path).map(|_| ()).map_err(Into::into)) {
-                Ok(()) => format!("Saved {}", path.display()),
-                Err(e) => format!("⚠ {e}"),
-            };
-        }
+        app.named(save_redaction_report);
+    }
+}
+
+fn save_redaction_report(app: &mut GlyphbindApp) {
+    let title = crate::actions::stem(app);
+    let when = glyphbind_core::sign::now_text();
+    let r = glyphbind_core::review::redaction_report(&format!("{title}.pdf"), &app.author, &when, &app.redaction_log);
+    if let Some(path) = crate::dialog::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{title}_redaction_report.pdf")).save_file() {
+        app.status_message = match r.and_then(|mut d| d.save(&path).map(|_| ()).map_err(Into::into)) {
+            Ok(()) => format!("Saved {}", path.display()),
+            Err(e) => format!("⚠ {e}"),
+        };
     }
 }
 

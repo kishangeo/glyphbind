@@ -265,15 +265,15 @@ fn articles(ui: &mut Ui, app: &mut GlyphbindApp) {
                 ui.label(RichText::new(&a.title).strong());
             });
             ui.horizontal_wrapped(|ui| {
-                for (n, (p, _)) in a.beads.iter().enumerate() {
-                    if crate::ui::small(ui, format!("{} · p.{p}", n + 1)).on_hover_text("Go to this part").clicked() {
-                        go = Some(*p);
+                for (n, bead) in a.beads.iter().enumerate() {
+                    if crate::ui::small(ui, format!("{} · p.{}", n + 1, bead.0)).on_hover_text("Go to this part").clicked() {
+                        go = Some(*bead);
                     }
                 }
             });
         }
-        if let Some(p) = go {
-            app.select_page(p);
+        if let Some((p, r)) = go {
+            app.show_place(p, r);
         }
         if let Some(i) = remove {
             app.edit(|d| glyphbind_core::articles::remove_article(d, i).map(|_| "Deleted the article".to_string()));
@@ -312,14 +312,14 @@ fn bookmarks_tab(ui: &mut Ui, app: &mut GlyphbindApp) {
                 let label = ui.selectable_label(active, format!("🔖 {text}"));
                 if let Some(p) = b.page {
                     if label.on_hover_text(format!("Page {p}")).clicked() {
-                        go = Some(p);
+                        go = Some((p, b.top));
                     }
                 }
             });
         }
     });
-    if let Some(p) = go {
-        app.select_page(p);
+    if let Some((p, top)) = go {
+        app.show_spot(p, top);
     }
 }
 
@@ -557,12 +557,14 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
         }
     }
     if let Some((page, index, state, marked)) = set_state {
-        let author = app.author.clone();
-        app.edit(|d| glyphbind_core::annotations::set_review_state(d, page, index, &state, marked, &author).map(|_| match marked {
-            Some(true) => "Checked".to_string(),
-            Some(false) => "Unchecked".to_string(),
-            None => format!("Status: {state}"),
-        }));
+        app.named(move |app| {
+            let author = app.author.clone();
+            app.edit(|d| glyphbind_core::annotations::set_review_state(d, page, index, &state, marked, &author).map(|_| match marked {
+                Some(true) => "Checked".to_string(),
+                Some(false) => "Unchecked".to_string(),
+                None => format!("Status: {state}"),
+            }));
+        });
     }
     if let Some((page, index)) = app.reply_to {
         ui.separator();
@@ -577,10 +579,11 @@ pub fn comments_list(ui: &mut Ui, app: &mut GlyphbindApp) {
             }
         });
         if send_reply {
-            let (text, author) = (app.reply_text.clone(), app.author.clone());
-            app.edit(|d| glyphbind_core::annotations::add_reply(d, page, index, &text, &author).map(|_| "Added a reply".to_string()));
-            app.reply_to = None;
-            app.reply_text.clear();
+            app.named(move |app| {
+                let (text, author) = (std::mem::take(&mut app.reply_text), app.author.clone());
+                app.edit(|d| glyphbind_core::annotations::add_reply(d, page, index, &text, &author).map(|_| "Added a reply".to_string()));
+                app.reply_to = None;
+            });
         }
     }
     if let Some(r) = reply_open {
@@ -619,8 +622,12 @@ fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         resp.request_focus();
         app.focus_search = false;
     }
-    if clicked || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
-        app.start_search(ctx);
+    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if clicked || enter {
+        app.search_or_next(ctx);
+        if enter && !crate::ui::touch() {
+            super::topbar::keep_typing(app, &resp);
+        }
     }
     ui.horizontal_wrapped(|ui| {
         let o = &mut app.search_opts;
@@ -682,19 +689,30 @@ fn search_tab(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     hint(ui, app, &format!("{} result(s)", app.search_hits.len()));
     let mut go = None;
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        for h in &app.search_hits {
-            let resp = egui::Frame::group(ui.style()).corner_radius(8.0).show(ui, |ui| {
+        for (i, h) in app.search_hits.iter().enumerate() {
+            let here = app.search_at == Some(i);
+            let mut frame = egui::Frame::group(ui.style()).corner_radius(8.0);
+            if here {
+                frame = frame.fill(ui.visuals().selection.bg_fill);
+            }
+            let resp = frame.show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(format!("Page {}", h.page)).small().strong());
                 ui.label(RichText::new(&h.snippet).small());
             });
             if resp.response.interact(Sense::click()).clicked() {
-                go = Some(h.page);
+                go = Some(i);
+            }
+            // Gone to with Enter or F3: its line stays in sight.
+            let seen = egui::Id::unique("search_hit_seen");
+            if here && ui.data(|d| d.get_temp(seen)) != Some((app.doc_serial, i)) {
+                ui.data_mut(|d| d.insert_temp(seen, (app.doc_serial, i)));
+                resp.response.scroll_to_me(None);
             }
         }
     });
-    if let Some(p) = go {
-        app.select_page(p);
+    if let Some(i) = go {
+        app.show_hit(i);
         app.tool = if app.tool == Tool::Organize { Tool::View } else { app.tool };
     }
 }

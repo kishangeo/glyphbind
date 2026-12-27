@@ -3,9 +3,10 @@
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 
-use lopdf::Document;
+use lopdf::{Document, Object, ObjectId};
 
 use crate::error::{GlyphbindError, Result};
+use crate::inspect::deref;
 use crate::impose::{finish, fit, prepared, sheet};
 use crate::render::RenderSnapshot;
 
@@ -140,14 +141,52 @@ pub fn scale_to_paper(doc: &Document, size: (f64, f64)) -> Result<Document> {
         return Err(GlyphbindError::InvalidArgument("The paper is too small".into()));
     }
     let (mut d, forms) = prepared(doc)?;
-    let mut sheets = Vec::new();
-    for (id, w, h) in forms {
+    let real = |v: f64| Object::Real(v as f32);
+    let old: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    let mut maps = std::collections::HashMap::new();
+    let mut links = Vec::new();
+    for ((id, w, h), pid) in forms.into_iter().zip(&old) {
         // Landscape pages go on landscape paper.
         let (pw, ph) = if (w > h) != (size.0 > size.1) { (size.1, size.0) } else { size };
         let m = fit(w, h, 0.0, 0.0, pw, ph);
-        sheets.push(sheet(&mut d, pw, ph, &[(id, m)], "", ""));
+        // The new page takes the old one's place, so links and bookmarks still find it.
+        let new = sheet(&mut d, pw, ph, &[(id, m)], "", "");
+        let page = d.objects.remove(&new).unwrap_or(Object::Null);
+        d.objects.insert(*pid, page);
+        // From the old page's coordinates: the form's own matrix, then the fit.
+        let f: Vec<f64> = d.get_object(id)?.as_stream()?.dict.get(b"Matrix")?.as_array()?.iter().filter_map(|v| v.as_float().ok()).map(f64::from).collect();
+        let m = [f[0] * m[0], f[1] * m[3], f[2] * m[0], f[3] * m[3], f[4] * m[0] + m[4], f[5] * m[3] + m[5]];
+        maps.insert(*pid, m);
+        for a in crate::annotations::page_annots(doc, *pid) {
+            let Ok(mut a) = deref(doc, &a).as_dict().cloned() else { continue };
+            if a.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Link") {
+                continue;
+            }
+            for key in [b"Rect".as_slice(), b"QuadPoints"] {
+                let Some(v) = a.get(key).ok().and_then(|v| deref(doc, v).as_array().ok()) else { continue };
+                let v: Vec<f64> = v.iter().filter_map(|v| deref(doc, v).as_float().ok()).map(f64::from).collect();
+                let v: Vec<Object> = v.chunks_exact(2).flat_map(|p| [real(m[0] * p[0] + m[2] * p[1] + m[4]), real(m[1] * p[0] + m[3] * p[1] + m[5])]).collect();
+                a.set(key, v);
+            }
+            a.remove(b"P");
+            a.remove(b"StructParent");
+            links.push((*pid, d.add_object(a)));
+        }
     }
-    finish(d, sheets)
+    for pid in &old {
+        let on: Vec<Object> = links.iter().filter(|l| l.0 == *pid).map(|l| l.1.into()).collect();
+        if !on.is_empty() {
+            d.get_dictionary_mut(*pid)?.set("Annots", on);
+        }
+    }
+    let kept = doc.catalog()?;
+    for key in [b"Outlines".as_slice(), b"Dests", b"OpenAction", b"PageLabels"] {
+        if let Ok(v) = kept.get(key) {
+            d.catalog_mut()?.set(key, v.clone());
+        }
+    }
+    crate::outline::move_places(&mut d, &maps);
+    finish(d, old)
 }
 
 #[cfg(test)]

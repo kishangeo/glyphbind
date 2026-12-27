@@ -15,6 +15,9 @@ const MAX_RECENT: usize = 30;
 pub struct Settings {
     pub dark: Option<bool>,
     pub author: Option<String>,
+    /// The user has said which name their comments carry (perhaps none). Up to version 0.5.1 the
+    /// program's own author was filled in and saved for everyone: such a name is only offered.
+    pub author_asked: bool,
     pub ocr_lang: Option<String>,
     pub last_dir: Option<PathBuf>,
     /// Folder indexed by the Library tool.

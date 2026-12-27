@@ -72,6 +72,11 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.6.0:
+- Links in a PDF can be clicked, and bookmarks and search results open at their exact place.
+- Combining, inserting and deleting pages keeps links, bookmarks, form fields, layers and page numbers.
+- More figures, tables and references are found and exported correctly.
+
 Version 0.5.1:
 - More scale bars are found, and fewer other strokes are taken for one.
 - Figures of scanned papers are cut out of the page when exported.

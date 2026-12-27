@@ -162,8 +162,10 @@ Search options: **Whole words**, **Match case**, and also searching **Bookmarks*
 **Comments** (their hits are listed first), and **Attachments** (attached PDFs and text
 files; a hit names the file and its page).
 
-- Type in the search box (Ctrl+F) and press Enter. Results are listed in the side panel's
-  search tab and highlighted on the page.
+- Type in the search box (Ctrl+F) and press Enter: the first match comes to the middle of the
+  view, outlined. **Enter** again or **F3** goes to the next match, with **Shift** to the previous.
+- All results are listed in the side panel's search tab and highlighted on the page; click one
+  to go to it.
 - To search all your PDFs at once, use the Library (section 9).
 
 ### 2.4 Clickable citations
@@ -174,6 +176,10 @@ reference (outlined for a few seconds); **↩ Back to page N** returns.
 
 Works for numbered and author–year styles. Citations broken across two lines in author–year
 papers are not found; documents over 400 pages are not scanned.
+
+**Links on the page.** Point at a link to see where it leads and click it: a web or mail address opens
+in your browser or mail program, a link inside the file goes to its place, and **Back** at the top
+returns you. Links to programs or files on the computer are shown but never opened.
 
 ## 3. Customizing the toolbar
 
@@ -433,6 +439,9 @@ On macOS, Linux and Android the checker and British and American English come wi
 Sticky notes, text boxes, callouts, highlight / underline / strike-out, freehand drawing,
 rectangles, ellipses, lines, arrows, polygons, clouds, insert marks, stamps (standard or
 your own image) and replies. The side panel's comment tab lists all comments.
+
+**Your name on comments**: before your first comment the app asks which name to put on it; choose
+*Leave out my name* for none. Change it any time under *Author* in the Comment tool.
 
 **Typing and changing a comment**: after you place a sticky note, its text box opens in the
 comment list: type the note and choose **Save**. To change a comment later, choose **Edit** on
@@ -723,6 +732,22 @@ collection open in Zotero.
   several photos as its own picture.
 - **JPEG 2000…** saves the current page as a .jp2 image (about 20:1 compression). On the
   command line, `convert file.pdf out.jp2 --pages 1-5` writes one image per page.
+- **File → Create PDF from Office file…** converts Word, Excel, PowerPoint and OpenDocument files
+  through Microsoft Office, or LibreOffice where Office is not installed. Links stay links, Word's
+  headings become bookmarks, and web and mail addresses typed as plain text become links.
+- **The Glyphbind tab in Word, Excel and PowerPoint** (Windows; ticked in the installer, or
+  Help → Office and printing): **Create PDF** saves the open document as a PDF and opens it here;
+  **Preferences** sets how. **Create and E-mail** attaches the PDF to a new message, which you send
+  yourself. **Create Small PDF** and **Create PDF/A** do what they say. In Word, **Mail Merge** makes
+  one PDF for each record, and **Comments from PDF** brings a reviewer's comments into the document,
+  each on the words it marks (one whose words are not found goes to the start, with its page number).
+  **File → Save as Glyphbind PDF** is the same as Create PDF. The Store version cannot add the tab.
+- **The Glyphbind PDF printer** (Windows; Help → Office and printing, or the installer): choose it in
+  any program's Print window to get a PDF. Windows asks for an administrator's consent when it is
+  added, and each print asks where to save. Printing carries no links or bookmarks, in any program:
+  use the Glyphbind tab when you want them.
+- **The Glyphbind menu in LibreOffice** (Windows, macOS, Linux): Help → Office and printing → Add the
+  Glyphbind menu to LibreOffice; confirm the extension there and restart it.
 - **File → Create PDF from XPS file…** (or open or drop an .xps file) converts XPS and OpenXPS documents (for example from
   Windows' "Microsoft XPS Document Writer"). Text stays searchable text in the document's own
   fonts, with gradients as real gradients.
@@ -884,7 +909,7 @@ command; every command writes a new file and leaves the input unchanged.
 | Group | Commands |
 |---|---|
 | Read | `inspect`, `preflight`, `text`, `search`, `scale-bars`, `compare` (alias `diff`, exit code 1 when different), `verify` (`--revocation`) |
-| Pages | `merge`, `split`, `split-by` (`--every N`, `--size-mb X`, `--bookmarks`), `rotate`, `bates`, `impose` (`--n-up 2x2 --border`, `--booklet`, `--poster 200 --tile a4 --overlap 18`) |
+| Pages | `merge` (each file's links, page numbers and bookmarks stay, under a bookmark with its name), `split`, `split-by` (`--every N`, `--size-mb X`, `--bookmarks`), `rotate`, `bates`, `impose` (`--n-up 2x2 --border`, `--booklet`, `--poster 200 --tile a4 --overlap 18`) |
 | Signatures and encryption | `sign` (`--certify 1/2/3`), `verify`, `ltv`, `protect --policy`, `policies`, `policy-add`, `policy-remove`, `encrypt-cert` (`--cert` per recipient, `--allow print,copy,…`), `decrypt-cert` (`--id my.pfx`) |
 | Edit and protect | `redact` (`--text`, `--pattern` email / phone / card / ssn / date / url / doi, `--regex`, `--dry-run`), `links`, `initial-view`, `sanitize`, `protect`, `unlock`, `sign`, `ltv` |
 | Optimize and standards | `optimize`, `space`, `ocr`, `languages`, `pdfa`, `pdfx`, `cmyk`, `grayscale`, `embed-fonts`, `tag`, `marks`, `hairlines` |
@@ -957,6 +982,7 @@ On Windows, `glyphbind.exe` is a small program that runs the command line inside
 | Ctrl+Z / Ctrl+Y | Undo / Redo |
 | Ctrl+C | Copy the selected text |
 | Ctrl+F | Find |
+| F3 / Shift+F3 | Next / previous match |
 | Ctrl+L | Full screen (Esc leaves) |
 | Ctrl++ / Ctrl+- / Ctrl+wheel | Zoom |
 | Ctrl+0 / Ctrl+1 | Fit page / Actual size |

@@ -36,6 +36,8 @@ install -Dm644 assets/logo/glyphbind-icon.svg "$ROOT/usr/share/icons/hicolor/sca
 for f in docs/*.pdf; do [ -f "$f" ] && install -Dm644 "$f" "$ROOT/usr/share/doc/glyphbind/$(basename "$f")"; done
 install -Dm644 assets/fonts/LICENSE-Inter.txt "$ROOT/usr/share/doc/glyphbind/LICENSE-Inter.txt"
 
+python3 packaging/libreoffice/build.py "$ROOT/usr/share/glyphbind"
+
 # 1. tar.gz with a per-user installer.
 TAR="Glyphbind-$VERSION-linux-$ARCH"
 rm -rf "$OUT/$TAR"
@@ -51,7 +53,7 @@ mkdir -p "$HOME/.local/bin" "$dest"
 cp "$here/usr/bin/glyphbind-app" "$here/usr/bin/glyphbind" "$HOME/.local/bin/"
 mkdir -p "$HOME/.local/lib"
 cp -R "$here/usr/lib/glyphbind" "$HOME/.local/lib/"
-cp -R "$here/usr/share/icons" "$here/usr/share/applications" "$dest/"
+cp -R "$here/usr/share/icons" "$here/usr/share/applications" "$here/usr/share/glyphbind" "$dest/"
 sed -i "s|^Exec=glyphbind-app|Exec=$HOME/.local/bin/glyphbind-app|" "$dest/applications/glyphbind.desktop"
 update-desktop-database "$dest/applications" 2>/dev/null || true
 if ! /sbin/ldconfig -p 2>/dev/null | grep -q libxkbcommon-x11.so.0; then

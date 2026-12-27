@@ -251,6 +251,8 @@ pub struct SearchHit {
     pub page: u32,
     /// The match with some surrounding text.
     pub snippet: String,
+    /// Where the match is in the snippet (characters); None outside the page's own text.
+    pub at: Option<(usize, usize)>,
 }
 
 /// Case-insensitive search of every page's text layer. Stops after `limit` hits.
@@ -296,7 +298,7 @@ pub fn search_with(doc: &Document, query: &str, opts: SearchOptions, limit: usiz
     let mut hits = Vec::new();
     // The matches with 40 characters around them, from the text as it is (folding keeps the
     // number of characters, not of bytes).
-    let found = |text: &str, most: usize| -> Vec<String> {
+    let found = |text: &str, most: usize| -> Vec<(String, (usize, usize))> {
         let low = folded(text);
         let chars: Vec<char> = text.chars().collect();
         let (mut at, mut byte) = (0, 0);
@@ -306,27 +308,28 @@ pub fn search_with(doc: &Document, query: &str, opts: SearchOptions, limit: usiz
                 at += low[byte..m.start()].chars().count();
                 byte = m.start();
                 let end = at + m.as_str().chars().count();
-                format!("…{}…", chars[at.saturating_sub(40)..(end + 40).min(chars.len())].iter().collect::<String>())
+                let from = at.saturating_sub(40);
+                (format!("…{}…", chars[from..(end + 40).min(chars.len())].iter().collect::<String>()), (at - from + 1, end - from + 1))
             })
             .collect()
     };
     if opts.bookmarks {
         for b in crate::outline::list_bookmarks(doc) {
             if re.is_match(&folded(&b.title)) {
-                hits.push(SearchHit { page: b.page.unwrap_or(1), snippet: format!("Bookmark: {}", b.title) });
+                hits.push(SearchHit { page: b.page.unwrap_or(1), snippet: format!("Bookmark: {}", b.title), at: None });
             }
         }
     }
     if opts.comments {
         for a in crate::annotations::list_annotations(doc) {
-            if let Some(s) = found(&a.contents, 1).pop() {
-                hits.push(SearchHit { page: a.page, snippet: format!("Comment: {s}") });
+            if let Some((s, _)) = found(&a.contents, 1).pop() {
+                hits.push(SearchHit { page: a.page, snippet: format!("Comment: {s}"), at: None });
             }
         }
     }
     for page in doc.get_pages().into_keys() {
         let text: String = crate::text::page_text(doc, page).split_whitespace().collect::<Vec<_>>().join(" ");
-        hits.extend(found(&text, limit.saturating_sub(hits.len())).into_iter().map(|snippet| SearchHit { page, snippet }));
+        hits.extend(found(&text, limit.saturating_sub(hits.len())).into_iter().map(|(snippet, at)| SearchHit { page, snippet, at: Some(at) }));
         if hits.len() >= limit {
             return hits;
         }
@@ -339,11 +342,11 @@ pub fn search_with(doc: &Document, query: &str, opts: SearchOptions, limit: usiz
                 let Ok(inner) = Document::load_mem(&data) else { continue };
                 let inner_opts = SearchOptions { attachments: false, ..opts };
                 for h in search_with(&inner, query, inner_opts, limit.saturating_sub(hits.len())) {
-                    hits.push(SearchHit { page: 1, snippet: format!("Attachment {} p.{}: {}", a.name, h.page, h.snippet) });
+                    hits.push(SearchHit { page: 1, snippet: format!("Attachment {} p.{}: {}", a.name, h.page, h.snippet), at: None });
                 }
             } else if let Ok(text) = String::from_utf8(data) {
                 let text: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                hits.extend(found(&text, limit.saturating_sub(hits.len())).into_iter().map(|s| SearchHit { page: 1, snippet: format!("Attachment {}: {s}", a.name) }));
+                hits.extend(found(&text, limit.saturating_sub(hits.len())).into_iter().map(|(s, _)| SearchHit { page: 1, snippet: format!("Attachment {}: {s}", a.name), at: None }));
             }
         }
     }

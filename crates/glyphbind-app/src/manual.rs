@@ -55,7 +55,7 @@ pub fn sections() -> &'static [Section] {
 
 /// The innermost section that `page` is in.
 fn section_of(page: u32) -> String {
-    let list: Vec<glyphbind_core::outline::BookmarkEntry> = sections().iter().map(|s| glyphbind_core::outline::BookmarkEntry { title: s.title.clone(), level: s.level, page: Some(s.page) }).collect();
+    let list: Vec<glyphbind_core::outline::BookmarkEntry> = sections().iter().map(|s| glyphbind_core::outline::BookmarkEntry { title: s.title.clone(), level: s.level, page: Some(s.page), top: None }).collect();
     glyphbind_core::outline::breadcrumb(&list, page).last().map(|e| e.title.clone()).unwrap_or_default()
 }
 

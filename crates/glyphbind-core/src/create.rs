@@ -96,8 +96,18 @@ fn libreoffice_to_pdf(soffice: &Path, input: &Path, output: &Path) -> Result<()>
 }
 
 /// Converts a Word, Excel or PowerPoint file to PDF with Microsoft Office, or with LibreOffice
-/// where Office is not installed.
+/// where Office is not installed. Links stay links, headings become bookmarks, and web and mail
+/// addresses typed as plain text become links too, as Acrobat does.
 pub fn office_to_pdf(input: &Path, output: &Path) -> Result<()> {
+    export_office(input, output)?;
+    let mut doc = lopdf::Document::load(output)?;
+    if crate::patterns::link_addresses(&mut doc)? > 0 {
+        doc.save(output)?;
+    }
+    Ok(())
+}
+
+fn export_office(input: &Path, output: &Path) -> Result<()> {
     if office_app(input).is_some_and(|app| !crate::doctor::com_registered(&format!("{app}.Application"))) {
         let soffice = find_libreoffice().ok_or_else(|| bad(if cfg!(windows) { "Converting Office files needs Microsoft Office or LibreOffice" } else { "Converting Office files needs LibreOffice (libreoffice.org)" }))?;
         return libreoffice_to_pdf(&soffice, &absolute(input)?, output);
@@ -106,11 +116,12 @@ pub fn office_to_pdf(input: &Path, output: &Path) -> Result<()> {
     let input = absolute(input)?;
     let out_dir = output.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let output = absolute(&out_dir)?.join(output.file_name().ok_or_else(|| bad("No output name"))?);
-    // Paths travel in environment variables, so no quoting issues.
+    // Paths travel in environment variables, so no quoting issues. PowerPoint has one instance
+    // for everyone: it is left running when the user has presentations open.
     let script = match app {
-        "Word" => "$ErrorActionPreference='Stop'; $a = New-Object -ComObject Word.Application; $a.Visible = $false; $a.DisplayAlerts = 0; try { $d = $a.Documents.Open($env:GB_IN, $false, $true); $d.ExportAsFixedFormat($env:GB_OUT, 17); $d.Close(0) } finally { $a.Quit() }",
+        "Word" => "$ErrorActionPreference='Stop'; $a = New-Object -ComObject Word.Application; $a.Visible = $false; $a.DisplayAlerts = 0; try { $d = $a.Documents.Open($env:GB_IN, $false, $true); $d.ExportAsFixedFormat($env:GB_OUT, 17, $false, 0, 0, 1, 1, 0, $true, $true, 1, $true, $true, $false); $d.Close(0) } finally { $a.Quit() }",
         "Excel" => "$ErrorActionPreference='Stop'; $a = New-Object -ComObject Excel.Application; $a.Visible = $false; $a.DisplayAlerts = $false; try { $b = $a.Workbooks.Open($env:GB_IN, 0, $true); $b.ExportAsFixedFormat(0, $env:GB_OUT); $b.Close($false) } finally { $a.Quit() }",
-        _ => "$ErrorActionPreference='Stop'; $a = New-Object -ComObject PowerPoint.Application; try { $p = $a.Presentations.Open($env:GB_IN, -1, 0, 0); $p.SaveAs($env:GB_OUT, 32); $p.Close() } finally { $a.Quit() }",
+        _ => "$ErrorActionPreference='Stop'; $a = New-Object -ComObject PowerPoint.Application; try { $p = $a.Presentations.Open($env:GB_IN, -1, 0, 0); $p.SaveAs($env:GB_OUT, 32); $p.Close() } finally { if ($a.Presentations.Count -eq 0) { $a.Quit() } }",
     };
     let mut cmd = Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]).env("GB_IN", &input).env("GB_OUT", &output);
@@ -326,11 +337,10 @@ pub fn web_capture(start: &str, levels: u32, same_site: bool, max_pages: usize, 
         let _ = std::fs::remove_dir_all(&dir);
         return Err(bad(format!("No page could be captured ({last_error})")));
     }
-    let mut doc = if pages.len() == 1 { lopdf::Document::load(&pages[0].2)? } else { crate::pages::merge_documents(&pages.iter().map(|p| p.2.clone()).collect::<Vec<_>>())? };
-    let mut at = 1;
-    for (_, title, pdf) in &pages {
-        crate::outline::add_bookmark(&mut doc, title, at)?;
-        at += lopdf::Document::load(pdf).map(|d| d.get_pages().len() as u32).unwrap_or(1);
+    let (files, titles): (Vec<_>, Vec<_>) = pages.iter().map(|p| (p.2.clone(), p.1.clone())).unzip();
+    let mut doc = if files.len() == 1 { lopdf::Document::load(&files[0])? } else { crate::pages::merge_named(&files, &titles)? };
+    if files.len() == 1 {
+        crate::outline::add_bookmark(&mut doc, &titles[0], 1)?;
     }
     let _ = std::fs::remove_dir_all(&dir);
     doc.save(output)?;

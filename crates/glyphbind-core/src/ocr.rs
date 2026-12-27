@@ -184,7 +184,7 @@ pub fn language_name(code: &str) -> String {
     LANGUAGES.iter().find(|(c, _)| *c == code).map(|(_, n)| n.to_string()).unwrap_or_else(|| code.to_string())
 }
 
-/// Glyphbind's own language folder (%APPDATA%\Glyphbind	essdata): Tesseract's
+/// Glyphbind's own language folder (%APPDATA%\Glyphbind\tessdata): Tesseract's
 /// folder in Program Files cannot be written without administrator rights.
 pub fn user_tessdata() -> PathBuf {
     crate::data_dir().join("tessdata")

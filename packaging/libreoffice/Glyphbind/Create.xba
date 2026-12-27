@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE script:module PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "module.dtd">
+<script:module xmlns:script="http://openoffice.org/2000/script" script:name="Create" script:language="StarBasic">REM The Glyphbind menu of LibreOffice: the open document as a PDF with its links, bookmarks and
+REM tags, opened in Glyphbind. Author: Kishan Tiwari &lt;kishantiwari@iitkgp.ac.in&gt;
+Option Explicit
+
+Sub CreatePdf
+	Make(0)
+End Sub
+
+Sub CreatePdfA
+	Make(2)
+End Sub
+
+Sub Make(version As Integer)
+	Dim doc As Object, picker As Object, url As String, fileName As String
+	doc = ThisComponent
+	If FilterOf(doc) = &quot;&quot; Then
+		MsgBox &quot;Open a document first.&quot;, 48, &quot;Glyphbind&quot;
+		Exit Sub
+	End If
+	picker = CreateUnoService(&quot;com.sun.star.ui.dialogs.FilePicker&quot;)
+	picker.initialize(Array(com.sun.star.ui.dialogs.TemplateDescription.FILESAVE_AUTOEXTENSION))
+	picker.setTitle(&quot;Save as Glyphbind PDF&quot;)
+	picker.appendFilter(&quot;PDF document&quot;, &quot;*.pdf&quot;)
+	picker.setCurrentFilter(&quot;PDF document&quot;)
+	fileName = doc.Title
+	If doc.hasLocation() Then
+		url = doc.getURL()
+		fileName = Mid(url, LastSlash(url) + 1)
+		picker.setDisplayDirectory(Left(url, LastSlash(url)))
+		fileName = ConvertFromURL(&quot;file:///&quot; &amp; fileName)
+		fileName = Mid(fileName, LastSlash(fileName) + 1)
+		If InStr(fileName, &quot;.&quot;) &gt; 1 Then fileName = Left(fileName, Len(fileName) - Len(Ending(fileName)) - 1)
+	End If
+	picker.setDefaultName(fileName &amp; &quot;.pdf&quot;)
+	If picker.execute() &lt;&gt; 1 Then Exit Sub
+	url = picker.getFiles()(0)
+	If LCase(Right(url, 4)) &lt;&gt; &quot;.pdf&quot; Then url = url &amp; &quot;.pdf&quot;
+	Export(doc, url, version)
+	Show(url)
+End Sub
+
+REM version: 0 for a usual PDF, 2 for PDF/A-2b.
+Sub Export(doc As Object, url As String, version As Integer)
+	Dim data(4) As New com.sun.star.beans.PropertyValue
+	Dim args(1) As New com.sun.star.beans.PropertyValue
+	data(0).Name = &quot;ExportBookmarks&quot; : data(0).Value = True
+	data(1).Name = &quot;UseTaggedPDF&quot; : data(1).Value = True
+	data(2).Name = &quot;SelectPdfVersion&quot; : data(2).Value = version
+	data(3).Name = &quot;ConvertOOoTargetToPDFTarget&quot; : data(3).Value = True
+	data(4).Name = &quot;ExportBookmarksToPDFDestination&quot; : data(4).Value = True
+	args(0).Name = &quot;FilterName&quot; : args(0).Value = FilterOf(doc)
+	args(1).Name = &quot;FilterData&quot;
+	args(1).Value = CreateUnoValue(&quot;[]com.sun.star.beans.PropertyValue&quot;, data())
+	doc.storeToURL(url, args())
+End Sub
+
+Function FilterOf(doc As Object) As String
+	FilterOf = &quot;&quot;
+	If IsNull(doc) Or IsEmpty(doc) Then Exit Function
+	If Not HasUnoInterfaces(doc, &quot;com.sun.star.lang.XServiceInfo&quot;) Then Exit Function
+	If doc.supportsService(&quot;com.sun.star.sheet.SpreadsheetDocument&quot;) Then
+		FilterOf = &quot;calc_pdf_Export&quot;
+	ElseIf doc.supportsService(&quot;com.sun.star.presentation.PresentationDocument&quot;) Then
+		FilterOf = &quot;impress_pdf_Export&quot;
+	ElseIf doc.supportsService(&quot;com.sun.star.drawing.DrawingDocument&quot;) Then
+		FilterOf = &quot;draw_pdf_Export&quot;
+	ElseIf doc.supportsService(&quot;com.sun.star.formula.FormulaProperties&quot;) Then
+		FilterOf = &quot;math_pdf_Export&quot;
+	ElseIf doc.supportsService(&quot;com.sun.star.text.GenericTextDocument&quot;) Then
+		FilterOf = &quot;writer_pdf_Export&quot;
+	End If
+End Function
+
+REM The PDF in Glyphbind (its glyphbind:// links); in the usual PDF program where that fails.
+Sub Show(url As String)
+	Dim opener As Object, link As String
+	opener = CreateUnoService(&quot;com.sun.star.system.SystemShellExecute&quot;)
+	link = Mid(url, IIf(GetGUIType() = 1, 9, 8))
+	link = Join(Split(link, &quot;+&quot;), &quot;%2B&quot;)
+	link = &quot;glyphbind://open?file=&quot; &amp; Join(Split(link, &quot;&amp;&quot;), &quot;%26&quot;)
+	On Error GoTo Usual
+	opener.execute(link, &quot;&quot;, 0)
+	Exit Sub
+Usual:
+	On Error GoTo OnlySaved
+	opener.execute(url, &quot;&quot;, 0)
+	Exit Sub
+OnlySaved:
+	MsgBox &quot;The PDF is saved: &quot; &amp; ConvertFromURL(url), 64, &quot;Glyphbind&quot;
+End Sub
+
+Function LastSlash(s As String) As Integer
+	Dim i As Integer
+	LastSlash = 0
+	For i = Len(s) To 1 Step -1
+		If Mid(s, i, 1) = &quot;/&quot; Or Mid(s, i, 1) = &quot;\&quot; Then
+			LastSlash = i
+			Exit Function
+		End If
+	Next i
+End Function
+
+Function Ending(fileName As String) As String
+	Dim parts
+	parts = Split(fileName, &quot;.&quot;)
+	Ending = parts(UBound(parts))
+End Function
+</script:module>

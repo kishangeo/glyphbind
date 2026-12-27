@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<description xmlns="http://openoffice.org/extensions/description/2006" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <identifier value="in.kishantiwari.glyphbind.libreoffice"/>
+  <version value="1.0.0"/>
+  <platform value="all"/>
+  <display-name><name lang="en">Glyphbind PDF</name></display-name>
+  <publisher><name xlink:href="https://glyphbind.vercel.app/" lang="en">Kishan Tiwari</name></publisher>
+  <icon><default xlink:href="icon.png"/></icon>
+</description>

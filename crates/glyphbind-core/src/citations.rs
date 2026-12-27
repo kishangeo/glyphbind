@@ -46,6 +46,17 @@ pub(crate) fn is_heading(text: &str) -> bool {
     matches!(t.as_str(), "references" | "referencesandnotes" | "bibliography" | "literaturecited" | "referencescited" | "citedliterature" | "referencelist" | "supplementaryreferences" | "supplementalreferences")
 }
 
+/// The year of a whole reference: the one in brackets where it ends with such a year ("52, 1903
+/// (2017)"; of two papers the first one's), else the first.
+fn reference_year(text: &str) -> String {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let last = RE.get_or_init(|| regex::Regex::new(r"\((?:19|20)\d\d[a-z]?\)\.?(?:\s*(?:https?:|doi)\s*\S*)?\s*$").unwrap());
+    if !last.is_match(text) {
+        return year_in(text);
+    }
+    text.match_indices('(').find_map(|(i, _)| Some(year_in(text[i + 1..].split_once(')')?.0)).filter(|y| !y.is_empty())).unwrap_or_default()
+}
+
 /// "12. Text", "[12] Text", "12 Text" → (12, rest)
 fn numbered_prefix(line: &str) -> Option<(u32, &str)> {
     let t = line.trim_start();
@@ -87,7 +98,7 @@ fn first_surname(text: &str) -> String {
     static INITIALS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let mut t = text.trim_start();
     // "D. E. Cox, B. H. Toby": the initials may come first.
-    if let Some(m) = INITIALS.get_or_init(|| regex::Regex::new(r"^(?:\p{Lu}[a-z]?\.[\s-]*)+").unwrap()).find(t) {
+    if let Some(m) = INITIALS.get_or_init(|| regex::Regex::new(r"^(?:\p{Lu}[a-z]?\.[\s-]*(?:[OD]['’]D\.[\s-]*)?)+").unwrap()).find(t) {
         t = &t[m.end()..];
     }
     let mut name = String::new();
@@ -250,6 +261,25 @@ fn author_start() -> &'static regex::Regex {
     RE.get_or_init(|| regex::Regex::new(r"^[A-Z][\p{L}'’-]+(?:\s+[\p{L}'’-]+){0,2},?\s+(?:[A-Z]\.|[A-Z][a-z]?\.?-?[A-Z]?\.)").unwrap())
 }
 
+/// "Bodinier JL, Garrido CJ": initials without full stops, among entries that have them.
+fn bare_initials_start() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"^\p{Lu}[\p{L}'’-]+(?: [\p{L}'’-]+)?,? \p{Lu}{1,3}(?:, \p{Lu}|\. (?:19|20)\d\d| \((?:19|20)\d\d)").unwrap())
+}
+
+/// "— (2001): Title" / "(1992) Title": another work of the author before.
+pub(crate) fn same_author() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"^(?:[—–―_-][—–―_ -]*[,.]? ?(?:19|20)\d\d[a-z]?[:,.]|(?:19|20)\d\d[a-z]?\.|(?:[—–―_-][—–―_ -]*)?[,.]? ?\((?:19|20)\d\d[a-z]?\)[:,.]?) ?\p{Lu}").unwrap())
+}
+
+/// "N.M. Abreu, A.J. Brearley, …" / "M. Van Thiel. (1977)": an entry with the initials first
+/// (but not "J. Geophys. Res.").
+fn initials_start() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"^(?:\p{Lu}[a-z]?\.(?:[OD]['’]D\.)?[ -]?){1,4}[\p{L}!][\p{L}'’-]+(?:[ ,(]|\. \(|$)").unwrap())
+}
+
 /// An author-year list whose heading cannot be read (small capitals in old scans): the last
 /// place where at least ten entries with a year follow each other.
 fn unheaded_authors(pages: &[(u32, Vec<TextLine>)]) -> Option<(u32, usize)> {
@@ -330,7 +360,12 @@ pub fn reference_list(doc: &Document) -> References {
         return References::default();
     }
     // Numbered when the first lines count 1, 2, 3…
-    let firsts: Vec<u32> = body.iter().filter(|(_, l)| !bracketed || l.text.starts_with('[')).take(40).filter_map(|(_, l)| numbered_prefix(&l.text).map(|(n, _)| n)).collect();
+    // (A line of a table, "3 3.073 67", is no entry.)
+    let words = |t: &str| t.is_empty() || t.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+    let entry_number = |t: &str| numbered_prefix(t).filter(|(_, rest)| words(rest)).map(|(n, _)| n);
+    // A list that begins at the foot of a page may go on after a table: then all lines count.
+    let reach = if body.first().is_some_and(|(_, l)| entry_number(&l.text) == Some(1)) { body.len() } else { 40 };
+    let firsts: Vec<u32> = body.iter().filter(|(_, l)| !bracketed || l.text.starts_with('[')).take(reach).filter_map(|(_, l)| entry_number(&l.text)).collect();
     let numbered = firsts.len() >= 3 && firsts.windows(2).filter(|w| w[1] == w[0] + 1).count() >= 2;
 
     let mut entries: Vec<Reference> = Vec::new();
@@ -352,7 +387,7 @@ pub fn reference_list(doc: &Document) -> References {
         for (p, l) in &body {
             match numbered_prefix(&l.text) {
                 // Tolerate a few numbers that could not be read.
-                Some((k, rest)) if k >= next && k <= next + 3 => {
+                Some((k, rest)) if k >= next && k <= next + 3 && words(rest) => {
                     entries.push(Reference { number: Some(k), author: first_surname(rest), year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
                     next = k + 1;
                     lines = 0;
@@ -378,7 +413,8 @@ pub fn reference_list(doc: &Document) -> References {
         }
         let left_of = |p: u32, x: f64| edges[&p].iter().rev().find(|s| **s <= x + 0.5).copied().unwrap_or(x);
         // Lists without hanging indents (manuscripts) are told apart by the authors alone.
-        let author_start = author_start();
+        let count = |re: &regex::Regex| body.iter().filter(|(p, l)| (l.bbox[0] - left_of(*p, l.bbox[0])).abs() < 2.5 && re.is_match(l.text.trim())).count();
+        let author_start = if count(initials_start()) > count(author_start()).max(2) { initials_start() } else { author_start() };
         let strict = body.iter().filter(|(_, l)| author_start.is_match(l.text.trim())).count() >= 3;
         for (p, l) in &body {
             // The list ends at the figure captions or an appendix that may follow it.
@@ -388,8 +424,15 @@ pub fn reference_list(doc: &Document) -> References {
             }
             let left = left_of(*p, l.bbox[0]);
             let at_left = (l.bbox[0] - left).abs() < 2.5 && l.text.chars().next().is_some_and(|c| c.is_uppercase());
-            let starts = at_left && (!strict || author_start.is_match(l.text.trim()));
-            if starts || entries.is_empty() {
+            let starts = at_left && (!strict || author_start.is_match(l.text.trim()) || bare_initials_start().is_match(l.text.trim()));
+            // (The one before must be complete: a year may also begin the second line of an entry.)
+            let t = l.text.trim();
+            let bare = t.starts_with(|c: char| c.is_ascii_digit()); // "1978. Title", the dash drawn as a line
+            let again = same_author().is_match(t) && entries.last().is_some_and(|e| !year_in(&e.text).is_empty() && (!bare && e.text.ends_with('.') || e.text.trim_end_matches('.').ends_with(|c: char| c.is_ascii_digit())));
+            if again {
+                let author = entries.last().map(|e| e.author.clone()).unwrap_or_default();
+                entries.push(Reference { number: None, author, year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
+            } else if starts || entries.is_empty() {
                 entries.push(Reference { number: None, author: first_surname(&l.text), year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
             } else {
                 push_line(&mut entries, l);
@@ -412,7 +455,7 @@ pub fn reference_list(doc: &Document) -> References {
     }
     for e in &mut entries {
         close_doi_gaps(&mut e.text);
-        e.year = year_in(&e.text);
+        e.year = reference_year(&e.text);
     }
     // Without a heading, only a list whose entries mostly carry a year (not a figure's labels).
     if unheaded.is_some() && entries.iter().filter(|e| !e.year.is_empty()).count() * 10 < entries.len() * 7 {
@@ -969,6 +1012,25 @@ mod tests {
             let refs = reference_list(&d);
             assert_eq!((refs.entries.len(), refs.numbered), (10, false), "{refs:?} {:?}", column_lines(&d, 2).iter().map(|l| (l.text.clone(), l.bbox[0] as i32, l.bbox[3] as i32)).collect::<Vec<_>>());
         }
+        // Initials first, with the journal at the left edge of a later line.
+        let list: Vec<(String, f64)> = names.iter().enumerate().map(|(i, n)| (format!("A.B. {n}, C. Other, Title that is long. J. Geophys."), 0.2 + 0.05 * i as f64)).collect();
+        let mut p2 = vec![("References", 0.1, 0.15)];
+        for (t, y) in &list {
+            p2.extend([(t.as_str(), 0.1, *y), ("Res. 12, 1-10 (1987)", 0.13, y + 0.02)]);
+        }
+        let refs = reference_list(&doc_with(&[], &p2));
+        assert_eq!((refs.entries.len(), refs.entries[1].author.as_str(), refs.entries[1].year.as_str()), (10, "binns", "1987"), "{refs:?}");
+        assert_eq!((first_surname("C.M.O’D. Alexander, G.D. Cody"), reference_year("J. Moyano, Meteorit. Planet. Sci. 52, 1903 (2017).")), ("alexander".into(), "2017".into()));
+        assert_eq!(reference_year("I. Jackson, J. Geophys. Res. 91, 2005 (1986); S. L. Webb, Phys. Earth 52, 117 (1988)."), "1986");
+        assert!(!initials_start().is_match("J. Geophys. Res. 12") && initials_start().is_match("C.M.O’D. Alexander, C.M. Cody"));
+        // Another work of the same author, and initials with and without full stops.
+        let lines = ["Birch, F., 1952. Elasticity of the interior. J. Geophys. 57, 227.", "Bodinier JL, Garrido CJ. 2008. Origin of veins. J. Petrol. 49, 999.", "Hofmeister, A.M. (1999) Mantle values. Science 283, 1699-1706.", "— (2001) Thermal conductivity. Am. Mineral. 86, 1188.", "(2005) Radiative transfer. J. Geodynam. 40, 51-72.", "2007. Diffusivity. Phys. Chem. Minerals 33, 45-62.", "Ito, E., 1989. Transformations in the system. J. Geophys. 94, 10637.", "Katsura, T., 1989. The system again. J. Geophys. 94, 15663."];
+        let mut p2 = vec![("References", 0.1, 0.1)];
+        for (i, t) in lines.iter().enumerate() {
+            p2.extend([(*t, 0.1, 0.15 + 0.09 * i as f64), ("and what follows, 99.", 0.13, 0.17 + 0.09 * i as f64)]);
+        }
+        let refs = reference_list(&doc_with(&[], &p2));
+        assert_eq!(refs.entries.iter().map(|e| (e.author.as_str(), e.year.as_str())).collect::<Vec<_>>(), [("birch", "1952"), ("bodinier", "2008"), ("hofmeister", "1999"), ("hofmeister", "2001"), ("hofmeister", "2005"), ("hofmeister", "2007"), ("ito", "1989"), ("katsura", "1989")], "{refs:?}");
         // Numbered sections are not a list.
         let sections = ["1. Introduction", "2. Methods", "3. Results", "4. Discussion", "5. Summary", "6. Outlook"];
         let p2: Vec<(&str, f64, f64)> = sections.iter().enumerate().map(|(i, t)| (*t, 0.1, 0.1 + 0.1 * i as f64)).collect();

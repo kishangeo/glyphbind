@@ -3,6 +3,7 @@
 
 use egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Id, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Ui};
 use glyphbind_core::annotations::{self as ann, LinkTarget, Markup, Shape, TextMarkup, STAMPS};
+use glyphbind_core::outline::LinkTo;
 use glyphbind_core::stamp::{page_frac_rect, page_user_to_frac};
 use glyphbind_core::text::text_in_rect;
 
@@ -244,6 +245,10 @@ fn short_cite(app: &GlyphbindApp, page: u32) -> String {
 
 /// Carries out `action` on the current text selection.
 pub fn apply_selection(ctx: &egui::Context, app: &mut GlyphbindApp, action: SelAction) {
+    if matches!(action, SelAction::Highlight | SelAction::Underline | SelAction::StrikeOut | SelAction::Note) && !app.settings.author_asked {
+        let ctx = ctx.clone();
+        return app.named(move |app| apply_selection(&ctx, app, action));
+    }
     let Some(sel) = &app.text_selection else { return };
     let text = sel.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
     let boxes: Vec<[f64; 4]> = sel.lines.iter().map(|l| l.bbox).collect();
@@ -480,9 +485,11 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
         ui.close();
     }
     if ui.button("📝  Add a sticky note here").clicked() {
-        let author = app.author.clone();
-        app.edit(|d| ann::add_note(d, page, at.0, at.1, "", &author).map(|_| format!("Added a note on page {page} — type it in the Comment panel")));
-        app.start_comment_edit(page, None);
+        app.named(move |app| {
+            let author = app.author.clone();
+            app.edit(|d| ann::add_note(d, page, at.0, at.1, "", &author).map(|_| format!("Added a note on page {page} — type it in the Comment panel")));
+            app.start_comment_edit(page, None);
+        });
         ui.close();
     }
     ui.separator();
@@ -767,12 +774,18 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
     }
     let painter = ui.painter_at(img);
     // Search hits on this page.
-    if app.search_done && !app.search_query.trim().is_empty() && app.search_hits.iter().any(|h| h.page == page) {
+    if app.search_done && app.search_hits.iter().any(|h| h.page == page) {
         let glyphs = app.glyphs(page);
-        for r in glyphbind_core::text::find_on_page(&glyphs, &app.search_query) {
+        for r in glyphbind_core::text::find_matches(&glyphs, &app.searched.0, app.searched.1) {
             if let Some(sr) = user_rect(app, page, r, img) {
                 painter.rect_filled(sr.expand(1.0), 2.0, Color32::from_rgba_unmultiplied(255, 200, 0, 90));
             }
+        }
+    }
+    // The one gone to.
+    if let Some((_, r)) = app.search_spot.filter(|s| app.search_done && app.search_at.is_some() && s.0 == page) {
+        if let Some(sr) = user_rect(app, page, r, img) {
+            painter.rect_stroke(sr.expand(2.0), 2.0, Stroke::new(1.5_f32, theme::accent(app.dark)), egui::StrokeKind::Middle);
         }
     }
     if let Some(sel) = &app.text_selection {
@@ -1347,7 +1360,7 @@ fn cite_back_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
     egui::Frame::NONE.fill(ui.visuals().faint_bg_color).inner_margin(egui::Margin::symmetric(10, 4)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            if ui.button(format!("↩ Back to page {back}")).on_hover_text("Return to where you clicked the citation").clicked() {
+            if ui.button(format!("↩ Back to page {back}")).on_hover_text("Return to where you clicked").clicked() {
                 // To the very spot, not the top of the page (the scrolling views).
                 app.select_spot(back, app.cite_back_spot);
                 app.cite_back = None;
@@ -1376,8 +1389,6 @@ fn page_scroll_style() -> egui::style::ScrollStyle {
 }
 
 pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
-    // (Single pages show the page asked for from its top; only continuous scrolling centres a spot.)
-    app.jump_to = None;
     if let Some(err) = &app.render_error {
         ui.vertical_centered(|ui| {
             ui.add_space(60.0);
@@ -1442,6 +1453,13 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
         app.scroll_by = 0.0;
         app.pan_to = Some(vec2(app.view_scroll.0.x, if spot > 0.0 { spot * size.y + 4.0 } else { 0.0 }));
     }
+    // A place on it (a link, a bookmark, a comment in the list), as in continuous scrolling.
+    if let Some((p, r)) = app.jump_to.take_if(|j| mine || j.0 != page).filter(|j| j.0 == page) {
+        if let Some((_, fy)) = app.session.as_ref().and_then(|s| page_user_to_frac(&s.document, p, r[0], (r[1] + r[3]) / 2.0).ok()) {
+            let y = 20.0 + fy as f32 * size.y - ui.available_height() * if r[1] == r[3] { 0.1 } else { 0.5 };
+            app.pan_to = Some(vec2(app.view_scroll.0.x, y.max(0.0)));
+        }
+    }
     // Marquee zoom: scroll so the dragged box's corner is at the top-left.
     if let Some((p, (fx, fy))) = app.zoom_to.take() {
         if p == page {
@@ -1483,7 +1501,10 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
                     let shown = ui.add(egui::Image::new((texture_id, size)).sense(page_sense(app)));
                     let img = shown.rect;
                     app.page_rect = Some((page, img));
-                    overlays(ui, app, page, img);
+                    // (Not on the last page's picture, shown until this one's is there.)
+                    if mine {
+                        overlays(ui, app, page, img);
+                    }
                     page_input(ui, app, page, &shown, img, &mut clicked_at, &mut drag_done);
                     if pending {
                         let spot = Rect::from_min_size(img.right_top() + vec2(-36.0, 12.0), vec2(24.0, 24.0));
@@ -1528,6 +1549,47 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
 /// scroll area under it, which moves the page (and lets it glide).
 fn page_sense(app: &GlyphbindApp) -> Sense {
     if super::touch() && matches!(app.click_tool, ClickTool::None | ClickTool::Hand) { Sense::click() } else { Sense::click_and_drag() }
+}
+
+/// The pointer is on a link: the hand and where it leads; a click goes there. True when the view
+/// left for another page.
+fn follow_link(ui: &Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Response, to: &LinkTo) -> bool {
+    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    let tip = match to {
+        LinkTo::Web(url) => url.strip_prefix("mailto:").unwrap_or(url).to_string(),
+        LinkTo::Page(p, _) => format!("Go to page {p}"),
+        LinkTo::Other(what) => format!("{what}\nGlyphbind opens web, mail and page links only"),
+    };
+    shown.clone().on_hover_ui_at_pointer(|ui| {
+        ui.set_max_width(420.0);
+        ui.label(RichText::new(tip).small());
+    });
+    if !shown.clicked() {
+        return false;
+    }
+    match to {
+        LinkTo::Web(url) => {
+            #[cfg(target_os = "android")]
+            if let Err(e) = crate::actions::open_external(url) {
+                app.status_message = format!("⚠ {e}");
+                return false;
+            }
+            #[cfg(not(target_os = "android"))]
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            app.status_message = format!("Opened {url}");
+            false
+        }
+        LinkTo::Page(p, top) => {
+            app.cite_back = Some(page);
+            app.cite_back_spot = app.page_spot;
+            app.show_spot(*p, *top);
+            true
+        }
+        LinkTo::Other(what) => {
+            app.status_message = format!("⚠ Not opened: {what}. Glyphbind opens web, mail and page links only");
+            false
+        }
+    }
 }
 
 fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Response, img: Rect, clicked_at: &mut Option<(u32, Frac)>, drag_done: &mut Option<(u32, Frac, Frac)>) {
@@ -1593,7 +1655,10 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
     // Citations: hovering shows the reference, clicking jumps to it.
     if tool == ClickTool::SelectText && !app.scrolling {
         app.ensure_citations(ui.ctx());
-        if let (Some(refs), Some(pos)) = (app.cites.clone(), ui.ctx().pointer_hover_pos().filter(|p| img.contains(*p))) {
+        // (A finger leaves no pointer behind when it lifts: the spot tapped stands in for it.)
+        let over = ui.ctx().pointer_hover_pos().or(shown.interact_pointer_pos().filter(|_| shown.clicked())).filter(|p| img.contains(*p));
+        let mut on_citation = false;
+        if let (Some(refs), Some(pos)) = (app.cites.clone(), over) {
             for spot in app.page_citations(page) {
                 let Some(r) = user_rect(app, page, spot.bbox, img) else { continue };
                 if !r.expand(1.0).contains(pos) {
@@ -1618,13 +1683,19 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
                     let target = shown_refs[0];
                     app.cite_back = Some(page);
                     app.cite_back_spot = app.page_spot;
-                    app.cite_flash = Some((target.page, target.bbox, std::time::Instant::now()));
-                    app.select_page(target.page);
-                    // The reference itself into view, not the top of its page.
-                    app.jump_to = Some((target.page, target.bbox));
+                    app.show_place(target.page, target.bbox);
                     return;
                 }
+                on_citation = true;
                 break;
+            }
+        }
+        if let (false, Some(pos)) = (on_citation, over) {
+            let links = app.page_links(page);
+            if let Some((_, to)) = links.iter().find(|(r, _)| user_rect(app, page, *r, img).is_some_and(|r| r.contains(pos))) {
+                if follow_link(ui, app, page, shown, to) {
+                    return;
+                }
             }
         }
     }
@@ -1872,8 +1943,11 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     }
     if let Some((p, r)) = jump_to {
         // A spot asked for (a comment picked in the list): its middle to the middle of the view.
+        // A height alone (a link, a bookmark): near the top, as what it leads to starts there.
         let fy = app.session.as_ref().and_then(|s| page_user_to_frac(&s.document, p, r[0], (r[1] + r[3]) / 2.0).ok()).map_or(0.0, |f| f.1 as f32);
-        let y = tops[p as usize - 1] + fy * page_height(p) - ui.available_height() / 2.0;
+        let top = tops[p as usize - 1];
+        let y = top + fy * page_height(p);
+        let y = if r[1] == r[3] { (y - ui.available_height() * 0.1).max(top - GAP) } else { y - ui.available_height() / 2.0 };
         area = area.vertical_scroll_offset(y.max(0.0));
     } else if let Some(spot) = go_to {
         let p = app.selected_page;
