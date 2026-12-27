@@ -2082,7 +2082,13 @@ fn links_on_the_page_can_be_clicked() {
         }
         opened
     };
-    assert_eq!(click_at(&mut h, 0.075), ["https://example.org/a?b=1&c=2"]);
+    let opened = click_at(&mut h, 0.075);
+    if cfg!(target_os = "android") {
+        // Handed to Android itself, which this test program is not connected to as the app is.
+        assert!(h.app.status_message.starts_with('⚠'), "{}", h.app.status_message);
+    } else {
+        assert_eq!(opened, ["https://example.org/a?b=1&c=2"]);
+    }
     assert!(click_at(&mut h, 0.175).is_empty());
     assert!(h.app.status_message.contains("Not opened"), "{}", h.app.status_message);
     assert!(click_at(&mut h, 0.275).is_empty());
