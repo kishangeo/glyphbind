@@ -131,8 +131,7 @@ jobs:
         with:
           name: windows-${{ matrix.arch }}
           path: dist
-      # Windows PowerShell: it runs on the .NET Framework, as add-ins in Office do (PowerShell 7
-      # does not, and cannot make them).
+      # Windows PowerShell: it runs on the .NET Framework, as add-ins in Office do.
       - shell: powershell
         run: |
           $s = Get-Item dist/*-setup.exe
@@ -140,6 +139,10 @@ jobs:
           Get-ChildItem "$env:RUNNER_TEMP\Glyphbind" -Recurse | Select-Object Length, FullName | Format-Table -AutoSize
           # The Office add-in: registered for this user, and Windows can make it from the registry.
           if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Office\Word\Addins\Glyphbind.OfficeAddin').LoadBehavior -ne 3) { throw "The Glyphbind tab is not registered" }
+          # .NET passes over a user's own registrations in programs run as administrator, as
+          # everything here is (Office is not): the same entries for the whole machine.
+          $class = 'Software\Classes\CLSID\{5D0C3B0E-6E0B-4F0B-9C55-3F1E7A2B8D64}'
+          reg copy "HKCU\$class" "HKLM\$class" /s /f
           (New-Object -ComObject Glyphbind.OfficeAddin).GetCustomUI('Microsoft.Word.Document').Substring(0, 60)
           # The printer (this account is an administrator's).
           & "$env:RUNNER_TEMP\Glyphbind\glyphbind.exe" printer
