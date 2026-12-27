@@ -13,7 +13,7 @@ Sub CreatePdfA
 End Sub
 
 Sub Make(version As Integer)
-	Dim doc As Object, picker As Object, url As String, name As String
+	Dim doc As Object, picker As Object, url As String, fileName As String
 	doc = ThisComponent
 	If FilterOf(doc) = &quot;&quot; Then
 		MsgBox &quot;Open a document first.&quot;, 48, &quot;Glyphbind&quot;
@@ -24,16 +24,16 @@ Sub Make(version As Integer)
 	picker.setTitle(&quot;Save as Glyphbind PDF&quot;)
 	picker.appendFilter(&quot;PDF document&quot;, &quot;*.pdf&quot;)
 	picker.setCurrentFilter(&quot;PDF document&quot;)
-	name = doc.Title
+	fileName = doc.Title
 	If doc.hasLocation() Then
 		url = doc.getURL()
-		name = Mid(url, LastSlash(url) + 1)
+		fileName = Mid(url, LastSlash(url) + 1)
 		picker.setDisplayDirectory(Left(url, LastSlash(url)))
-		name = ConvertFromURL(&quot;file:///&quot; &amp; name)
-		name = Mid(name, LastSlash(name) + 1)
-		If InStr(name, &quot;.&quot;) &gt; 1 Then name = Left(name, Len(name) - Len(Ending(name)) - 1)
+		fileName = ConvertFromURL(&quot;file:///&quot; &amp; fileName)
+		fileName = Mid(fileName, LastSlash(fileName) + 1)
+		If InStr(fileName, &quot;.&quot;) &gt; 1 Then fileName = Left(fileName, Len(fileName) - Len(Ending(fileName)) - 1)
 	End If
-	picker.setDefaultName(name &amp; &quot;.pdf&quot;)
+	picker.setDefaultName(fileName &amp; &quot;.pdf&quot;)
 	If picker.execute() &lt;&gt; 1 Then Exit Sub
 	url = picker.getFiles()(0)
 	If LCase(Right(url, 4)) &lt;&gt; &quot;.pdf&quot; Then url = url &amp; &quot;.pdf&quot;
@@ -52,7 +52,7 @@ Sub Export(doc As Object, url As String, version As Integer)
 	data(4).Name = &quot;ExportBookmarksToPDFDestination&quot; : data(4).Value = True
 	args(0).Name = &quot;FilterName&quot; : args(0).Value = FilterOf(doc)
 	args(1).Name = &quot;FilterData&quot;
-	args(1).Value = com.sun.star.uno.Any(&quot;[]com.sun.star.beans.PropertyValue&quot;, data())
+	args(1).Value = CreateUnoValue(&quot;[]com.sun.star.beans.PropertyValue&quot;, data())
 	doc.storeToURL(url, args())
 End Sub
 
@@ -75,19 +75,19 @@ End Function
 
 REM The PDF in Glyphbind (its glyphbind:// links); in the usual PDF program where that fails.
 Sub Show(url As String)
-	Dim shell As Object, link As String
-	shell = CreateUnoService(&quot;com.sun.star.system.SystemShellExecute&quot;)
+	Dim opener As Object, link As String
+	opener = CreateUnoService(&quot;com.sun.star.system.SystemShellExecute&quot;)
 	link = Mid(url, IIf(GetGUIType() = 1, 9, 8))
 	link = Join(Split(link, &quot;+&quot;), &quot;%2B&quot;)
 	link = &quot;glyphbind://open?file=&quot; &amp; Join(Split(link, &quot;&amp;&quot;), &quot;%26&quot;)
 	On Error GoTo Usual
-	shell.execute(link, &quot;&quot;, 0)
+	opener.execute(link, &quot;&quot;, 0)
 	Exit Sub
 Usual:
-	On Error GoTo Nothing_
-	shell.execute(url, &quot;&quot;, 0)
+	On Error GoTo OnlySaved
+	opener.execute(url, &quot;&quot;, 0)
 	Exit Sub
-Nothing_:
+OnlySaved:
 	MsgBox &quot;The PDF is saved: &quot; &amp; ConvertFromURL(url), 64, &quot;Glyphbind&quot;
 End Sub
 
@@ -102,9 +102,9 @@ Function LastSlash(s As String) As Integer
 	Next i
 End Function
 
-Function Ending(name As String) As String
+Function Ending(fileName As String) As String
 	Dim parts
-	parts = Split(name, &quot;.&quot;)
+	parts = Split(fileName, &quot;.&quot;)
 	Ending = parts(UBound(parts))
 End Function
 </script:module>

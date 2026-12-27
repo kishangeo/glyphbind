@@ -36,6 +36,10 @@ try:
     out = pathlib.Path(tempfile.mkdtemp()) / "a b+c.pdf"
     provider = ctx.getValueByName("/singletons/com.sun.star.script.provider.theMasterScriptProviderFactory").createScriptProvider("")
     macro = provider.getScript("vnd.sun.star.script:Glyphbind.Create.Export?language=Basic&location=application")
+    # Without a window LibreOffice says nothing about a mistake in a macro: a module that does
+    # not compile answers with nothing.
+    known = provider.getScript("vnd.sun.star.script:Glyphbind.Create.FilterOf?language=Basic&location=application").invoke((doc,), (), ())[0]
+    assert known == "writer_pdf_Export", f"the macros do not run: {known!r}"
     for version in (0, 2):
         macro.invoke((doc, out.as_uri(), version), (), ())
         pdf = out.read_bytes()
