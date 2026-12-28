@@ -114,7 +114,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         }
         // Android has no Office, web browser engine, scanner driver, mail program or desktop
         // clipboard for these to use.
-        let desktop = !cfg!(target_os = "android");
+        let desktop = !cfg!(mobile);
         if desktop && item(ui, true, "📄  Create PDF from Office file…", "") {
             actions::create_from_office(app, ctx);
         }
@@ -152,6 +152,10 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if item(ui, has, "🖶  Print…", "Ctrl+P") {
             actions::print(app, ui.ctx());
         }
+        #[cfg(target_os = "ios")]
+        if item(ui, has, "📤  Share…", "") {
+            actions::share(app);
+        }
         if item(ui, true, "📁  Create PDF Portfolio…", "") {
             actions::create_portfolio(app);
         }
@@ -171,7 +175,8 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if item(ui, has, "Close", "Ctrl+W") {
             actions::request(app, ctx, Pending::Close);
         }
-        if item(ui, true, "Exit", "") {
+        // (Apps on iPhone and iPad have no Exit.)
+        if !cfg!(target_os = "ios") && item(ui, true, "Exit", "") {
             actions::request(app, ctx, Pending::Quit);
         }
     });
@@ -401,7 +406,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             actions::toggle_read_aloud(app);
         }
         if app.speech.is_some() {
-            if !cfg!(target_os = "android") && item(ui, has, if app.speech_paused { "▶  Resume reading" } else { "⏸  Pause reading" }, "") {
+            if !cfg!(mobile) && item(ui, has, if app.speech_paused { "▶  Resume reading" } else { "⏸  Pause reading" }, "") {
                 actions::pause_speech(app);
             }
         } else if item(ui, has, "🔊  Read to end of document", "") {
@@ -432,7 +437,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if item(ui, true, "💾  Save the user manual as PDF…", "") {
             crate::manual::save_copy(app);
         }
-        if !cfg!(target_os = "android") && item(ui, true, "⌨  Keyboard shortcuts", "") {
+        if !cfg!(mobile) && item(ui, true, "⌨  Keyboard shortcuts", "") {
             app.show_shortcuts = true;
         }
         if item(ui, true, "⚕  Diagnostics…", "") {

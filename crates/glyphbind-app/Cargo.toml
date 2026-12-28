@@ -27,16 +27,23 @@ image = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
-# No file-dialog library on Android: src/dialog.rs stands in for it there. The command line
+# No file-dialog library on phones: src/dialog.rs stands in for it there. The command line
 # (`glyphbind-app --cli`, run by the small `glyphbind` launcher on Windows) is desktop only.
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = { workspace = true }
 # Screen readers. Desktop only: eframe 0.38 allows it on Android only with GameActivity, and
 # the Android app uses NativeActivity.
 eframe = { workspace = true, features = ["accesskit"] }
 glyphbind-cli = { path = "../glyphbind-cli" }
 
-# Android: the system's document screens, through the Java activity (see src/android.rs).
+# iOS draws with Metal: the OpenGL libraries used elsewhere do not support it.
+[target.'cfg(target_os = "ios")'.dependencies]
+eframe = { workspace = true, features = ["wgpu"] }
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+eframe = { workspace = true, features = ["glow", "wayland", "x11"] }
+
+# Android: the system's document screens, through the Java activity (see src/mobile/android.rs).
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 ndk-context = "0.1"
@@ -48,5 +55,5 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 

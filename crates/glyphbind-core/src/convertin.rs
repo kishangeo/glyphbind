@@ -238,8 +238,9 @@ pub fn file_to_pdf(input: &Path, output: &Path) -> Result<()> {
 /// The pages as a CBZ comic: PNG pictures at `dpi`, one per page.
 pub fn pdf_to_cbz(snap: &crate::render::RenderSnapshot, pages: &[u32], dpi: f32) -> Result<Vec<u8>> {
     let mut zip = crate::office::Zip::new();
+    let mut painter = snap.painter();
     for p in pages {
-        zip.add(&format!("page{p:04}.png"), &snap.render_page(*p, dpi / 72.0)?.to_png()?)?;
+        zip.add(&format!("page{p:04}.png"), &painter.page(*p, dpi / 72.0)?.to_png()?)?;
     }
     Ok(zip.finish())
 }
@@ -284,13 +285,14 @@ pub fn pdf_to_video(snap: &crate::render::RenderSnapshot, pages: &[u32], seconds
     }
     let height = height.clamp(120, 2160) & !1;
     // The frame size follows the first page; other pages are fitted onto it, on white.
-    let first = snap.render_page(pages[0], 1.0)?;
+    let mut painter = snap.painter();
+    let first = painter.page(pages[0], 1.0)?;
     let width = ((first.width as f64 * height as f64 / first.height as f64) as u32).max(2) & !1;
     let mut frames = Vec::new();
     for p in pages {
-        let r = snap.render_page(*p, 1.0)?;
+        let r = painter.page(*p, 1.0)?;
         let scale = (height as f32 / r.height as f32).min(width as f32 / r.width as f32);
-        let r = snap.render_page(*p, scale)?;
+        let r = painter.page(*p, scale)?;
         let mut canvas = image::RgbImage::from_pixel(width, height, image::Rgb([255, 255, 255]));
         let (ox, oy) = ((width.saturating_sub(r.width)) / 2, (height.saturating_sub(r.height)) / 2);
         for y in 0..r.height.min(height) {

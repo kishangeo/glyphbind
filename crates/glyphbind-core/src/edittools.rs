@@ -226,6 +226,7 @@ pub fn remove_all_images(doc: &mut Document) -> Result<usize> {
 /// picture (and loses its text). Some offices ask for "a scan".
 pub fn scanner_effect(doc: &Document, dpi: f32, seed: u32) -> Result<Document> {
     let snap = crate::render::RenderSnapshot::from_document(doc)?;
+    let mut painter = snap.painter();
     let mut out: Option<Document> = None;
     let mut seed = seed.max(1);
     let mut rnd = move || {
@@ -236,7 +237,7 @@ pub fn scanner_effect(doc: &Document, dpi: f32, seed: u32) -> Result<Document> {
     };
     for p in 1..=doc.get_pages().len() as u32 {
         let (pw, ph) = crate::stamp::page_display_size(doc, p)?;
-        let img = snap.render_page(p, dpi / 72.0)?;
+        let img = painter.page(p, dpi / 72.0)?;
         let (w, h) = (img.width, img.height);
         // A small turn (±0.6°), toner a touch gray, paper a touch dark, grain.
         let angle = ((rnd() % 1200) as f64 / 1000.0 - 0.6).to_radians();

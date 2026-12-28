@@ -1,19 +1,32 @@
-//! Android: documents come and go through the system (Storage Access Framework), never through
-//! file paths in shared storage, so Glyphbind needs no storage permission.
+//! Phones and tablets (Android, iOS): documents come and go through the system's own screens,
+//! never through file paths in shared storage, so Glyphbind needs no storage permission.
 //! - Opening: the system picker (or "Open with" / "Share" from another app) hands over an address;
 //!   the document is copied into the app's storage (opened/<address hash>/<its name>) and opened
-//!   there. A "<file>.uri" note next to the copy remembers the address.
+//!   there. A "<file>.uri" note next to the copy remembers the address (on iOS: a bookmark, which
+//!   carries the permission to write the document).
 //! - Saving: whenever such a copy changes on disk (Save), it is written back to its address.
 //! - Saving something new (a Save As or export dialog): the dialog returns a path in out/; once
 //!   the file is written, the system's "save to" screen asks where it goes. A folder dialog works
 //!   the same way with the system's folder chooser.
 //!
-//! The Java half is crates/glyphbind-android/java/…/MainActivity.java.
+//! What only the system can do is in mobile/android.rs (with MainActivity.java) and
+//! mobile/ios.rs (with ios/Glue.m); both offer the same functions.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
+#[cfg(target_os = "android")]
+#[path = "mobile/android.rs"]
+mod system;
+#[cfg(target_os = "ios")]
+#[path = "mobile/ios.rs"]
+mod system;
+
+#[cfg(target_os = "android")]
+pub use system::install_apk;
+#[cfg(target_os = "ios")]
+pub use system::{covered, share, start};
+pub use system::{leave, open_url, print_file};
+
 use crate::state::GlyphbindApp;
-use jni::objects::{JClass, JObject, JString, JValue};
-use jni::{JNIEnv, JavaVM};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -51,6 +64,11 @@ struct State {
     resizing: Option<Instant>,
     /// The voice has started (it takes a moment).
     voice_on: bool,
+    /// Another app is in front (iOS; on Android the window loses the focus).
+    away: bool,
+    /// The theme the system's own screens were told last.
+    #[cfg(target_os = "ios")]
+    dark: Option<bool>,
 }
 
 thread_local! {
@@ -61,107 +79,29 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
 }
 
-/// Calls into MainActivity (its static methods) on this thread. On failure the reason is kept
-/// for the status bar (`last_error`).
-fn java<T>(f: impl FnOnce(&mut JNIEnv, &JClass) -> jni::errors::Result<T>) -> Option<T> {
-    // The tests run on Android as a plain program, without the activity.
-    if cfg!(test) {
-        return failed("no activity".into());
+/// The window, to be drawn again when the system has something to say.
+static WINDOW: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
+
+/// Called by the system's half, from any thread, when `poll` has something new.
+fn wake() {
+    if let Some(ctx) = WINDOW.get() {
+        ctx.request_repaint();
     }
-    let ctx = ndk_context::android_context();
-    // SAFETY: both pointers come from android-activity and live as long as the activity.
-    let vm = match unsafe { JavaVM::from_raw(ctx.vm().cast()) } {
-        Ok(vm) => vm,
-        Err(e) => return failed(format!("Java VM: {e}")),
-    };
-    let mut env = match vm.attach_current_thread_permanently() {
-        Ok(env) => env,
-        Err(e) => return failed(format!("attach: {e}")),
-    };
-    let r = env.with_local_frame(16, |env| {
-        let global = main_activity(env, ctx.context())?;
-        let class = JClass::from(env.new_local_ref(global)?);
-        f(env, &class)
-    });
-    let mut why = r.as_ref().err().map(|e| e.to_string());
-    if env.exception_check().unwrap_or(false) {
-        if let Ok(ex) = env.exception_occurred() {
-            let _ = env.exception_clear();
-            let text = env.call_method(&ex, "toString", "()Ljava/lang/String;", &[]).and_then(|v| v.l()).ok().and_then(|o| string(&mut env, o).ok().flatten());
-            why = text.or(why);
-        }
-        let _ = env.exception_clear();
-    }
-    match r {
-        Ok(v) => Some(v),
-        Err(_) => failed(why.unwrap_or_default()),
-    }
-}
-
-/// The MainActivity class, loaded once with the app's class loader (the context android-activity
-/// gives is the Application, and native threads cannot find app classes by name).
-fn main_activity(env: &mut JNIEnv, context: *mut std::ffi::c_void) -> jni::errors::Result<&'static jni::objects::GlobalRef> {
-    static CLASS: std::sync::OnceLock<jni::objects::GlobalRef> = std::sync::OnceLock::new();
-    if let Some(c) = CLASS.get() {
-        return Ok(c);
-    }
-    let app = unsafe { JObject::from_raw(context.cast()) };
-    let loader = env.call_method(&app, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
-    let name = env.new_string("in.kishantiwari.glyphbind.MainActivity")?;
-    let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
-    let global = env.new_global_ref(class)?;
-    Ok(CLASS.get_or_init(|| global))
-}
-
-thread_local! {
-    static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
-}
-
-fn failed<T>(why: String) -> Option<T> {
-    LAST_ERROR.with_borrow_mut(|e| *e = why);
-    None
-}
-
-fn last_error() -> String {
-    LAST_ERROR.with_borrow(|e| e.clone())
-}
-
-fn string(env: &mut JNIEnv, o: JObject) -> jni::errors::Result<Option<String>> {
-    if o.is_null() {
-        return Ok(None);
-    }
-    Ok(Some(env.get_string(&JString::from(o))?.into()))
-}
-
-fn call_str(name: &str, sig: &str, args: &[&str]) -> Option<String> {
-    java(|env, class| {
-        let strings = args.iter().map(|a| env.new_string(a).map(JObject::from)).collect::<Result<Vec<_>, _>>()?;
-        let values: Vec<JValue> = strings.iter().map(JValue::Object).collect();
-        let o = env.call_static_method(class, name, sig, &values)?.l()?;
-        string(env, o)
-    })
-    .flatten()
 }
 
 /// Shows the system picker; `then` gets the chosen files (copied into the app's storage).
-pub fn pick(app: &mut GlyphbindApp, mimes: &[&str], multiple: bool, then: Then) {
+pub fn pick(app: &mut GlyphbindApp, extensions: &[String], multiple: bool, then: Then) {
     if STATE.with_borrow(|s| s.busy) {
         app.status_message = "Finish choosing in the open window first.".into();
         return;
     }
-    let mimes = mimes.join("\n");
-    let ok = java(|env, class| {
-        let m = env.new_string(&mimes)?;
-        env.call_static_method(class, "pick", "(Ljava/lang/String;Z)V", &[JValue::Object(&m), JValue::Bool(multiple.into())])?;
-        Ok(())
-    });
-    if ok.is_some() {
+    if system::pick(extensions, multiple) {
         STATE.with_borrow_mut(|s| {
             s.then = Some(then);
             s.busy = true;
         });
     } else {
-        app.status_message = format!("⚠ Could not open the file picker ({}).", last_error());
+        app.status_message = format!("⚠ Could not open the file picker ({}).", system::last_error());
     }
 }
 
@@ -206,10 +146,11 @@ pub fn mime_of(path: &Path) -> &'static str {
 fn copy_in(uri: &str) -> Option<PathBuf> {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    uri.hash(&mut h);
+    // (iOS puts the document's path last; the rest differs each time it is chosen.)
+    uri.rsplit(' ').next().hash(&mut h);
     let dir = home().join("opened").join(format!("{:016x}", h.finish()));
     std::fs::create_dir_all(&dir).ok()?;
-    let path = PathBuf::from(call_str("copyIn", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &[uri, &dir.to_string_lossy()])?);
+    let path = system::copy_in(uri, &dir)?;
     remember(&path, uri);
     Some(path)
 }
@@ -235,93 +176,45 @@ fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
-fn copy_out(path: &Path, uri: &str) -> bool {
-    java(|env, class| {
-        let p = env.new_string(path.to_string_lossy())?;
-        let u = env.new_string(uri)?;
-        env.call_static_method(class, "copyOut", "(Ljava/lang/String;Ljava/lang/String;)Z", &[JValue::Object(&p), JValue::Object(&u)])?.z()
-    })
-    .unwrap_or(false)
-}
-
-/// Opens a web, DOI or e-mail address in another app.
-pub fn open_url(url: &str) -> bool {
-    java(|env, class| {
-        let u = env.new_string(url)?;
-        env.call_static_method(class, "openUrl", "(Ljava/lang/String;)Z", &[JValue::Object(&u)])?.z()
-    })
-    .unwrap_or(false)
-}
-
-/// Shows the system's print screen for the PDF at `path`.
-pub fn print_file(path: &Path, title: &str) -> bool {
-    java(|env, class| {
-        let p = env.new_string(path.to_string_lossy())?;
-        let t = env.new_string(title)?;
-        env.call_static_method(class, "print", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&p), JValue::Object(&t)]).map(|_| ())
-    })
-    .is_some()
-}
-
-/// Hands a downloaded APK to Android's installer (it asks the user to confirm, and the first
-/// time to allow installing from Glyphbind).
-pub fn install_apk(path: &Path) -> Result<(), String> {
-    java(|env, class| {
-        let p = env.new_string(path.to_string_lossy())?;
-        env.call_static_method(class, "install", "(Ljava/lang/String;)Z", &[JValue::Object(&p)])?.z()
-    })
-    .ok_or_else(last_error)
-    .and_then(|ok| if ok { Ok(()) } else { Err("Android could not start the installation".into()) })
-}
-
 fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn call(name: &str) -> bool {
-    java(|env, class| env.call_static_method(class, name, "()V", &[]).map(|_| ())).is_some()
-}
-
-/// Puts the app in the background.
-pub fn leave() {
-    call("leave");
-}
-
 pub fn speak(text: &str) -> bool {
     STATE.with_borrow_mut(|s| s.voice_on = false);
-    java(|env, class| {
-        let t = env.new_string(text)?;
-        env.call_static_method(class, "speak", "(Ljava/lang/String;)V", &[JValue::Object(&t)]).map(|_| ())
-    })
-    .is_some()
+    system::speak(text)
 }
 
 pub fn stop_speaking() {
-    call("stopSpeaking");
+    system::stop_speaking();
+}
+
+/// Whether another app is in front: what is unsaved is kept safe then.
+pub fn away() -> bool {
+    STATE.with_borrow(|s| s.away)
 }
 
 /// Reading aloud has ended (not: is still starting).
 pub fn speech_done() -> bool {
-    STATE.with_borrow(|s| s.voice_on) && java(|env, class| env.call_static_method(class, "speaking", "()Z", &[])?.z()) != Some(true)
+    STATE.with_borrow(|s| s.voice_on) && !system::speaking()
 }
 
-/// What the on-screen keyboard typed, for the coming frame.
+/// What the keyboard typed, for the coming frame.
 pub fn typed() -> Vec<egui::Event> {
     STATE.with_borrow_mut(|s| std::mem::take(&mut s.typed))
 }
 
-/// Shows the keyboard while a text field is edited. While it is up, its input is fetched
-/// 30 times a second. (ponytail: polling; Java could wake the window instead.)
+/// Shows the keyboard while a text field is edited.
 fn keyboard(ctx: &egui::Context) {
     let was = STATE.with_borrow(|s| s.keyboard);
     let (want, tapped) = crate::ui::keyboard_wanted(ctx, was);
     if want != was || tapped {
         STATE.with_borrow_mut(|s| s.keyboard = want);
-        java(|env, class| env.call_static_method(class, "keyboard", "(Z)V", &[JValue::Bool(want.into())]).map(|_| ()));
+        system::keyboard(want);
         // The window changes its size a moment later: draw it then.
         STATE.with_borrow_mut(|s| s.resizing = Some(Instant::now()));
     }
-    if want || STATE.with_borrow(|s| s.resizing.is_some_and(|t| t.elapsed() < Duration::from_secs(1))) {
+    if STATE.with_borrow(|s| s.resizing.is_some_and(|t| t.elapsed() < Duration::from_secs(1))) {
         ctx.request_repaint_after(Duration::from_millis(33));
     }
 }
@@ -333,29 +226,46 @@ fn key(key: egui::Key) -> [egui::Event; 2] {
 /// Every frame: handles what the system screens returned, starts waiting exports, and writes
 /// saved copies back to where they came from.
 pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
-    // Text copied in this frame goes to Android's clipboard (egui has none of its own there).
+    let _ = WINDOW.get_or_init(|| ctx.clone());
+    // Text copied in this frame goes to the system's clipboard (egui has none of its own here).
     let copied: String = ctx.output(|o| o.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.as_str()) } else { None }).collect::<Vec<_>>().join("\n"));
     if !copied.is_empty() {
-        java(|env, class| {
-            let t = env.new_string(&copied)?;
-            env.call_static_method(class, "copyText", "(Ljava/lang/String;)V", &[JValue::Object(&t)]).map(|_| ())
-        });
+        system::copy_text(&copied);
+    }
+    #[cfg(target_os = "ios")]
+    if STATE.with_borrow_mut(|s| s.dark.replace(app.dark)) != Some(app.dark) {
+        system::dark(app.dark);
     }
     keyboard(ctx);
-    while let Some(event) = call_str("poll", "()Ljava/lang/String;", &[]) {
+    while let Some(event) = system::poll() {
         // Typing, in the order it was typed.
         let (what, rest) = event.split_once('\n').unwrap_or((&event, ""));
         let typed = match what {
             "text" => vec![egui::Event::Text(rest.replace('\n', " "))],
             "erase" => (0..rest.parse().unwrap_or(1).min(200)).flat_map(|_| key(egui::Key::Backspace)).collect(),
             "enter" => key(egui::Key::Enter).to_vec(),
+            "paste" => vec![egui::Event::Paste(rest.to_string())],
+            #[cfg(target_os = "ios")]
+            "key" => crate::usb_keys::events(rest),
+            // Another app comes to the front, or this one is back.
+            "away" | "back" => {
+                STATE.with_borrow_mut(|s| s.away = what == "away");
+                ctx.request_repaint();
+                continue;
+            }
+            // The keyboard's own Done button.
+            "done" => {
+                ctx.memory_mut(|m| m.focused().into_iter().for_each(|id| m.surrender_focus(id)));
+                ctx.request_repaint();
+                continue;
+            }
             "speaking" => {
                 STATE.with_borrow_mut(|s| s.voice_on = true);
                 continue;
             }
             "novoice" => {
                 app.speech = None;
-                app.status_message = "⚠ This phone has no voice for reading aloud (Android settings, Text-to-speech).".into();
+                app.status_message = "⚠ This device has no voice for reading aloud (see its settings, Text-to-speech).".into();
                 continue;
             }
             _ => vec![],
@@ -388,6 +298,20 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
                 }
                 if let (Some(then), false) = (then, paths.is_empty()) {
                     then(app, paths);
+                }
+            }
+            // iOS writes the files itself: only a single one's address is worth keeping.
+            #[cfg(target_os = "ios")]
+            "saved" => {
+                let path = STATE.with_borrow_mut(|s| {
+                    s.busy = false;
+                    s.exporting.take()
+                });
+                if let Some(path) = path {
+                    if let ([uri], true) = (uris.as_slice(), path.is_file()) {
+                        remember(&path, uri);
+                    }
+                    app.status_message = if path.is_file() { format!("Saved {} to your files.", name_of(&path)) } else { format!("Saved {} file(s) to the folder.", uris.len()) };
                 }
             }
             "create" | "tree" => {
@@ -435,17 +359,7 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
         ready.map(|i| s.exports.remove(i))
     });
     if let Some(e) = start {
-        let ok = if e.folder {
-            java(|env, class| env.call_static_method(class, "tree", "()V", &[]).map(|_| ()))
-        } else {
-            let name = name_of(&e.path);
-            java(|env, class| {
-                let n = env.new_string(&name)?;
-                let m = env.new_string(mime_of(&e.path))?;
-                env.call_static_method(class, "create", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&n), JValue::Object(&m)]).map(|_| ())
-            })
-        };
-        if ok.is_some() {
+        if system::export(&e.path, e.folder) {
             STATE.with_borrow_mut(|s| {
                 s.busy = true;
                 s.exporting = Some(e.path);
@@ -465,7 +379,7 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
             Some(old) if old != t => {
                 // Written back once it has stopped changing (a save in progress is left alone).
                 if before == Some(t) {
-                    app.status_message = if copy_out(&path, &uri) {
+                    app.status_message = if system::copy_out(&path, &uri) {
                         format!("Saved {} to your files.", name_of(&path))
                     } else {
                         format!("⚠ Could not save {} back to where it came from: use Save As.", name_of(&path))
@@ -517,7 +431,7 @@ fn copies() -> Vec<(PathBuf, String)> {
 }
 
 fn save_to(path: &Path, uri: &str) -> String {
-    if copy_out(path, uri) {
+    if system::copy_out(path, uri) {
         // Later saves of this file (if it is open) go to the same place.
         remember(path, uri);
         format!("Saved {} to your files.", name_of(path))
@@ -532,9 +446,9 @@ fn save_folder_to(dir: &Path, tree: &str) -> String {
     for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = f.path();
         let name = name_of(&p);
-        let made = call_str("createIn", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &[tree, &name, mime_of(&p)]);
+        let made = system::create_in(tree, &name, mime_of(&p));
         match made {
-            Some(uri) if copy_out(&p, &uri) => saved += 1,
+            Some(uri) if system::copy_out(&p, &uri) => saved += 1,
             _ => failed += 1,
         }
     }

@@ -704,7 +704,7 @@ mod tests {
         assert!(engine_for("eng").is_ok_and(|e| is_built_in(&e)) && engine_for("deu+jpn").is_ok_and(|e| is_built_in(&e)));
         assert!(is_built_in(&label_reader()));
         let [pages, labels] = crate::reader::model_names().unwrap();
-        assert!(pages.starts_with(if cfg!(target_os = "android") { "PP-OCRv6 tiny" } else { "PP-OCRv6 small" }), "{pages}");
+        assert!(pages.starts_with(if cfg!(any(target_os = "android", target_os = "ios")) { "PP-OCRv6 tiny" } else { "PP-OCRv6 small" }), "{pages}");
         assert!(labels.starts_with("PP-OCRv6 tiny"), "{labels}");
     }
 

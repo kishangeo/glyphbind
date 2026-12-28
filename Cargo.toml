@@ -5,8 +5,9 @@ members = [
     "crates/glyphbind-app",
     "crates/glyphbind-cli",
     "crates/glyphbind-android",
+    "crates/glyphbind-ios",
 ]
-# Plain `cargo build` / `cargo test` leave out the Android wrapper (built with cargo-apk).
+# Plain `cargo build` / `cargo test` leave out the Android and iOS wrappers.
 default-members = [
     "crates/glyphbind-core",
     "crates/glyphbind-app",
@@ -31,7 +32,7 @@ aes = "0.8"
 cbc = "0.1"
 tiff = "0.11"
 qrcode = { version = "0.14", default-features = false }
-eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "links", "wayland", "x11", "glow"] }
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "links"] } # drawing: OpenGL, on iOS Metal; see glyphbind-app
 egui = { version = "0.38", features = ["monochrome_emoji_fonts"] } # the icons in the interface are emoji (0.38 made these fonts optional)
 rfd = "0.15"
 hayro = "0.9"

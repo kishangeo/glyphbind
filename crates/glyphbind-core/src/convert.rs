@@ -71,9 +71,10 @@ pub fn to_xml(doc: &Document) -> String {
     let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<TaggedPDF-doc>\n");
     let root = doc.catalog().ok().and_then(|c| c.get(b"StructTreeRoot").ok()).and_then(|o| crate::inspect::deref(doc, o).as_dict().ok());
     let Some(root) = root else {
-        for p in 1..=doc.get_pages().len() as u32 {
+        let pages = crate::text::by_page(1..=doc.get_pages().len() as u32, |p| crate::text::reflow_paragraphs(doc, p));
+        for (p, paragraphs) in (1..).zip(pages) {
             out.push_str(&format!("<Part page=\"{p}\">\n"));
-            for (text, heading) in crate::text::reflow_paragraphs(doc, p) {
+            for (text, heading) in paragraphs {
                 let t = if heading { "H" } else { "P" };
                 out.push_str(&format!("<{t}>{}</{t}>\n", esc(&text)));
             }
@@ -178,9 +179,9 @@ pub fn to_html(doc: &Document, title: &str) -> String {
         "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{}</title>\n<style>body{{font-family:Georgia,serif;max-width:46em;margin:2em auto;line-height:1.5}}h2{{font:600 0.9em sans-serif;color:#666;border-top:1px solid #ddd;padding-top:1em}}</style></head><body>\n",
         html_escape(title)
     );
-    for p in 1..=doc.get_pages().len() as u32 {
+    for (p, lines) in (1..).zip(crate::text::by_page(1..=doc.get_pages().len() as u32, |p| page_lines(doc, p))) {
         out.push_str(&format!("<h2>Page {p}</h2>\n"));
-        for l in page_lines(doc, p) {
+        for l in lines {
             out.push_str(&format!("<p>{}</p>\n", html_escape(&l)));
         }
     }
@@ -287,8 +288,8 @@ fn rtf_escape(s: &str) -> String {
 pub fn to_rtf(doc: &Document) -> String {
     let mut out = String::from("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\f0\\fs22\n");
     let n = doc.get_pages().len() as u32;
-    for p in 1..=n {
-        for l in page_lines(doc, p) {
+    for (p, lines) in (1..).zip(crate::text::by_page(1..=n, |p| page_lines(doc, p))) {
+        for l in lines {
             out.push_str(&rtf_escape(&l));
             out.push_str("\\par\n");
         }

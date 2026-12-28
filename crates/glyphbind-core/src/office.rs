@@ -7,7 +7,7 @@ use lopdf::Document;
 
 use crate::tables::{Align, Run, Table};
 use crate::error::{GlyphbindError, Result};
-use crate::text::{group_lines, page_glyphs, reading_lines, Glyph, TextLine};
+use crate::text::{page_glyphs, reading_lines, Glyph, TextLine};
 
 /// A minimal ZIP writer (Deflate), enough for Office files.
 pub(crate) struct Zip {
@@ -500,8 +500,8 @@ pub fn docx_from_paragraphs(paras: &[(String, Para)]) -> Result<Vec<u8>> {
 /// the first page, the running heads and feet.
 pub fn to_docx(doc: &Document) -> Result<Vec<u8>> {
     let n = doc.get_pages().len() as u32;
-    let pages: Vec<(u32, Vec<Glyph>)> = (1..=n).map(|p| (p, page_glyphs(doc, p).unwrap_or_default())).collect();
-    let lines: Vec<(u32, Vec<TextLine>)> = pages.iter().map(|(p, g)| (*p, reading_lines(g))).collect();
+    let pages: Vec<(u32, Vec<Glyph>)> = crate::text::by_page(1..=n, |p| (p, page_glyphs(doc, p).unwrap_or_default()));
+    let lines: Vec<(u32, Vec<TextLine>)> = crate::text::by_page(1..=n, |p| (p, reading_lines(&pages[p as usize - 1].1)));
     // The size of the text: of lines of words, not of long tables in small print.
     let mut sizes: Vec<f64> = lines.iter().flat_map(|(_, l)| l).filter(|l| is_sentence(&l.text)).map(|l| l.size).collect();
     if sizes.is_empty() {
@@ -514,20 +514,17 @@ pub fn to_docx(doc: &Document) -> Result<Vec<u8>> {
     let mut left_out = page_numbers(&lines);
     left_out.extend(stamps(&lines, body));
     let mut sections = numbered_heads(&lines);
-    let fonts: Vec<Vec<Option<lopdf::ObjectId>>> = pages
-        .iter()
-        .zip(&lines)
-        .map(|((_, g), (_, lines))| {
-            let fonts: Vec<_> = crate::text::reading_glyph_lines(g).iter().map(|l| line_font(l)).collect();
-            if fonts.len() == lines.len() { fonts } else { vec![None; lines.len()] }
-        })
-        .collect();
+    let fonts: Vec<Vec<Option<lopdf::ObjectId>>> = crate::text::by_page(1..=n, |p| {
+        let (g, lines) = (&pages[p as usize - 1].1, lines[p as usize - 1].1.len());
+        let fonts: Vec<_> = crate::text::reading_glyph_lines(g).iter().map(|l| line_font(l)).collect();
+        if fonts.len() == lines { fonts } else { vec![None; lines] }
+    });
     sections.extend(font_heads(&lines, &fonts, body));
 
     let mut figures = crate::figures::find_figures(doc);
     let mut tables = Vec::new();
-    for ((p, glyphs), (_, lines)) in pages.iter().zip(&lines) {
-        let found = crate::tables::page_tables(doc, *p, glyphs, false);
+    let on_pages = crate::text::by_page(1..=n, |p| crate::tables::page_tables(doc, p, &pages[p as usize - 1].1, false));
+    for ((p, lines), found) in lines.iter().zip(on_pages) {
         let mut taken: Vec<[f64; 4]> = figures.iter().filter(|f| f.page == *p).filter_map(|f| f.area).collect();
         taken.extend(found.iter().map(|t| t.area));
         figures.extend(equations(lines, body, &taken).into_iter().map(|(area, text)| crate::figures::Figure { label: EQUATION.into(), caption: text, page: *p, area: Some(area) }));
@@ -720,42 +717,56 @@ fn col_name(mut i: usize) -> String {
     s
 }
 
-/// Rows of cells on a page: each line, split where there is a wide gap.
+/// Rows of cells on a page: its tables as they are read, and every other line, split where there
+/// is a wide gap.
 fn table_rows(doc: &Document, page: u32) -> Vec<Vec<String>> {
     let glyphs = page_glyphs(doc, page).unwrap_or_default();
-    let refs: Vec<&Glyph> = glyphs.iter().filter(|g| !g.text.trim().is_empty()).collect();
-    // Group into lines first, then cut each line at gaps wider than ~1.5 em.
+    let tables = crate::tables::page_tables(doc, page, &glyphs, false);
+    let in_table: std::collections::HashSet<usize> = tables.iter().flat_map(|t| t.members.iter().copied()).collect();
+    let refs: Vec<&Glyph> = glyphs.iter().enumerate().filter(|(i, g)| !in_table.contains(i) && !g.text.trim().is_empty()).map(|(_, g)| g).collect();
+    // How far up a glyph stands, for one who reads along `dir`.
+    let up = |g: &Glyph, dir: (f64, f64)| {
+        let c = g.center();
+        c.1 * dir.0 - c.0 * dir.1
+    };
+    let mut waiting: Vec<(&Glyph, Vec<Vec<String>>)> = tables.iter().filter_map(|t| Some((&glyphs[*t.members.first()?], t.grid()))).collect();
     let mut rows = Vec::new();
-    for line in group_lines(&refs) {
-        let mut cells: Vec<String> = Vec::new();
-        let mut members: Vec<&Glyph> = refs
-            .iter()
-            .copied()
-            .filter(|g| {
-                let c = ((g.bbox[0] + g.bbox[2]) / 2.0, (g.bbox[1] + g.bbox[3]) / 2.0);
-                c.0 >= line.bbox[0] - 0.01 && c.0 <= line.bbox[2] + 0.01 && c.1 >= line.bbox[1] - 0.01 && c.1 <= line.bbox[3] + 0.01
-            })
-            .collect();
-        members.sort_by(|a, b| a.bbox[0].total_cmp(&b.bbox[0]));
+    for members in crate::text::all_glyph_lines(&refs) {
+        let first = members[0];
+        // A table goes before the first line under its top.
+        waiting.retain_mut(|(top, grid)| {
+            let same = (top.dir.0 - first.dir.0).abs() + (top.dir.1 - first.dir.1).abs() < 0.05;
+            let now = same && up(first, first.dir) < up(top, first.dir);
+            if now {
+                rows.append(grid);
+            }
+            !now
+        });
+        let along = |x: f64, y: f64| x * first.dir.0 + y * first.dir.1;
+        let span = |g: &Glyph| {
+            let c = [along(g.bbox[0], g.bbox[1]), along(g.bbox[2], g.bbox[1]), along(g.bbox[0], g.bbox[3]), along(g.bbox[2], g.bbox[3])];
+            (c.into_iter().fold(f64::MAX, f64::min), c.into_iter().fold(f64::MIN, f64::max))
+        };
         let visible = crate::text::word_gap(&members);
-        let mut cur = String::new();
-        let mut prev: Option<&Glyph> = None;
         let raised = crate::text::raised_digits(&members);
+        let mut cells: Vec<String> = vec![String::new()];
+        let mut prev: Option<&Glyph> = None;
         for (g, raised) in members.into_iter().zip(raised) {
             if let Some(p) = prev {
-                let gap = g.bbox[0] - p.bbox[2];
+                let gap = span(g).0 - span(p).1;
                 if gap > g.size * 1.5 {
-                    cells.push(std::mem::take(&mut cur));
+                    cells.push(String::new());
                 } else if g.starts_word(p, gap, visible) {
-                    cur.push(' ');
+                    cells.last_mut().unwrap().push(' ');
                 }
             }
+            let cur = cells.last_mut().unwrap();
             if raised { cur.push_str(&crate::text::as_raised(&g.text)) } else { cur.push_str(&g.text) }
             prev = Some(g);
         }
-        cells.push(cur);
         rows.push(cells.into_iter().map(|c| c.trim().to_string()).collect());
     }
+    rows.extend(waiting.into_iter().flat_map(|(_, grid)| grid));
     rows
 }
 
@@ -765,12 +776,14 @@ pub fn to_xlsx(doc: &Document) -> Result<Vec<u8>> {
     if n == 0 {
         return Err(GlyphbindError::InvalidArgument("Empty document".into()));
     }
-    let sheets: Vec<(String, Vec<Vec<String>>)> = (1..=n).map(|p| (format!("Page {p}"), table_rows(doc, p))).collect();
+    let sheets: Vec<(String, Vec<Vec<String>>)> = crate::text::by_page(1..=n, |p| (format!("Page {p}"), table_rows(doc, p)));
     xlsx_from_sheets(&sheets)
 }
 
 /// An Excel workbook with one worksheet per (name, rows). Numbers become numeric cells.
 pub fn xlsx_from_sheets(input: &[(String, Vec<Vec<String>>)]) -> Result<Vec<u8>> {
+    // Styles: 0 plain, 1 with commas, 2.. with that many decimals less one.
+    const MOST: usize = 9;
     let mut sheets = Vec::new();
     for (name, rows) in input {
         let mut data = String::new();
@@ -781,9 +794,10 @@ pub fn xlsx_from_sheets(input: &[(String, Vec<Vec<String>>)]) -> Result<Vec<u8>>
                     continue;
                 }
                 let at = format!("{}{}", col_name(c), r + 1);
-                let numeric = cell.replace(',', "");
-                if !numeric.is_empty() && numeric.parse::<f64>().is_ok_and(|v| v.is_finite()) && !numeric.starts_with('+') {
-                    data.push_str(&format!(r#"<c r="{at}"><v>{numeric}</v></c>"#));
+                // With the decimals printed; "14,15", "007" and long numbers are names, not numbers.
+                if let Some((v, decimals)) = crate::tables::number(cell) {
+                    let s = if cell.contains(',') && decimals == 0 { 1 } else if decimals == 0 { 0 } else { decimals.min(MOST) + 1 };
+                    data.push_str(&format!(r#"<c r="{at}" s="{s}"><v>{v}</v></c>"#));
                 } else {
                     data.push_str(&format!(r#"<c r="{at}" t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#, xml(cell)));
                 }
@@ -792,7 +806,9 @@ pub fn xlsx_from_sheets(input: &[(String, Vec<Vec<String>>)]) -> Result<Vec<u8>>
         }
         sheets.push((name.clone(), format!("<sheetData>{data}</sheetData>")));
     }
-    workbook(&sheets, r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>"#)
+    let formats: String = (1..=MOST).map(|d| format!(r#"<numFmt numFmtId="{}" formatCode="0.{}"/>"#, 163 + d, "0".repeat(d))).collect();
+    let xfs: String = (1..=MOST).map(|d| format!(r#"<xf numFmtId="{}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#, 163 + d)).collect();
+    workbook(&sheets, &format!(r#"<numFmts count="{MOST}">{formats}</numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="{}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>{xfs}</cellXfs>"#, MOST + 2))
 }
 
 /// The tables of a paper as an Excel workbook, one worksheet each, as printed: caption, merged
@@ -1221,9 +1237,37 @@ mod tests {
         let z = to_xlsx(&table_doc()).unwrap();
         let sheet = unzip(&z, "xl/worksheets/sheet1.xml");
         assert!(sheet.contains(r#"<c r="A3" t="inlineStr"><is><t xml:space="preserve">NWA 7031</t>"#), "{sheet}");
-        assert!(sheet.contains(r#"<c r="B3"><v>23.5</v></c>"#), "{sheet}");
+        assert!(sheet.contains(r#"<c r="B3" s="2"><v>23.5</v></c>"#), "{sheet}");
+        // A list of references, a sample's name and a long number stay as they are printed.
+        let row = ["14,15", "0012", "12345678901234567890", "1,234", "20.0", "−3.50"].map(String::from).to_vec();
+        let sheet = unzip(&xlsx_from_sheets(&[("A".into(), vec![row])]).unwrap(), "xl/worksheets/sheet1.xml");
+        for has in ["14,15</t>", "0012</t>", "12345678901234567890</t>", r#"s="1"><v>1234</v>"#, r#"s="2"><v>20</v>"#, r#"s="3"><v>-3.5</v>"#] {
+            assert!(sheet.contains(has), "{has} {sheet}");
+        }
         assert_eq!(col_name(0), "A");
         assert_eq!(col_name(27), "AB");
+    }
+
+    #[test]
+    fn xlsx_keeps_sideways_and_close_lines_apart() {
+        let mut doc = table_doc();
+        let page = doc.get_pages()[&1];
+        // Two lines read upwards, and two columns whose lines are not quite level.
+        doc.add_page_contents(
+            page,
+            b"BT /F1 10 Tf 0 1 -1 0 300 100 Tm (Olivine) Tj ET BT /F1 10 Tf 0 1 -1 0 300 220 Tm (12.5) Tj ET BT /F1 10 Tf 0 1 -1 0 314 100 Tm (Pyroxene) Tj ET \
+              BT /F1 10 Tf 72 500 Td (left one) Tj ET BT /F1 10 Tf 72 488 Td (left two) Tj ET BT /F1 10 Tf 90 494 Td (between) Tj ET"
+                .to_vec(),
+        )
+        .unwrap();
+        let rows = table_rows(&doc, 1);
+        let has = |r: &[&str]| assert!(rows.iter().any(|x| x == r), "{r:?} {rows:?}");
+        has(&["Olivine", "12.5"]);
+        has(&["Pyroxene"]);
+        // Every letter once.
+        let all: usize = rows.iter().flatten().map(|c| c.chars().filter(|c| *c != ' ').count()).sum();
+        let page: usize = page_glyphs(&doc, 1).unwrap().iter().map(|g| g.text.trim().chars().count()).sum();
+        assert_eq!(all, page, "{rows:?}");
     }
 
     #[test]

@@ -1,0 +1,20 @@
+# Glyphbind for iPhone and iPad: the shared app (glyphbind-app) as an iOS program. Built and put
+# into an app bundle on a Mac by packaging/ios/build.sh (see .github/workflows/ios.yml).
+# Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+[package]
+name = "glyphbind-ios"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Scripted sessions, for the tests in the simulator only (see glyphbind-app/src/demo.rs).
+demo = ["glyphbind-app/demo"]
+
+[[bin]]
+name = "glyphbind-ios"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+glyphbind-app = { path = "../glyphbind-app" }
+eframe = { workspace = true }

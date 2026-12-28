@@ -66,8 +66,8 @@ fn run(commands: Vec<Vec<String>>, ignore_missing: bool) -> Result<(), String> {
 /// Installed from the Microsoft Store / an MSIX package: the package's manifest already
 /// declares PDF files (and its registry writes would be private to the package).
 pub fn packaged() -> bool {
-    // (On Android there is nothing to register either.)
-    cfg!(target_os = "android") || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().to_lowercase().contains("\\windowsapps\\"))
+    // (On phones there is nothing to register either.)
+    cfg!(mobile) || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().to_lowercase().contains("\\windowsapps\\"))
 }
 
 #[cfg_attr(windows, allow(dead_code))] // Linux only (and its test)

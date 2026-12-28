@@ -151,6 +151,9 @@ fn column_lines(doc: &Document, page: u32) -> Vec<TextLine> {
     // The middle of the text block, where a gutter between two columns lies.
     let (lo, hi) = glyphs.iter().fold((f64::MAX, f64::MIN), |a, g| (a.0.min(g.bbox[0]), a.1.max(g.bbox[2])));
     let middle = |x: f64| x > lo + (hi - lo) * 0.35 && x < lo + (hi - lo) * 0.65;
+    // A manuscript's margin line numbers are neither text nor a column of their own.
+    let margin = crate::peerreview::line_numbers(doc, page);
+    let numbers_a_line = |text: &str, b: &[f64; 4]| margin.iter().any(|(n, y)| (y - (b[1] + b[3]) / 2.0).abs() < 1.0 && text == n.to_string());
     for line in crate::text::glyph_lines(&glyphs) {
         let mut start = 0;
         for i in 1..=line.len() {
@@ -163,7 +166,7 @@ fn column_lines(doc: &Document, page: u32) -> Vec<TextLine> {
                 let label = line[start..i].iter().map(|g| g.text.as_str()).collect::<String>();
                 let label = label.trim_end_matches(['.', ']', ')']).trim_start_matches('[');
                 let number = !label.is_empty() && label.len() <= 3 && label.chars().all(|c| c.is_ascii_digit()) && gap < line[i].size * 3.0;
-                !number && (gap > (line[i].size * 1.5).max(6.0) || (gap > line[i].size.min(line[i - 1].size).max(4.0) && middle(line[i].bbox[0] - gap / 2.0)))
+                start == 0 && numbers_a_line(label, &line[0].bbox) || !number && (gap > (line[i].size * 1.5).max(6.0) || (gap > line[i].size.min(line[i - 1].size).max(4.0) && middle(line[i].bbox[0] - gap / 2.0)))
             };
             if cut {
                 let seg = &line[start..i];
@@ -173,8 +176,6 @@ fn column_lines(doc: &Document, page: u32) -> Vec<TextLine> {
             }
         }
     }
-    // A manuscript's margin line numbers are neither text nor a column of their own.
-    let margin = crate::peerreview::line_numbers(doc, page);
     segs.retain(|s| !(s.text.chars().all(|c| c.is_ascii_digit()) && margin.iter().any(|(_, y)| (y - (s.bbox[1] + s.bbox[3]) / 2.0).abs() < 1.0)));
     // Stray sub/superscripts (e.g. the "2" of SiO2 sitting apart from its line) are dropped.
     let mut sizes: Vec<f64> = segs.iter().map(|s| s.size).collect();
@@ -296,7 +297,7 @@ fn unheaded_authors(pages: &[(u32, Vec<TextLine>)]) -> Option<(u32, usize)> {
 pub fn reference_list(doc: &Document) -> References {
     let ids = doc.get_pages();
     let n = ids.len() as u32;
-    let pages: Vec<(u32, Vec<TextLine>)> = (1..=n).map(|p| (p, column_lines(doc, p))).collect();
+    let pages: Vec<(u32, Vec<TextLine>)> = crate::text::by_page(1..=n, |p| (p, column_lines(doc, p)));
     // The last heading in the document.
     let last = |is: &dyn Fn(&str) -> bool| pages.iter().rev().find_map(|(p, lines)| lines.iter().rposition(|l| is(&l.text)).map(|i| (*p, i)));
     let headed = last(&is_heading);
@@ -723,6 +724,36 @@ fn ref_word() -> &'static regex::Regex {
 }
 
 /// Citations in a piece of text: first and last character, and what they point to.
+/// Where `text` cites `year` ("1993b"): also as one of several, "1993a, b", "1993a–c", "1993a and b".
+/// Gives the start of the year and the end of its letter.
+pub(crate) fn cited_year(text: &str, year: &str) -> Option<(usize, usize)> {
+    let digits = year.get(..4).filter(|d| d.bytes().all(|b| b.is_ascii_digit()));
+    let (Some(digits), Some(wanted), true) = (digits, year.chars().nth(4), year.len() == 5) else {
+        return text.find(year).map(|p| (p, p + year.len()));
+    };
+    text.match_indices(digits).find_map(|(p, _)| {
+        let mut at = p + 4;
+        let mut last: Option<char> = None;
+        loop {
+            let rest = &text[at..];
+            let sep = rest.trim_start_matches([' ', ',', '&', '–', '-']);
+            let sep = sep.strip_prefix("and ").unwrap_or(sep);
+            let gap = &rest[..rest.len() - sep.len()];
+            let mut c = sep.chars();
+            // A letter alone, after the one before it in the alphabet's order.
+            let l = c.next().filter(|l| l.is_ascii_lowercase() && (last.is_some() || gap.is_empty()) && last.is_none_or(|b| b < *l))?;
+            if c.next().is_some_and(char::is_alphanumeric) {
+                return None;
+            }
+            at += gap.len() + 1;
+            if l == wanted || gap.contains(['–', '-']) && last.is_some_and(|b| b < wanted) && wanted < l {
+                return Some((p, at));
+            }
+            last = Some(l);
+        }
+    })
+}
+
 fn citations_in(s: &str, refs: &References) -> Vec<(usize, usize, Vec<usize>)> {
     let mut out = Vec::new();
     if refs.numbered {
@@ -783,8 +814,8 @@ fn citations_in(s: &str, refs: &References) -> Vec<(usize, usize, Vec<usize>)> {
                 while !lower.is_char_boundary(we) {
                     we -= 1;
                 }
-                let Some(yp) = lower[from..we].find(&e.year) else { continue };
-                let end = from + yp + e.year.len();
+                let Some((yp, ye)) = cited_year(&lower[from..we], &e.year) else { continue };
+                let end = from + ye;
                 // "1999a" must not match a citation of "1999b".
                 if e.year.len() == 4 && lower[end..].chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
                     continue;
@@ -911,6 +942,33 @@ mod tests {
             ("high-", "pressure"),
         ] {
             assert!(!doi_goes_on(a, b), "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn line_numbers_do_not_break_a_reference_list() {
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        let style = crate::stamp::TextStyle { size: 12.0, ..Default::default() };
+        let mut put = |x: f64, y: f64, t: &str| crate::stamp::add_text_at(&mut doc, 1, x / 600.0, y / 800.0, t, &style).unwrap();
+        put(72.0, 80.0, "References");
+        for (i, name) in ["Akaogi", "Binns", "Chen", "Dera", "Feng", "Gillet"].iter().enumerate() {
+            let y = 110.0 + 42.0 * i as f64;
+            put(36.0, y, &(285 + 2 * i).to_string());
+            put(72.0, y, &format!("{name}, M., Tschauner, O., Yang, S., Humayun, M., Liu, W., and"));
+            put(36.0, y + 21.0, &(286 + 2 * i).to_string());
+            put(94.0, y + 21.0, &format!("Bechtel, H.A. (20{:02}) A title. Journal, 5{i}, 11{i}.", i + 10));
+        }
+        let refs = reference_list(&doc);
+        assert_eq!(refs.entries.iter().map(|e| (e.author.as_str(), e.year.as_str())).collect::<Vec<_>>(), [("akaogi", "2010"), ("binns", "2011"), ("chen", "2012"), ("dera", "2013"), ("feng", "2014"), ("gillet", "2015")]);
+    }
+
+    #[test]
+    fn years_with_several_letters_cite_each() {
+        for (text, year, end) in [("1993b)", "1993b", Some(5)), ("1993a, b;", "1993b", Some(8)), ("1993a,b", "1993b", Some(7)), ("1993a–c", "1993b", Some("1993a–c".len())), ("1993a and b", "1993b", Some(11)), ("1993a, 1993b", "1993b", Some(12)), ("1993", "1993", Some(4))] {
+            assert_eq!(cited_year(text, year).map(|e| e.1), end, "{text}");
+        }
+        for (text, year) in [("1993a", "1993b"), ("1993", "1993b"), ("1993a, but", "1993b"), ("1993a, 1997b", "1993b"), ("1993 b", "1993b")] {
+            assert_eq!(cited_year(text, year), None, "{text}");
         }
     }
 

@@ -195,5 +195,6 @@ A Cargo workspace with four crates:
   `render_worker.rs` background rendering, `print.rs` printing, `settings.rs`, `recovery.rs`, `openwith.rs`.
 - **`crates/glyphbind-cli`**: the `glyphbind` command-line tool.
 - **`crates/glyphbind-android`**: the wrapper that makes the Android app from `glyphbind-app`.
+- **`crates/glyphbind-ios`**: the same for iPhone and iPad; `packaging/ios/build.sh` builds it on a Mac.
 
 `assets/logo` holds the logo (SVG sources, PNG and .ico).

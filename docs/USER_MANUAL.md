@@ -206,7 +206,8 @@ Open the **Measure** tool (rail, or 📏 on the toolbar).
    Reading the pictures of a page takes a quarter of a minute or so: a bar shows how many
    are done, and **Stop** ends the search and keeps what was found. A scale read from a bar
    holds in that bar's picture only (in its own panel, when one picture holds several): a
-   length drawn elsewhere is given in millimetres of the page, with a warning.
+   length drawn elsewhere is given in millimetres of the page, with a warning. The row of eleven dots that
+   Hitachi microscopes print counts as a bar, from the first dot to the last.
 2. **Calibrate** by hand: type the length written on the scale bar, e.g. `50 µm`, `0.5 mm`, `200 nm`,
    press **📐 Calibrate** and drag along the scale bar from end to end. Zoom in first; hold
    **Shift** to keep the line straight.
@@ -228,7 +229,7 @@ measurements in the PDF as measurement comments: dimension lines and outlined ar
 value and scale, which Acrobat lists with its own measuring tools.
 
 **Geospatial maps.** On a geo-registered map, the pointer shows latitude and longitude, and
-Measure gives great-circle distances (km or m) and areas on the Earth. Maps are geo-registered
+Measure gives geodesic distances (km or m) and areas on the WGS 84 ellipsoid. Maps are geo-registered
 either as ISO 32000 viewports or in the older OGC LGIDict form. **Find location** (type
 `21.27, 78.58` or `21°16'N 78°35'E`) goes to that place on the map. **Register a map**: for a
 north-up map whose corner coordinates you know, type the top-left and bottom-right corners and
@@ -239,8 +240,10 @@ WGS 84). Other projections, such as Lambert or Albers, are not.
 **Count grains** (Measure → ⬤ Count grains): for a micrograph, set the **Threshold** so grains
 are darker than it (or tick *Grains are lighter* for bright grains on a dark matrix), set the
 smallest grain in pixels to ignore specks, then press **⬤ Drag over the micrograph** and drag a
-box over the image. Every grain inside becomes an area measurement with its equivalent-circle
-diameter, so the table, summary, histogram and CSV above cover them. Grains cut by the box edge
+box over the image. Every grain inside is outlined, so you can see what was
+counted (with its number once you have zoomed in enough), and becomes an area measurement with its equivalent-circle
+diameter, so the table, summary, histogram and CSV above cover them. Grains that touch are
+parted (see 4.1; untick *Part touching grains* to count them as one). Grains cut by the box edge
 are left out, because their size is unknown. Calibrate the scale first for real units.
 
 ### 4.1 Grain sizes of a folder
@@ -265,8 +268,12 @@ together: count, mean ± 1σ, median, D10, D90 and range. D10 and D90 are the si
 for all; **💾 Save every grain CSV…** writes each grain's area, diameter and position.
 
 Grains cut by the image edge are left out, since their size is unknown (they still count in the
-area per cent). Grains that touch each other are counted as one: if the preview shows many
-joined, move the threshold. The same is available from the command line:
+area per cent). Grains that touch are parted at their necks, where the neck is narrower than
+about 0.7 of the smaller grain (a watershed of the distance to the grain's edge); the preview
+shows dark lines there. Untick *Part touching grains* to count them as one. Grains that overlap
+more than that stay joined, and a deeply notched single grain may be parted, so look at the
+preview. Noisy images are smoothed first (median of 3 × 3 pixels), and specks and holes smaller
+than the smallest grain are left out or filled. The same is available from the command line:
 `glyphbind grains FOLDER --lighter --grains-csv grains.csv` prints the summary as CSV.
 
 ### 4.2 Digitize a plot
@@ -284,10 +291,13 @@ Numbers can be typed as 0.5, 0,5 or 1,000.
 **Read all curves (vector plots)**: most plots in recent papers are drawn as lines, not
 pictures. Press **〰 Read all curves** and drag a box around the plot's data area (inside the
 axes). The axes are read from the tick numbers printed under and to the left of that box,
-linear or logarithmic; if they cannot be read (for example labels such as 10⁴), click the four
+linear or logarithmic; where a journal prints the
+numbers as shapes, not text, they are read from the look of the page (a second or so; at least
+three numbers of an axis must fit together, so check the range shown). If they cannot be read, click the four
 ticks first and those are used instead. Glyphbind reads every line and marker drawn there from the PDF itself, one
-series per colour (lines as their points, markers as their centres), leaving out axes, ticks,
-gridlines and frames. **📋 Copy curves CSV** or **💾 Save…** gives series, x, y for every
+series per colour (lines as their points, markers as their centres; symbols of one colour are
+kept apart by shape, such as open circles, diamonds and crosses, and so are several lines), leaving out axes, ticks,
+gridlines and frames. **📋 Copy curves** or **💾 Save…** gives series, x, y for every
 point, through the axes you calibrated. If nothing is found, the plot is a picture: click the
 points instead.
 
@@ -381,17 +391,21 @@ refers to; a struck-out passage becomes "Delete “…”". Pages without margin
 page number instead.
 
 **📚 Check references** looks for references that are never cited in the text, including
-author–year citations broken across lines. **🌐 …and DOIs online** also looks up each DOI in
+author–year citations broken across lines and "1993a, b" for two papers. A citation with a
+figure in the middle of it can still be missed, so look before you delete a reference. **🌐 …and DOIs online** also looks up each DOI in
 the list on Crossref: DOIs Crossref does not know, and papers that were retracted, withdrawn
 or carry an expression of concern. Only the DOIs are sent. Click a finding to go to it.
 The list is found under a heading such as "References" or "Literature cited", run into the
 text ("References: [1] …", as in abstracts) or, as in Nature, PNAS and Science, as a numbered
 list without a heading.
 **📝 Check the manuscript** reads the text (no internet) and lists, each with its page:
-figures and tables mentioned but without a caption, captioned but never mentioned, or first
-mentioned out of order (Figure 3 before Figure 2); abbreviations used more than once but
-never defined in brackets, such as "(EBSD)"; units written in more than one way (GPa and Gpa,
-µm and um, wt% and wt.%, °C and oC); and the number of words before the reference list.
+figures and tables mentioned but without a caption, captioned but never mentioned, or
+mentioned too early (Figure 3 before Figure 2); abbreviations of three or more letters used
+more than once but never explained, such as "(EBSD)" or "mid-ocean ridge basalt"; units
+written in more than one way (GPa and Gpa, µm and um, wt% and wt.%); and the number of words
+before the reference list. Figures of other papers and of a supplement are left out, as are
+abbreviations every reader knows (SEM, XRD). They are points to look at: you decide.
+Command line: `glyphbind check-manuscript ms.pdf`.
 **📚 Save the reference list as BibTeX…** writes the list for Zotero (File → Import), JabRef or
 LaTeX; entries with a DOI are filled in from Crossref (unless offline mode is on), the others
 keep their printed text. Command line: `glyphbind review-report ms.pdf`,
@@ -663,6 +677,9 @@ Windows, which asks for the card's PIN itself. On the command line: `glyphbind s
   and images under the marks are removed from the file, not just covered. On a scanned page
   only the marked part of the page picture is blanked; the rest of the scan stays. Text that
   lies on top of other text is removed with it, so check the result before sharing it.
+  Copies of a redacted phrase that no page shows any more are blacked out too: in bookmarks,
+  alternative texts and the document properties. Comments are left as they are; the app tells
+  you when one still holds the phrase.
 - **Text on boxes**: print a code on every redacted area, e.g. a U.S. FOIA exemption
   ((b)(6)) or Privacy Act code from the **Codes** list, or any text you type. It is sized to
   fit each box.
@@ -782,7 +799,7 @@ collection open in Zotero.
 |---|---|
 | Pages as PNG | Chosen resolution and pages |
 | Word, RTF, HTML, text | Text in reading order with headings |
-| Excel | The text of every page laid out in rows and columns |
+| Excel | One worksheet per page: its tables in rows and columns, sideways ones too, and the rest of the text line by line. Numbers keep the decimals printed |
 | PowerPoint | One slide per page |
 | **Export tables** | Finds the tables of the paper and shows them; the ones you tick go to Excel (one worksheet each), Word or CSV with their caption, merged heads, bold, italic and small letters, lines and notes. In Excel, numbers are numbers with the decimals printed. When a table is missing or cut, type the pages it is on and press **Find there** |
 | **Figures with captions** | Each "Fig. N" as a PNG (200 dpi), plus a Markdown file of all captions |

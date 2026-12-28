@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <!-- The app icon for iPhone and iPad: iOS rounds the corners itself, so the colour fills the square.
+       icon-1024.png is this picture at 1024 pixels, without transparency. Author: Kishan Tiwari -->
+  <rect width="512" height="512" fill="#4F46E5"/>
+  <path d="M0 0 H512 L0 512 Z" fill="#FFFFFF" fill-opacity="0.10"/>
+  <!-- page with a folded corner -->
+  <path d="M156 92 H320 L392 164 V400 Q392 420 372 420 H156 Q136 420 136 400 V112 Q136 92 156 92 Z" fill="#FFFFFF"/>
+  <path d="M320 92 V144 Q320 164 340 164 H392 Z" fill="#C7D2FE"/>
+  <!-- binding rings across the spine -->
+  <rect x="112" y="150" width="52" height="26" rx="13" fill="#F59E0B"/>
+  <rect x="112" y="243" width="52" height="26" rx="13" fill="#F59E0B"/>
+  <rect x="112" y="336" width="52" height="26" rx="13" fill="#F59E0B"/>
+  <!-- the G -->
+  <path d="M318 247 A70 70 0 1 0 336 296 H270" fill="none" stroke="#4F46E5" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

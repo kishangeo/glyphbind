@@ -1,7 +1,7 @@
 //! Glyphbind on Android: NativeActivity calls `android_main`, which starts the same app as the
 //! desktop program. Settings and temporary files go to the app's private storage; documents are
 //! opened and saved through the system's document screens, or come from another app ("Open
-//! with" or "Share"): see glyphbind-app/src/android.rs and java/…/MainActivity.java.
+//! with" or "Share"): see glyphbind-app/src/mobile.rs and java/…/MainActivity.java.
 //! On other systems this crate is empty.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
@@ -28,23 +28,8 @@ fn unpack(assets: &ndk::asset::AssetManager, from: &str, to: &std::path::Path) -
 #[cfg(target_os = "android")]
 #[no_mangle]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    // Glyphbind keeps settings under $HOME/.config and temporary files in the temp folder:
-    // point both at the app's private storage.
     if let Some(dir) = app.internal_data_path() {
-        std::env::set_var("HOME", &dir);
-        let tmp = dir.join("tmp");
-        let _ = std::fs::create_dir_all(&tmp);
-        std::env::set_var("TMPDIR", tmp);
-        // A crash leaves its reason for the next start, which shows it.
-        let note = dir.join("last-crash.txt");
-        std::env::set_var("GLYPHBIND_CRASH_NOTE", &note);
-        let before = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            if std::thread::current().name().is_none_or(|n| n == "android_main") {
-                let _ = std::fs::write(&note, format!("{info}"));
-            }
-            before(info);
-        }));
+        glyphbind_app::use_storage(&dir, "android_main");
     }
     // Tesseract reads its languages from files: they are unpacked on the first start.
     if let Some(dir) = app.internal_data_path().map(|d| d.join("tessdata")) {

@@ -106,6 +106,12 @@ impl Settings {
             }
             Err(_) => Settings::default(),
         };
+        let mut s = s;
+        if cfg!(target_os = "ios") {
+            if let Some(home) = std::env::var_os("HOME") {
+                s.recent.iter_mut().for_each(|r| r.path = at_home(&r.path, Path::new(&home)));
+            }
+        }
         set_last_dir(s.last_dir.as_deref());
         s
     }
@@ -140,6 +146,14 @@ impl Settings {
     }
 }
 
+/// iOS moves an app's folder at each update: a file that was in it is looked for in `home`, the
+/// folder's place now.
+fn at_home(path: &Path, home: &Path) -> PathBuf {
+    let own = home.file_name().unwrap_or_default();
+    let mut parts = path.components();
+    if path.is_absolute() && parts.by_ref().any(|p| p.as_os_str() == own) { home.join(parts.as_path()) } else { path.into() }
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
     a == b || a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
 }
@@ -147,6 +161,15 @@ fn same_file(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_move_with_the_app_folder() {
+        let root = if cfg!(windows) { "C:/" } else { "/" };
+        let p = |s: &str| PathBuf::from(format!("{root}{s}"));
+        let home = p("new/Library/Glyphbind");
+        assert_eq!(at_home(&p("old/Library/Glyphbind/opened/1/a.pdf"), &home), p("new/Library/Glyphbind/opened/1/a.pdf"));
+        assert_eq!(at_home(&p("old/a.pdf"), &home), p("old/a.pdf"));
+    }
 
     #[test]
     fn settings_round_trip_and_recent_order() {

@@ -46,22 +46,27 @@ impl Cell {
         out.trim().to_string()
     }
 
-    /// The number a spreadsheet can calculate with, and its decimals: "−0.150" is (-0.15, 3).
+    /// Its number, if it is one a spreadsheet can calculate with (see [`number`]).
     pub fn number(&self) -> Option<(f64, usize)> {
-        let t = self.text().replace(['−', '–'], "-").replace("- ", "-");
-        let digits = t.strip_prefix('-').unwrap_or(&t);
-        // "1,234" but not the decimal comma of "0,12" or the list "1,2".
-        let mut groups = digits.split('.').next()?.split(',');
-        let grouped = groups.next().is_some_and(|g| (1..=3).contains(&g.len()) && g != "0") && digits.contains(',') && groups.all(|g| g.len() == 3);
-        let plain = if grouped { t.replace(',', "") } else { t.clone() };
-        let digits = plain.strip_prefix('-').unwrap_or(&plain);
-        // A sample called "0012" is a name.
-        let name = digits.len() > 1 && digits.starts_with('0') && !digits.starts_with("0.") || digits.len() > 15;
-        if name || !digits.starts_with(|c: char| c.is_ascii_digit() || c == '.') || !digits.chars().all(|c| c.is_ascii_digit() || c == '.') {
-            return None;
-        }
-        Some((plain.parse().ok()?, digits.split_once('.').map_or(0, |d| d.1.len())))
+        number(&self.text())
     }
+}
+
+/// The number a spreadsheet can calculate with, and its decimals: "−0.150" is (-0.15, 3).
+pub(crate) fn number(text: &str) -> Option<(f64, usize)> {
+    let t = text.replace(['−', '–'], "-").replace("- ", "-");
+    let digits = t.strip_prefix('-').unwrap_or(&t);
+    // "1,234" but not the decimal comma of "0,12" or the list "1,2".
+    let mut groups = digits.split('.').next()?.split(',');
+    let grouped = groups.next().is_some_and(|g| (1..=3).contains(&g.len()) && g != "0") && digits.contains(',') && groups.all(|g| g.len() == 3);
+    let plain = if grouped { t.replace(',', "") } else { t.clone() };
+    let digits = plain.strip_prefix('-').unwrap_or(&plain);
+    // A sample called "0012" is a name.
+    let name = digits.len() > 1 && digits.starts_with('0') && !digits.starts_with("0.") || digits.len() > 15;
+    if name || !digits.starts_with(|c: char| c.is_ascii_digit() || c == '.') || !digits.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    Some((plain.parse().ok()?, digits.split_once('.').map_or(0, |d| d.1.len())))
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

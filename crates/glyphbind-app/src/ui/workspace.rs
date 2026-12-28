@@ -84,11 +84,13 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.add(egui::Image::new(&theme::logo(ctx)).fit_to_exact_size(if narrow { vec2(64.0, 64.0) } else { vec2(84.0, 84.0) }));
             ui.label(RichText::new("Glyphbind").size(if narrow { 24.0 } else { 30.0 }).strong());
             ui.add_space(4.0);
-            ui.label(RichText::new("The PDF editor built for research: read, cite, comment, measure and edit, offline.").color(theme::muted(app.dark)));
+            ui.allocate_ui_with_layout(vec2(ui.available_width() - 32.0, 0.0), egui::Layout::top_down(egui::Align::Center), |ui| {
+                ui.label(RichText::new("The PDF editor built for research: read, cite, comment, measure and edit, offline.").color(theme::muted(app.dark)));
+            });
             ui.add_space(if narrow { 18.0 } else { 30.0 });
             // Narrow screens: one column, as wide as the screen allows.
             let width = if narrow { (ui.available_width() - 24.0).max(240.0) } else { 3.0 * 210.0 + 2.0 * 16.0 };
-            let open_hint = if cfg!(target_os = "android") { "From your phone's storage".into() } else { super::keys("Ctrl+O, or drop a file here") };
+            let open_hint = if cfg!(mobile) { if cfg!(target_os = "ios") { "From Files, iCloud Drive and other apps".into() } else { "From your phone's storage".into() } } else { super::keys("Ctrl+O, or drop a file here") };
             let cards = [("📂", "Open a PDF", &*open_hint, Pending::Open), ("🗐", "Combine files", "Merge several PDFs into one", Pending::Merge), ("📄", "New blank PDF", "Start from an empty page", Pending::New)];
             if narrow {
                 for (icon, title, sub, p) in cards {

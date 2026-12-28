@@ -46,9 +46,10 @@ pub fn remove_blank_pages(doc: &mut Document, max_ink: f64) -> Result<Vec<u32>> 
 /// turned) for each page changed.
 pub fn auto_rotate(doc: &mut Document) -> Result<Vec<(u32, i64)>> {
     let snap = RenderSnapshot::from_document(doc)?;
+    let mut painter = snap.painter();
     let mut done = Vec::new();
     for p in 1..=doc.get_pages().len() as u32 {
-        let img = snap.render_page(p, 300.0 / 72.0)?;
+        let img = painter.page(p, 300.0 / 72.0)?;
         if let Some(r) = crate::reader::orientation(&crate::reader::Picture::from_page(&img))?.filter(|r| *r != 0) {
             crate::pages::rotate_page(doc, p, r)?;
             done.push((p, r));
@@ -62,9 +63,10 @@ pub fn auto_rotate(doc: &mut Document) -> Result<Vec<(u32, i64)>> {
 pub fn separator_pages(doc: &Document, marker: &str, blank: bool) -> Result<Vec<u32>> {
     let snap = RenderSnapshot::from_document(doc)?;
     let marker = marker.to_lowercase();
+    let mut painter = snap.painter();
     let mut out = Vec::new();
     for p in 1..=doc.get_pages().len() as u32 {
-        let img = snap.render_page(p, 150.0 / 72.0)?;
+        let img = painter.page(p, 150.0 / 72.0)?;
         let luma: Vec<u8> = img.rgba.as_chunks::<4>().0.iter().map(|px| ((px[0] as u32 * 299 + px[1] as u32 * 587 + px[2] as u32 * 114) / 1000) as u8).collect();
         let qr = rxing::helpers::detect_in_luma(luma, img.width, img.height, Some(rxing::BarcodeFormat::QR_CODE)).ok().is_some_and(|r| r.getText().to_lowercase().contains(&marker));
         if qr || (blank && crate::text::page_text(doc, p).trim().is_empty() && ink_share(&snap, p)? <= 0.002) {

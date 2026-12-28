@@ -1,6 +1,6 @@
 // Glyphbind's Android activity: NativeActivity (which runs the Rust app) plus what only Java can
 // do: the system's document picker and "save to" screen (Storage Access Framework), and "Open
-// with" / "Share" while Glyphbind is already running. The Rust side (glyphbind-app/src/android.rs)
+// with" / "Share" while Glyphbind is already running. The Rust side (glyphbind-app/src/mobile/android.rs)
 // calls the static methods below through JNI and polls for results.
 // Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 package in.kishantiwari.glyphbind;
@@ -48,6 +48,18 @@ public class MainActivity extends NativeActivity {
     // "open" (another app handed over a document), "pick", "create", "tree", "cancel".
     private static final ConcurrentLinkedQueue<String> EVENTS = new ConcurrentLinkedQueue<>();
     private static volatile MainActivity current;
+
+    /** Tells the app that there is an event (a Rust function, registered at the app's first call). */
+    private static native void wake();
+
+    private static void send(String event) {
+        EVENTS.add(event);
+        try {
+            wake();
+        } catch (UnsatisfiedLinkError e) {
+            // The app is still starting: it looks at the events once it runs.
+        }
+    }
     // Takes what the on-screen keyboard types (NativeActivity has no text field of its own).
     private View typing;
     private static TextToSpeech voice;
@@ -89,7 +101,7 @@ public class MainActivity extends NativeActivity {
         if (i == null) return;
         Uri u = i.getData();
         if (u == null && Intent.ACTION_SEND.equals(i.getAction())) u = i.getParcelableExtra(Intent.EXTRA_STREAM);
-        if (u != null) EVENTS.add("open\n" + u);
+        if (u != null) send("open\n" + u);
     }
 
     /** An invisible view the keyboard writes to; every change goes to the app as an event. */
@@ -119,8 +131,8 @@ public class MainActivity extends NativeActivity {
                     // Never half of an emoji.
                     if (same > 0 && Character.isHighSurrogate(word.charAt(same - 1))) same--;
                     int gone = word.codePointCount(same, word.length());
-                    if (gone > 0) EVENTS.add("erase\n" + gone);
-                    if (same < with.length()) EVENTS.add("text\n" + with.subSequence(same, with.length()));
+                    if (gone > 0) send("erase\n" + gone);
+                    if (same < with.length()) send("text\n" + with.subSequence(same, with.length()));
                 }
 
                 @Override
@@ -145,13 +157,13 @@ public class MainActivity extends NativeActivity {
 
                 @Override
                 public boolean deleteSurroundingText(int before, int after) {
-                    if (before > 0) EVENTS.add("erase\n" + before);
+                    if (before > 0) send("erase\n" + before);
                     return true;
                 }
 
                 @Override
                 public boolean performEditorAction(int action) {
-                    EVENTS.add("enter");
+                    send("enter");
                     return true;
                 }
 
@@ -159,9 +171,9 @@ public class MainActivity extends NativeActivity {
                 public boolean sendKeyEvent(KeyEvent e) {
                     if (e.getAction() != KeyEvent.ACTION_DOWN) return true;
                     int c = e.getUnicodeChar();
-                    if (e.getKeyCode() == KeyEvent.KEYCODE_DEL) EVENTS.add("erase\n1");
-                    else if (e.getKeyCode() == KeyEvent.KEYCODE_ENTER) EVENTS.add("enter");
-                    else if (c > 0) EVENTS.add("text\n" + new String(Character.toChars(c)));
+                    if (e.getKeyCode() == KeyEvent.KEYCODE_DEL) send("erase\n1");
+                    else if (e.getKeyCode() == KeyEvent.KEYCODE_ENTER) send("enter");
+                    else if (c > 0) send("text\n" + new String(Character.toChars(c)));
                     return true;
                 }
             };
@@ -223,7 +235,7 @@ public class MainActivity extends NativeActivity {
             public void onInit(int status) {
                 TextToSpeech v = voice;
                 if (status != TextToSpeech.SUCCESS || v == null) {
-                    EVENTS.add("novoice");
+                    send("novoice");
                     return;
                 }
                 // In pieces: a voice refuses very long texts. Each ends at a space.
@@ -237,7 +249,7 @@ public class MainActivity extends NativeActivity {
                     v.speak(text.substring(i, end), TextToSpeech.QUEUE_ADD, null, "page" + i);
                     i = end;
                 }
-                EVENTS.add("speaking");
+                send("speaking");
             }
         });
     }
@@ -284,7 +296,7 @@ public class MainActivity extends NativeActivity {
     private static void start(final int request, final Intent intent) {
         final MainActivity a = current;
         if (a == null) {
-            EVENTS.add("cancel");
+            send("cancel");
             return;
         }
         a.runOnUiThread(new Runnable() {
@@ -292,7 +304,7 @@ public class MainActivity extends NativeActivity {
                 try {
                     a.startActivityForResult(intent, request);
                 } catch (Exception e) {
-                    EVENTS.add("cancel");
+                    send("cancel");
                 }
             }
         });
@@ -302,7 +314,7 @@ public class MainActivity extends NativeActivity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null) {
-            EVENTS.add("cancel");
+            send("cancel");
             return;
         }
         StringBuilder s = new StringBuilder(request == PICK ? "pick" : request == CREATE ? "create" : "tree");
@@ -313,7 +325,7 @@ public class MainActivity extends NativeActivity {
         } else {
             keep(s, data.getData(), flags);
         }
-        EVENTS.add(s.toString());
+        send(s.toString());
     }
 
     // Keeps the permission across restarts, so a saved document can be written back later.

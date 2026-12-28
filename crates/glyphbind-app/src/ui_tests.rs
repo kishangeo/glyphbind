@@ -381,6 +381,9 @@ fn grains_are_counted_in_a_dragged_area() {
     let n = h.app.measurements.len();
     assert!(n >= 10, "{n} grains · {:?}", h.app.status_message);
     assert!(h.app.measurements.iter().all(|m| m.area && m.size_pt > 0.0));
+    // Each is outlined where it stands, inside the box, so that its picture's scale holds for it.
+    let inside = |p: &(f64, f64)| (30.0..300.0).contains(&(p.0 * 595.0)) && (40.0..142.0).contains(&(p.1 * 842.0));
+    assert!(h.app.measurements.iter().all(|m| m.points.iter().all(inside)), "{:?}", h.app.measurements[0].points[0]);
 }
 
 #[test]
@@ -2083,7 +2086,7 @@ fn links_on_the_page_can_be_clicked() {
         opened
     };
     let opened = click_at(&mut h, 0.075);
-    if cfg!(target_os = "android") {
+    if cfg!(mobile) {
         // Handed to Android itself, which this test program is not connected to as the app is.
         assert!(h.app.status_message.starts_with('⚠'), "{}", h.app.status_message);
     } else {

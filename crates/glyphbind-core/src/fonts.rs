@@ -45,7 +45,7 @@ pub fn font_files() -> Vec<PathBuf> {
     if cfg!(windows) {
         dirs.push(var("WINDIR").unwrap_or_else(|| "C:\\Windows".into()).join("Fonts"));
         dirs.extend(var("LOCALAPPDATA").map(|d| d.join("Microsoft\\Windows\\Fonts")));
-    } else if cfg!(target_os = "macos") {
+    } else if cfg!(target_vendor = "apple") {
         dirs.extend(["/System/Library/Fonts", "/Library/Fonts"].map(PathBuf::from));
         dirs.extend(var("HOME").map(|h| h.join("Library/Fonts")));
     } else if cfg!(target_os = "android") {

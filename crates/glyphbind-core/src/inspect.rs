@@ -327,11 +327,15 @@ pub fn search_with(doc: &Document, query: &str, opts: SearchOptions, limit: usiz
             }
         }
     }
-    for page in doc.get_pages().into_keys() {
-        let text: String = crate::text::page_text(doc, page).split_whitespace().collect::<Vec<_>>().join(" ");
-        hits.extend(found(&text, limit.saturating_sub(hits.len())).into_iter().map(|(snippet, at)| SearchHit { page, snippet, at: Some(at) }));
-        if hits.len() >= limit {
-            return hits;
+    let pages: Vec<u32> = doc.get_pages().into_keys().collect();
+    // (Some pages at a time: a common word fills the list long before the end of a book.)
+    for some in pages.chunks(32) {
+        let texts = crate::text::by_page(some.iter().copied(), |page| crate::text::page_text(doc, page).split_whitespace().collect::<Vec<_>>().join(" "));
+        for (page, text) in some.iter().copied().zip(texts) {
+            hits.extend(found(&text, limit.saturating_sub(hits.len())).into_iter().map(|(snippet, at)| SearchHit { page, snippet, at: Some(at) }));
+            if hits.len() >= limit {
+                return hits;
+            }
         }
     }
     if opts.attachments {

@@ -56,7 +56,7 @@ impl Tool {
     /// Whether the tool works on this device: the Library indexes folders, which Android does
     /// not let apps read.
     pub fn here(self) -> bool {
-        !(cfg!(target_os = "android") && self == Tool::Library)
+        !(cfg!(mobile) && self == Tool::Library)
     }
 
     pub const ALL: [Tool; 17] = [
@@ -149,7 +149,7 @@ impl Tool {
             Tool::Batch => "Run the same steps on many files, including OCR (Action Wizard)",
             Tool::Production => "Ink separations and coverage, convert to CMYK or grayscale, embed fonts",
             Tool::Optimize => "Reduce file size, downsample images, Fast Web View",
-            Tool::Export if cfg!(target_os = "android") => "Word, Excel, PowerPoint, HTML, text, images; PDF/A, PDF/X, PDF/E",
+            Tool::Export if cfg!(mobile) => "Word, Excel, PowerPoint, HTML, text, images; PDF/A, PDF/X, PDF/E",
             Tool::Export => "Word, Excel, PowerPoint, HTML, text, images; PDF/A, PDF/X, PDF/E; PDF from Office files and web pages",
             Tool::Inspect => "Properties, metadata, preflight, accessibility tags, video, sound and 3D",
         }
@@ -362,6 +362,7 @@ pub struct Tab {
     picture_scales: Vec<(u32, glyphbind_core::measure::Scale)>,
     ref_doi: String,
     ref_query: String,
+    ref_read: bool,
     ref_work: Option<glyphbind_core::reference::Work>,
     ref_matches: Vec<glyphbind_core::reference::Work>,
     edits: u64,
@@ -506,6 +507,8 @@ pub enum JobResult {
     RefCheck(Result<Vec<glyphbind_core::peerreview::RefIssue>, String>, usize, Option<usize>),
     /// Scale bars found on a page.
     ScaleBars(u32, Result<Vec<glyphbind_core::scalebar::ScaleBar>, String>),
+    /// The axes of the plot asked for (document `serial`, page and area), read from its look.
+    PlotAxes(u64, (u32, [f64; 4]), Option<(glyphbind_core::measure::Axis, glyphbind_core::measure::Axis)>),
     /// A copy saved with long-term validation data, and what went into it.
     Validation(Result<(PathBuf, glyphbind_core::sign::LtvReport), String>),
     /// Folder search hits and number of files searched.
@@ -600,6 +603,9 @@ pub struct GlyphbindApp {
     pub plot_series: Vec<glyphbind_core::plotdata::Series>,
     /// Axes read from the plot's tick labels (used when no ticks were clicked).
     pub plot_axes: Option<(glyphbind_core::measure::Axis, glyphbind_core::measure::Axis)>,
+    /// The plot (page and area) whose axes are still to be read from its look, and the one being read.
+    pub plot_req: Option<(u32, [f64; 4])>,
+    pub plot_reading: Option<(u32, [f64; 4])>,
     /// Opacity of images placed with the Image tool (below 1 = an overlay).
     pub image_opacity: f32,
     /// Citation style for Reference → Citation (index into reference::STYLES).
@@ -612,6 +618,8 @@ pub struct GlyphbindApp {
     pub grain_threshold: u8,
     pub grain_bright: bool,
     pub grain_min: usize,
+    /// Touching grains are parted at their necks.
+    pub grain_split: bool,
     /// The "Grain sizes of a folder" window.
     pub grain_batch: GrainBatch,
     /// The "Compare papers" window.
@@ -751,8 +759,10 @@ pub struct GlyphbindApp {
     pub ms_issues: Option<Vec<glyphbind_core::peerreview::RefIssue>>,
     /// Response to reviewers: the decision letter as pasted.
     pub review_letter: String,
+    /// The DOI and title of the paper: read when the Reference tool first shows them.
     pub ref_doi: String,
     pub ref_query: String,
+    ref_read: bool,
     pub ref_work: Option<glyphbind_core::reference::Work>,
     pub ref_matches: Vec<glyphbind_core::reference::Work>,
     pub poly_page: u32,
@@ -1099,6 +1109,7 @@ impl GlyphbindApp {
         if app.settings.update_check {
             crate::update::check(&mut app, &cc.egui_ctx, false);
         }
+        crate::update::tidy();
         // Android: why the app stopped last time (see glyphbind-android).
         if let Some(note) = std::env::var_os("GLYPHBIND_CRASH_NOTE").map(std::path::PathBuf::from) {
             if let Ok(why) = std::fs::read_to_string(&note) {
@@ -1141,6 +1152,8 @@ impl GlyphbindApp {
             digitize_page: 0,
             plot_series: Vec::new(),
             plot_axes: None,
+            plot_req: None,
+            plot_reading: None,
             image_opacity: 1.0,
             cite_style: 0,
             align_pts: Vec::new(),
@@ -1149,6 +1162,7 @@ impl GlyphbindApp {
             grain_threshold: 100,
             grain_bright: false,
             grain_min: 20,
+            grain_split: true,
             grain_batch: GrainBatch::default(),
             comparison: Comparison::default(),
             table_export: Default::default(),
@@ -1258,6 +1272,7 @@ impl GlyphbindApp {
             review_letter: String::new(),
             ref_doi: String::new(),
             ref_query: String::new(),
+            ref_read: false,
             ref_work: None,
             ref_matches: Vec::new(),
             poly_page: 1,
@@ -1488,7 +1503,7 @@ impl GlyphbindApp {
             search_spot: None,
             search_done: false,
             focus_search: false,
-            status_message: if cfg!(target_os = "android") { "Ready: open a PDF or start a new one.".into() } else { "Ready — open a PDF, drop one on the window, or combine files.".into() },
+            status_message: if cfg!(mobile) { "Ready: open a PDF or start a new one.".into() } else { "Ready — open a PDF, drop one on the window, or combine files.".into() },
             render: None,
             snapshots: SnapshotWorker::new(egui_ctx.clone()),
             spare: None,
@@ -1871,6 +1886,7 @@ impl GlyphbindApp {
             picture_scales: std::mem::take(&mut self.picture_scales),
             ref_doi: std::mem::take(&mut self.ref_doi),
             ref_query: std::mem::take(&mut self.ref_query),
+            ref_read: self.ref_read,
             ref_work: self.ref_work.take(),
             ref_matches: std::mem::take(&mut self.ref_matches),
             edits: self.edits,
@@ -1902,6 +1918,7 @@ impl GlyphbindApp {
         self.scale_bars.clear();
         self.ref_doi = t.ref_doi;
         self.ref_query = t.ref_query;
+        self.ref_read = t.ref_read;
         self.ref_work = t.ref_work;
         self.ref_matches = t.ref_matches;
         self.edits = t.edits;
@@ -1944,6 +1961,8 @@ impl GlyphbindApp {
         self.digitize_pts.clear();
         self.plot_series.clear();
         self.plot_axes = None;
+        self.plot_req = None;
+        self.plot_reading = None;
     }
 
     /// The pages that need OCR, and whether all were looked at yet (some milliseconds of it per frame:
@@ -2109,10 +2128,9 @@ impl GlyphbindApp {
         self.cleared_measurements.clear();
         self.ref_work = None;
         self.ref_matches.clear();
-        if let Some(s) = &self.session {
-            self.ref_doi = glyphbind_core::reference::document_doi(&s.document).unwrap_or_default();
-            self.ref_query = if self.ref_doi.is_empty() { glyphbind_core::reference::guess_title(&s.document).unwrap_or_default() } else { String::new() };
-        }
+        self.ref_read = false;
+        self.ref_doi.clear();
+        self.ref_query.clear();
         self.refresh_caches();
         // Reopen where this file was left last time.
         let path = self.session.as_ref().and_then(|s| s.path.clone());
@@ -2124,6 +2142,15 @@ impl GlyphbindApp {
         }
         crate::settings::set_last_dir(path.as_deref().and_then(|p| p.parent()));
         self.remember_position();
+    }
+
+    /// Reads the paper's DOI (or its title) for the Reference tool, once per document.
+    pub fn read_reference(&mut self) {
+        if let (false, Some(s)) = (self.ref_read, &self.session) {
+            self.ref_read = true;
+            self.ref_doi = glyphbind_core::reference::document_doi(&s.document).unwrap_or_default();
+            self.ref_query = if self.ref_doi.is_empty() { glyphbind_core::reference::guess_title(&s.document).unwrap_or_default() } else { String::new() };
+        }
     }
 
     /// Records the open file's page and zoom, plus theme / author / OCR language, and saves them.
@@ -2512,6 +2539,18 @@ impl GlyphbindApp {
                         self.lib_dups = None;
                     }
                     self.status_message = msg;
+                }
+                JobResult::PlotAxes(serial, plot, axes) => {
+                    // (Not for a plot read or cleared since.)
+                    if serial == self.doc_serial && self.plot_reading == Some(plot) {
+                        self.plot_reading = None;
+                        self.status_message = if axes.is_some() {
+                            "Axes read from the look of the numbers: check them against the plot in the Digitize panel.".into()
+                        } else {
+                            "The axis numbers could not be read: click the four ticks (x1, x2, y1, y2) to calibrate.".into()
+                        };
+                        self.plot_axes = axes;
+                    }
                 }
                 JobResult::Citations(serial, refs) => {
                     if serial == self.doc_serial && !refs.entries.is_empty() {

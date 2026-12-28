@@ -224,6 +224,7 @@ fn apply(session: &mut DocumentSession, step: &Step) -> Result<String> {
             for (page, rects) in by_page {
                 crate::text::redact(d, page, &rects, Some([0.0, 0.0, 0.0]))?;
             }
+            crate::hidden::forget(d, &hits.iter().map(|h| h.text.clone()).collect::<Vec<_>>());
             format!("{} {p}(s) redacted", hits.len())
         }
         Step::Policy(name) => {

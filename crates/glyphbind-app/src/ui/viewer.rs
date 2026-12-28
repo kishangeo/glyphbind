@@ -852,6 +852,8 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
             }
         }
     }
+    // Many of them, such as counted grains: numbers only, not to hide what they measure.
+    let many = app.measurements.iter().filter(|m| m.page == page).count() > 12;
     for (i, m) in app.measurements.iter().enumerate().filter(|(_, m)| m.page == page) {
         let pts: Vec<Pos2> = m.points.iter().map(|f| screen(img, *f)).collect();
         let (v, unit, _) = app.measured(m);
@@ -859,7 +861,7 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
         let at = if m.area {
             let mut closed = pts.clone();
             closed.push(pts[0]);
-            painter.add(egui::Shape::line(closed, Stroke::new(1.5_f32, mcol)));
+            painter.add(egui::Shape::line(closed, Stroke::new(if many { 1.0_f32 } else { 1.5 }, mcol)));
             pos2(pts.iter().map(|p| p.x).sum::<f32>() / pts.len() as f32, pts.iter().map(|p| p.y).sum::<f32>() / pts.len() as f32)
         } else {
             painter.line_segment([pts[0], pts[1]], Stroke::new(2.0_f32, mcol));
@@ -868,6 +870,15 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
             }
             pos2((pts[0].x + pts[1].x) / 2.0, (pts[0].y + pts[1].y) / 2.0) + vec2(0.0, -10.0)
         };
+        if many && m.area {
+            // (Zoom in for those of small ones.)
+            let number = painter.layout_no_wrap((i + 1).to_string(), FontId::proportional(10.0), mcol);
+            let r = Rect::from_points(&pts);
+            if number.size().x < r.width() && number.size().y < r.height() {
+                painter.galley(at - number.size() / 2.0, number, mcol);
+            }
+            continue;
+        }
         let galley = painter.layout_no_wrap(label, FontId::proportional(12.5), Color32::WHITE);
         let r = Rect::from_center_size(at, galley.size() + vec2(8.0, 4.0));
         painter.rect_filled(r, 3.0, mcol.gamma_multiply(0.9));
@@ -1142,17 +1153,19 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
             app.equation_req = Some((page, from, to));
             app.click_tool = ClickTool::None;
         }
-        ClickTool::Grains => count_grains(app, page, from, to, rect),
+        ClickTool::Grains => count_grains(app, page, from, to),
         ClickTool::PlotCurves => {
             let area = [from.0, from.1, to.0, to.1];
             app.plot_series = glyphbind_core::plotdata::series_in(doc, page, area).unwrap_or_default();
             app.plot_axes = glyphbind_core::plotdata::find_axes(doc, page, area);
+            app.plot_reading = None;
             let points: usize = app.plot_series.iter().map(|s| s.points.len()).sum();
             let calibrated = super::tools::clicked_axes(app).is_ok();
             app.status_message = if app.plot_series.is_empty() {
                 "No curves or markers drawn as vectors in that area: the plot may be a picture. Click the points instead.".into()
             } else if !calibrated && app.plot_axes.is_none() {
-                format!("Read {} series ({points} points), but the axis numbers could not be read: click the four ticks (x1, x2, y1, y2) to calibrate.", app.plot_series.len())
+                app.plot_req = Some((page, area));
+                format!("Read {} series ({points} points); the axis numbers are drawn as shapes, reading them…", app.plot_series.len())
             } else {
                 format!("Read {} series ({points} points) from the plot: copy or save them as CSV in the Digitize panel.", app.plot_series.len())
             };
@@ -1537,6 +1550,9 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     if let Some(r) = app.equation_req.take() {
         crate::actions::equation_latex(app, ui.ctx(), r);
     }
+    if let Some(r) = app.plot_req.take() {
+        crate::actions::read_plot_axes(app, ui.ctx(), r);
+    }
     if let Some(r) = app.loupe_req.take() {
         crate::actions::loupe(app, ui.ctx(), r);
     }
@@ -1569,12 +1585,12 @@ fn follow_link(ui: &Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Respons
     }
     match to {
         LinkTo::Web(url) => {
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             if let Err(e) = crate::actions::open_external(url) {
                 app.status_message = format!("⚠ {e}");
                 return false;
             }
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(mobile))]
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             app.status_message = format!("Opened {url}");
             false
@@ -2074,6 +2090,9 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     if let Some(r) = app.equation_req.take() {
         crate::actions::equation_latex(app, ui.ctx(), r);
     }
+    if let Some(r) = app.plot_req.take() {
+        crate::actions::read_plot_axes(app, ui.ctx(), r);
+    }
     if let Some(r) = app.loupe_req.take() {
         crate::actions::loupe(app, ui.ctx(), r);
     }
@@ -2090,9 +2109,11 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
 
 /// Counts the grains in the dragged area and adds each as an area measurement (so the
 /// table, statistics, histogram and CSV of the Measure panel cover them).
-fn count_grains(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac, rect: [f64; 4]) {
+fn count_grains(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
+    // Pixels per point.
+    const FINE: f32 = 3.0;
     let Some(snap) = app.render.clone() else { return };
-    let img = match snap.render_page(page, 3.0) {
+    let img = match snap.render_page(page, FINE) {
         Ok(i) => i,
         Err(e) => {
             app.status_message = format!("⚠ {e}");
@@ -2112,18 +2133,12 @@ fn count_grains(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac, rect: [
         let row = (y * img.width as usize + x0) * 4;
         crop.extend_from_slice(&img.rgba[row..row + cw * 4]);
     }
-    let found = glyphbind_core::measure::particles(&crop, cw, y1 - y0, app.grain_threshold, app.grain_bright, app.grain_min);
-    // Pixels → user space: the crop spans the dragged rectangle.
-    let (sx, sy) = ((rect[2] - rect[0]) / cw as f64, (rect[3] - rect[1]) / (y1 - y0) as f64);
+    let found = glyphbind_core::measure::particles(&crop, cw, y1 - y0, app.grain_threshold, app.grain_bright, app.grain_min, app.grain_split);
+    let pt = 1.0 / FINE as f64;
     for p in &found {
-        let area = p.pixels as f64 * sx * sy;
-        let (cx, cy) = (rect[0] + p.centre.0 * sx, rect[3] - p.centre.1 * sy);
-        let r = (area / std::f64::consts::PI).sqrt();
-        let points = (0..12).map(|k| {
-            let a = k as f64 * std::f64::consts::TAU / 12.0;
-            (cx + r * a.cos(), cy + r * a.sin())
-        }).collect();
-        app.measurements.push(crate::state::Measurement { page, points, area: true, size_pt: area, perimeter_pt: std::f64::consts::TAU * r });
+        let sized: Vec<(f64, f64)> = p.outline.iter().map(|q| (q.0 * pt, q.1 * pt)).collect();
+        let points = p.outline.iter().map(|q| ((x0 as f64 + q.0) / w, (y0 as f64 + q.1) / h)).collect();
+        app.measurements.push(crate::state::Measurement { page, points, area: true, size_pt: p.pixels as f64 * pt * pt, perimeter_pt: glyphbind_core::measure::path_length(&sized, true) });
     }
     app.status_message = format!("Counted {} grain(s) on page {page} (grains cut by the box edge are left out)", found.len());
 }

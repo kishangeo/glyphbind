@@ -28,6 +28,7 @@ pub mod grains;
 pub mod formcalc;
 pub mod forms;
 pub mod doctor;
+pub mod hidden;
 pub mod impose;
 pub mod inspect;
 pub mod jbig2;
