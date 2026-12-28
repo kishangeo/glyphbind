@@ -3084,3 +3084,22 @@ fn the_name_on_comments_is_the_users_own() {
     h.click_text("Leave out my name", None);
     assert_eq!(h.app.status_message, "by []");
 }
+
+/// An upright tablet: opening a tool leaves room for the page, and the page panel is back after it.
+#[test]
+fn a_tool_leaves_room_for_the_page_on_a_tablet() {
+    crate::ui::TOUCH_TEST.set(true);
+    let mut h = Harness::new();
+    h.screen = Vec2::new(834.0, 1194.0);
+    h.open_paper("t.pdf", &["One"]);
+    h.frames(4);
+    assert!(h.app.show_left);
+    h.app.tool = Tool::Measure;
+    h.frames(12);
+    let page = h.app.page_rect.unwrap().1;
+    assert!(page.width() > 280.0, "the page is {} wide", page.width());
+    h.app.tool = Tool::View;
+    h.frames(4);
+    assert!(h.app.show_left);
+    crate::ui::TOUCH_TEST.set(false);
+}

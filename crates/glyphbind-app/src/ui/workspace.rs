@@ -82,7 +82,7 @@ fn centered_row(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
 fn set_up(ui: &mut Ui, app: &mut GlyphbindApp, width: f32, narrow: bool) {
     // Set-up in one line: workspace, offline mode, the manual, saved sessions.
     ui.add_space(22.0);
-    if narrow {
+    if narrow || ui.available_width() < 800.0 {
         // One line: the label and a drop-down (wrapped chips did not line up).
         ui.allocate_ui_with_layout(vec2(width, ui.spacing().interact_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.set_width(width);
@@ -224,7 +224,7 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.add_space(if narrow { 18.0 } else { 30.0 });
             // Narrow screens: one column, as wide as the screen allows.
             let width = if narrow { (ui.available_width() - 24.0).max(240.0) } else { 3.0 * 210.0 + 2.0 * 16.0 };
-            let open_hint = if cfg!(mobile) { if cfg!(target_os = "ios") { "From Files, iCloud Drive and other apps".into() } else { "From this device, Drive and other apps".into() } } else { super::keys("Ctrl+O, or drop a file here") };
+            let open_hint = if cfg!(mobile) { if cfg!(target_os = "ios") { "From Files or iCloud Drive".into() } else { "From this device or Drive".into() } } else { super::keys("Ctrl+O, or drop a file here") };
             let cards = [("📂", "Open a PDF", &*open_hint, Pending::Open), ("🗐", "Combine files", "Merge several PDFs into one", Pending::Merge), ("📄", "New blank PDF", "Start from an empty page", Pending::New)];
             if narrow {
                 for (icon, title, sub, p) in cards {

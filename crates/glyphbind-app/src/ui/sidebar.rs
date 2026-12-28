@@ -747,6 +747,7 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     if app.tool == Tool::Organize {
         return;
     }
+    make_room(ctx, app);
     // Collapsed: a thin strip on the left edge with a button to open the panel again.
     if !app.show_left {
         egui::Panel::left("page_sidebar_collapsed").exact_size(if super::touch() { 60.0 } else { 26.0 }).resizable(false).show(root, |ui| {
@@ -762,6 +763,25 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     let min_w = if super::touch() { 330.0 } else { CELL_W + 24.0 };
     let max_w = (ctx.content_rect().width() * 0.4).max(min_w);
     egui::Panel::left("page_sidebar").resizable(true).default_size(min_w + 16.0).min_size(min_w).max_size(max_w).show(root, |ui| panel(ui, ctx, app));
+}
+
+/// An upright tablet has no room for this panel, a tool's and the page (it shrank to a sliver):
+/// the panel closes when a tool opens, and is back after it. It can still be opened by hand.
+fn make_room(ctx: &Context, app: &mut GlyphbindApp) {
+    let id = egui::Id::unique("panel_closed_for_a_tool");
+    let (mut last, mut closed): (Tool, bool) = ctx.data(|d| d.get_temp(id)).unwrap_or((Tool::View, false));
+    if last == app.tool {
+        return;
+    }
+    if last == Tool::View && app.show_left && super::touch() && ctx.content_rect().width() < 1100.0 {
+        app.show_left = false;
+        closed = true;
+    } else if app.tool == Tool::View && closed {
+        app.show_left = true;
+        closed = false;
+    }
+    last = app.tool;
+    ctx.data_mut(|d| d.insert_temp(id, (last, closed)));
 }
 
 /// The page panel's tabs and the chosen tab.
