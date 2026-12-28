@@ -3,7 +3,9 @@
 //! - Opening: the system picker (or "Open with" / "Share" from another app) hands over an address;
 //!   the document is copied into the app's storage (opened/<address hash>/<its name>) and opened
 //!   there. A "<file>.uri" note next to the copy remembers the address (on iOS: a bookmark, which
-//!   carries the permission to write the document).
+//!   carries the permission to write the document). Fetching runs beside the app, which stays
+//!   usable while a document comes from a cloud. A file from the recent list is fetched again
+//!   first: it may have been changed elsewhere, and a save must not undo that.
 //! - Saving: whenever such a copy changes on disk (Save), it is written back to its address.
 //! - Saving something new (a Save As or export dialog): the dialog returns a path in out/; once
 //!   the file is written, the system's "save to" screen asks where it goes. A folder dialog works
@@ -44,8 +46,29 @@ struct Export {
     since: Instant,
 }
 
+type Fetched = Box<dyn FnOnce(&mut GlyphbindApp, Vec<PathBuf>)>;
+
+/// Documents being fetched from their addresses.
+struct Fetch {
+    uris: Vec<String>,
+    copies: std::sync::mpsc::Receiver<Vec<Option<PathBuf>>>,
+    /// Gets the documents that could be read.
+    then: Fetched,
+    /// The copy the app has, opened when the document does not come.
+    own: Option<PathBuf>,
+    since: Instant,
+}
+
+/// How long a document with an own copy is waited for.
+const PATIENCE: Duration = Duration::from_secs(12);
+/// Copies of documents that are no longer in the recent list go after this time.
+const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
+
 #[derive(Default)]
 struct State {
+    fetches: Vec<Fetch>,
+    /// The app's copies and their addresses (as in the notes on disk, read once).
+    notes: Option<HashMap<PathBuf, String>>,
     /// What to do with the files the picker returns.
     then: Option<Then>,
     /// A system screen is open (picker, save to, folder): one at a time.
@@ -142,22 +165,125 @@ pub fn mime_of(path: &Path) -> &'static str {
     }
 }
 
-/// Copies the document at `uri` into the app's storage; its path there.
-fn copy_in(uri: &str) -> Option<PathBuf> {
+/// Where the copy of the document at `uri` is kept.
+fn folder_of(uri: &str) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     // (iOS puts the document's path last; the rest differs each time it is chosen.)
     uri.rsplit(' ').next().hash(&mut h);
-    let dir = home().join("opened").join(format!("{:016x}", h.finish()));
+    home().join("opened").join(format!("{:016x}", h.finish()))
+}
+
+/// Fetches the documents at `uris` beside the app; `then` gets the app's copies of them.
+fn fetch(app: &mut GlyphbindApp, uris: Vec<String>, own: Option<PathBuf>, then: Fetched) {
+    static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let (send, copies) = std::sync::mpsc::channel();
+    let list = uris.clone();
+    std::thread::spawn(move || {
+        // Each into a folder of its own: the copy the app has stays whole until the new one is there.
+        let copy = |uri: &String| {
+            let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("fetch-{}-{n}", std::process::id()));
+            std::fs::create_dir_all(&dir).ok()?;
+            let got = system::copy_in(uri, &dir);
+            if got.is_none() {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+            got
+        };
+        let _ = send.send(list.iter().map(copy).collect());
+        wake();
+    });
+    app.status_message = "Fetching the document…".into();
+    STATE.with_borrow_mut(|s| s.fetches.push(Fetch { uris, copies, then, own, since: Instant::now() }));
+}
+
+/// Takes a fetched document into its place in the app's storage; its path there.
+fn settle(got: &Path, uri: &str) -> Option<PathBuf> {
+    let dir = folder_of(uri);
     std::fs::create_dir_all(&dir).ok()?;
-    let path = system::copy_in(uri, &dir)?;
+    let path = dir.join(got.file_name()?);
+    std::fs::rename(got, &path).or_else(|_| std::fs::copy(got, &path).map(|_| ())).ok()?;
+    if let Some(d) = got.parent() {
+        let _ = std::fs::remove_dir_all(d);
+    }
     remember(&path, uri);
     Some(path)
+}
+
+/// Hands over what has been fetched since the last frame.
+fn fetched(ctx: &egui::Context, app: &mut GlyphbindApp) {
+    let mut i = 0;
+    while let Some((done, late)) = STATE.with_borrow(|s| s.fetches.get(i).map(|f| (f.copies.try_recv().ok(), f.own.is_some() && f.since.elapsed() > PATIENCE))) {
+        if done.is_none() && !late {
+            i += 1;
+            continue;
+        }
+        let f = STATE.with_borrow_mut(|s| s.fetches.remove(i));
+        let paths: Vec<PathBuf> = done.unwrap_or_default().iter().zip(&f.uris).filter_map(|(got, uri)| settle(got.as_deref()?, uri)).collect();
+        app.status_message.clear();
+        match (paths.is_empty(), f.own) {
+            (true, Some(own)) => {
+                app.open_path(own);
+                app.status_message = "⚠ Opened the copy on this device: the original could not be read just now, and may have changed.".into();
+            }
+            (none, _) => {
+                let missing = f.uris.len() - paths.len();
+                if !none {
+                    (f.then)(app, paths);
+                }
+                if missing > 0 {
+                    app.status_message = "⚠ Could not read the chosen file.".into();
+                }
+            }
+        }
+    }
+    if i > 0 {
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+}
+
+/// Opens documents at these addresses; one that is open already is only shown.
+fn open_all(app: &mut GlyphbindApp, uris: Vec<String>) {
+    let mut wanted = Vec::new();
+    for uri in uris {
+        let open = notes(|n| n.iter().filter(|(_, u)| folder_of(u) == folder_of(&uri)).map(|(p, _)| p.clone()).collect::<Vec<_>>()).into_iter().find(|p| app.tab_with(p).is_some());
+        match open {
+            Some(p) => app.open_path(p),
+            None => wanted.push(uri),
+        }
+    }
+    if !wanted.is_empty() {
+        fetch(app, wanted, None, Box::new(|app, paths| paths.into_iter().for_each(|p| app.open_path(p))));
+    }
+}
+
+/// Opens a file of the recent list: as it is now at its address, unless this copy has changes
+/// that are not there.
+pub fn reopen(app: &mut GlyphbindApp, path: PathBuf) {
+    let uri = notes(|n| n.get(&path).cloned());
+    match uri {
+        Some(uri) if app.tab_with(&path).is_none() && in_step(&path) => {
+            fetch(app, vec![uri], path.is_file().then_some(path), Box::new(|app, paths| paths.into_iter().for_each(|p| app.open_path(p))));
+        }
+        _ => app.open_path(path),
+    }
+}
+
+/// Whether nothing was saved to the copy since it was last the same as its document: the note is
+/// written anew each time they are.
+fn in_step(path: &Path) -> bool {
+    match (modified(path), modified(&note(path))) {
+        (Some(file), Some(note)) => file <= note,
+        (None, _) => true,
+        _ => false,
+    }
 }
 
 /// Notes that `path` is a copy of `uri`, and that the two are the same now.
 fn remember(path: &Path, uri: &str) {
     let _ = std::fs::write(note(path), uri);
+    notes(|n| n.insert(path.to_path_buf(), uri.to_string()));
     if let Some(t) = modified(path) {
         STATE.with_borrow_mut(|s| {
             s.seen.insert(path.to_path_buf(), t);
@@ -250,6 +376,10 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
             // Another app comes to the front, or this one is back.
             "away" | "back" => {
                 STATE.with_borrow_mut(|s| s.away = what == "away");
+                // The system may end the app from here on without a word: keep the page reached.
+                if what == "away" {
+                    app.remember_position();
+                }
                 ctx.request_repaint();
                 continue;
             }
@@ -279,25 +409,14 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
         let kind = lines.next().unwrap_or_default();
         let uris: Vec<&str> = lines.filter(|l| !l.is_empty()).collect();
         match kind {
-            "open" => {
-                for u in uris {
-                    match copy_in(u) {
-                        Some(p) => app.open_path(p),
-                        None => app.status_message = "⚠ Could not read the document.".into(),
-                    }
-                }
-            }
+            "open" => open_all(app, uris.iter().map(|u| u.to_string()).collect()),
             "pick" => {
-                let paths: Vec<PathBuf> = uris.iter().filter_map(|u| copy_in(u)).collect();
                 let then = STATE.with_borrow_mut(|s| {
                     s.busy = false;
                     s.then.take()
                 });
-                if paths.len() < uris.len() {
-                    app.status_message = "⚠ Could not read the chosen file.".into();
-                }
-                if let (Some(then), false) = (then, paths.is_empty()) {
-                    then(app, paths);
+                if let (Some(then), false) = (then, uris.is_empty()) {
+                    fetch(app, uris.iter().map(|u| u.to_string()).collect(), None, then);
                 }
             }
             // iOS writes the files itself: only a single one's address is worth keeping.
@@ -336,6 +455,8 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
         }
     }
 
+    fetched(ctx, app);
+
     // Once a second at most: the file system checks below.
     let now = Instant::now();
     let due = STATE.with_borrow(|s| s.last_scan.map_or(Duration::MAX, |t| now - t));
@@ -343,7 +464,11 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
         ctx.request_repaint_after(Duration::from_secs(1) - due);
         return;
     }
-    STATE.with_borrow_mut(|s| s.last_scan = Some(now));
+    if STATE.with_borrow_mut(|s| s.last_scan.replace(now)).is_none() {
+        let mut keep: Vec<PathBuf> = app.settings.recent.iter().map(|r| r.path.clone()).collect();
+        keep.extend(app.session_snapshot().into_iter().map(|r| r.path));
+        std::thread::spawn(move || tidy(&home(), &keep, KEEP));
+    }
 
     // An export whose file has stopped changing: ask where it goes.
     let start = STATE.with_borrow_mut(|s| {
@@ -369,7 +494,7 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
 
     // Copies saved since they were last written back.
     let mut changed = false;
-    for (path, uri) in copies() {
+    for (path, uri) in notes(|n| n.iter().map(|(p, u)| (p.clone(), u.clone())).collect::<Vec<_>>()) {
         let Some(t) = modified(&path) else { continue };
         let (before, synced) = STATE.with_borrow_mut(|s| (s.seen.insert(path.clone(), t), s.synced.get(&path).copied()));
         match synced {
@@ -380,6 +505,7 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
                 // Written back once it has stopped changing (a save in progress is left alone).
                 if before == Some(t) {
                     app.status_message = if system::copy_out(&path, &uri) {
+                        remember(&path, &uri);
                         format!("Saved {} to your files.", name_of(&path))
                     } else {
                         format!("⚠ Could not save {} back to where it came from: use Save As.", name_of(&path))
@@ -412,8 +538,28 @@ fn size_and_time(path: &Path, folder: bool) -> Option<(u64, SystemTime)> {
     Some(total)
 }
 
-/// The app's copies that have an address: (copy, address).
-fn copies() -> Vec<(PathBuf, String)> {
+/// Removes copies that nothing leads to any more: not in `recent`, untouched for `old`, and
+/// without changes that never reached their document.
+fn tidy(home: &Path, recent: &[PathBuf], old: Duration) {
+    let aged = |p: &Path| modified(p).and_then(|t| t.elapsed().ok()).is_some_and(|t| t > old);
+    for top in ["opened", "out"] {
+        for dir in std::fs::read_dir(home.join(top)).into_iter().flatten().flatten().map(|d| d.path()) {
+            let files: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|f| f.path()).collect();
+            let done = |f: &PathBuf| aged(f) && !recent.contains(f) && (!note(f).exists() || in_step(f));
+            if aged(&dir) && files.iter().all(done) {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+}
+
+/// The app's copies that have an address, by path.
+fn notes<T>(f: impl FnOnce(&mut HashMap<PathBuf, String>) -> T) -> T {
+    STATE.with_borrow_mut(|s| f(s.notes.get_or_insert_with(|| read_notes().into_iter().collect())))
+}
+
+/// (copy, address), from the notes on disk.
+fn read_notes() -> Vec<(PathBuf, String)> {
     let mut out = Vec::new();
     for top in ["opened", "out"] {
         for dir in std::fs::read_dir(home().join(top)).into_iter().flatten().flatten() {
@@ -453,4 +599,28 @@ fn save_folder_to(dir: &Path, tree: &str) -> String {
         }
     }
     if failed == 0 { format!("Saved {saved} file(s) to the folder.") } else { format!("⚠ Saved {saved} file(s); {failed} could not be saved.") }
+}
+
+#[test]
+fn copies_nothing_leads_to_are_removed() {
+    let home = std::env::temp_dir().join(format!("tidy-{}", std::process::id()));
+    let put = |dir: &str, changed: bool| {
+        let d = home.join("opened").join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("a.pdf");
+        std::fs::write(&file, "x").unwrap();
+        std::fs::write(note(&file), "content://a").unwrap();
+        if changed {
+            std::thread::sleep(Duration::from_millis(30));
+            std::fs::write(&file, "y").unwrap();
+        }
+        file
+    };
+    let (gone, recent, unsaved) = (put("1", false), put("2", false), put("3", true));
+    tidy(&home, &[recent.clone()], KEEP);
+    assert!(gone.exists(), "too young");
+    std::thread::sleep(Duration::from_millis(30));
+    tidy(&home, &[recent.clone()], Duration::ZERO);
+    assert_eq!([&gone, &recent, &unsaved].map(|p| p.exists()), [false, true, true]);
+    let _ = std::fs::remove_dir_all(home);
 }

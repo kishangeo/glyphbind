@@ -52,7 +52,7 @@ jobs:
           xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
           status=0
           for t in glyphbind_core glyphbind_app; do
-            f=$(ls -t target/aarch64-apple-ios-sim/release/deps/$t-* | grep -v '\.' | head -1)
+            f=$(find target/aarch64-apple-ios-sim/release -type f -perm +111 -name "$t-*" ! -name '*.*' -print0 | xargs -0 ls -t | head -1)
             xcrun simctl spawn "$DEVICE" "$PWD/$f" || status=1
           done
           exit $status

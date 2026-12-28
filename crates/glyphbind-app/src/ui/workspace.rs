@@ -50,9 +50,11 @@ fn card_sized(ui: &mut Ui, app: &GlyphbindApp, icon: &str, title: &str, sub: &st
         Stroke::new(if hovered { 2.0_f32 } else { 1.0 }, if hovered { accent } else { ui.visuals().window_stroke.color }),
         egui::StrokeKind::Middle,
     );
-    painter.text(rect.left_top() + vec2(20.0, 34.0), egui::Align2::LEFT_CENTER, icon, egui::FontId::proportional(28.0), accent);
-    painter.text(rect.left_top() + vec2(20.0, 78.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(16.0), ui.visuals().text_color());
-    painter.text(rect.left_top() + vec2(20.0, 102.0), egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(12.0), theme::muted(app.dark));
+    // A flat card (phones) has its icon beside the text, a tall one above it.
+    let [at, name, hint] = if size.y < 100.0 { [vec2(20.0, size.y / 2.0), vec2(66.0, size.y / 2.0 - 11.0), vec2(66.0, size.y / 2.0 + 12.0)] } else { [vec2(20.0, 34.0), vec2(20.0, 78.0), vec2(20.0, 102.0)] };
+    painter.text(rect.left_top() + at, egui::Align2::LEFT_CENTER, icon, egui::FontId::proportional(28.0), accent);
+    painter.text(rect.left_top() + name, egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(16.0), ui.visuals().text_color());
+    painter.text(rect.left_top() + hint, egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(12.0), theme::muted(app.dark));
     if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -76,6 +78,138 @@ fn centered_row(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
     }
 }
 
+/// The start page's settings.
+fn set_up(ui: &mut Ui, app: &mut GlyphbindApp, width: f32, narrow: bool) {
+    // Set-up in one line: workspace, offline mode, the manual, saved sessions.
+    ui.add_space(22.0);
+    if narrow {
+        // One line: the label and a drop-down (wrapped chips did not line up).
+        ui.allocate_ui_with_layout(vec2(width, ui.spacing().interact_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_width(width);
+            ui.label("Workspace");
+            let current = app.settings.workspace.clone().unwrap_or_else(|| "Everything".into());
+            egui::ComboBox::from_id_salt("workspace_phone").width(ui.available_width() - 4.0).selected_text(current.clone()).show_ui(ui, |ui| {
+                for (name, what, _) in crate::state::WORKSPACES {
+                    if ui.selectable_label(current == name, format!("{name}  ·  {what}")).clicked() {
+                        app.settings.workspace = (name != "Everything").then(|| name.to_string());
+                        app.settings.save();
+                    }
+                }
+            });
+        });
+    } else { centered_row(ui, "workspace", |ui| {
+        ui.label("Workspace");
+        let current = app.settings.workspace.clone().unwrap_or_else(|| "Everything".into());
+        for (name, what, _) in crate::state::WORKSPACES {
+            if ui.selectable_label(current == name, name).on_hover_text(what).clicked() {
+                app.settings.workspace = (name != "Everything").then(|| name.to_string());
+                app.settings.save();
+            }
+        }
+    }); }
+    ui.add_space(4.0);
+    centered_row(ui, "setup", |ui| {
+        let mut off = app.settings.offline;
+        if ui.checkbox(&mut off, "Offline mode").on_hover_text("No internet connections at all (Crossref, timestamps, revocation checks, web pages)").changed() {
+            app.settings.offline = off;
+            glyphbind_core::net::set_offline(off);
+            app.settings.save();
+        }
+        if ui.button("📖 User manual").clicked() {
+            actions::open_manual(app);
+        }
+        let sessions = app.settings.sessions.clone();
+        for (name, tabs) in sessions.iter().take(3) {
+            if ui.button(format!("📁 {name}")).on_hover_text("Reopen this reading session").clicked() {
+                let missing = app.restore_session(tabs);
+                if !missing.is_empty() {
+                    app.status_message = format!("⚠ Not found: {}", missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+                }
+            }
+        }
+    });
+}
+
+/// The start page's list of files opened before.
+fn recent_files(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp, width: f32) {
+    if !app.settings.recent.is_empty() {
+        ui.add_space(30.0);
+        let col = width.min(ui.available_width());
+        // Heading, and (as in Acrobat) the ticked files opened together.
+        let ticked = super::topbar::recent_selection(ctx).len();
+        ui.label(RichText::new("Recent files").strong());
+        ui.allocate_ui_with_layout(vec2(col, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_width(col);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ticked > 0 {
+                    if ui.button(RichText::new(format!("Open {ticked} ticked")).strong()).on_hover_text("Each opens in its own tab").clicked() {
+                        super::topbar::open_recent_selection(ctx, app);
+                    }
+                    if crate::ui::small(ui, "Clear ticks").clicked() {
+                        super::topbar::set_recent_selection(ctx, Vec::new());
+                    }
+                }
+                let n = app.settings.recent.len();
+                if ui.link(if n > 8 { format!("All {n}…") } else { "Choose several…".into() }).on_hover_text("Every recent file, with tick boxes to open several together").clicked() {
+                    super::topbar::open_recent_window(ctx);
+                }
+            });
+        });
+        ui.add_space(6.0);
+        let mut open = None;
+        let mut forget = None;
+        let mut tick = None;
+        // A fixed-width column, centred like the cards above; long names are cut
+        // short (the full path is in the tooltip) so they cannot widen it.
+        ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(col);
+            egui::Frame::NONE.fill(ui.visuals().faint_bg_color).corner_radius(8.0).inner_margin(10.0).show(ui, |ui| {
+                let inner = col - 20.0;
+                ui.set_width(inner);
+                let sel = super::topbar::recent_selection(ctx);
+                for (i, r) in app.settings.recent.iter().take(8).enumerate() {
+                    ui.allocate_ui_with_layout(vec2(inner, 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::ui::small(ui, "×").on_hover_text("Remove from recent files").clicked() {
+                            forget = Some(r.path.clone());
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            // (A phone's line has room for the name; "Choose several…" has the ticks.)
+                            let mut on = sel.contains(&r.path);
+                            if !super::touch() && ui.checkbox(&mut on, "").on_hover_text("Tick several to open them together (Shift-click ticks a run)").clicked() {
+                                tick = Some((i, on));
+                            }
+                            ui.label("📄");
+                            let name = actions::display_name(&r.path);
+                            let most = ((inner - 150.0) / 9.0).clamp(16.0, 58.0) as usize;
+                            let shown: String = if name.chars().count() > most { format!("{}…", name.chars().take(most - 1).collect::<String>()) } else { name };
+                            let link = egui::Label::new(RichText::new(shown).strong().color(ui.visuals().hyperlink_color)).sense(Sense::click());
+                            let resp = ui.add(link).on_hover_text(r.path.display().to_string());
+                            if resp.hovered() {
+                                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                            }
+                            if resp.clicked() {
+                                open = Some(r.path.clone());
+                            }
+                            let folder = r.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                            ui.add(egui::Label::new(RichText::new(if super::touch() { format!("page {}", r.page) } else { format!("page {} · {folder}", r.page) }).small().color(theme::muted(app.dark))).truncate());
+                        });
+                    });
+                }
+            });
+        });
+        if let Some((i, on)) = tick {
+            super::topbar::tick_recent(ctx, app, i, on);
+        }
+        if let Some(p) = forget {
+            app.settings.forget(&p);
+            app.settings.save();
+        }
+        if let Some(p) = open {
+            actions::open_recent(app, ctx, p);
+        }
+    }
+}
+
 fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.vertical_centered(|ui| {
@@ -90,11 +224,11 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             ui.add_space(if narrow { 18.0 } else { 30.0 });
             // Narrow screens: one column, as wide as the screen allows.
             let width = if narrow { (ui.available_width() - 24.0).max(240.0) } else { 3.0 * 210.0 + 2.0 * 16.0 };
-            let open_hint = if cfg!(mobile) { if cfg!(target_os = "ios") { "From Files, iCloud Drive and other apps".into() } else { "From your phone's storage".into() } } else { super::keys("Ctrl+O, or drop a file here") };
+            let open_hint = if cfg!(mobile) { if cfg!(target_os = "ios") { "From Files, iCloud Drive and other apps".into() } else { "From this device, Drive and other apps".into() } } else { super::keys("Ctrl+O, or drop a file here") };
             let cards = [("📂", "Open a PDF", &*open_hint, Pending::Open), ("🗐", "Combine files", "Merge several PDFs into one", Pending::Merge), ("📄", "New blank PDF", "Start from an empty page", Pending::New)];
             if narrow {
                 for (icon, title, sub, p) in cards {
-                    if card_sized(ui, app, icon, title, sub, vec2(width, 118.0)) {
+                    if card_sized(ui, app, icon, title, sub, vec2(width, 72.0)) {
                         actions::request(app, ctx, p);
                     }
                     ui.add_space(4.0);
@@ -111,127 +245,13 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     });
                 });
             }
-            // Set-up in one line: workspace, offline mode, the manual, saved sessions.
-            ui.add_space(22.0);
+            // A phone shows the files read last first: they are what most visits are for.
             if narrow {
-                // One line: the label and a drop-down (wrapped chips did not line up).
-                ui.allocate_ui_with_layout(vec2(width, ui.spacing().interact_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_width(width);
-                    ui.label("Workspace");
-                    let current = app.settings.workspace.clone().unwrap_or_else(|| "Everything".into());
-                    egui::ComboBox::from_id_salt("workspace_phone").width(ui.available_width() - 4.0).selected_text(current.clone()).show_ui(ui, |ui| {
-                        for (name, what, _) in crate::state::WORKSPACES {
-                            if ui.selectable_label(current == name, format!("{name}  ·  {what}")).clicked() {
-                                app.settings.workspace = (name != "Everything").then(|| name.to_string());
-                                app.settings.save();
-                            }
-                        }
-                    });
-                });
-            } else { centered_row(ui, "workspace", |ui| {
-                ui.label("Workspace");
-                let current = app.settings.workspace.clone().unwrap_or_else(|| "Everything".into());
-                for (name, what, _) in crate::state::WORKSPACES {
-                    if ui.selectable_label(current == name, name).on_hover_text(what).clicked() {
-                        app.settings.workspace = (name != "Everything").then(|| name.to_string());
-                        app.settings.save();
-                    }
-                }
-            }); }
-            ui.add_space(4.0);
-            centered_row(ui, "setup", |ui| {
-                let mut off = app.settings.offline;
-                if ui.checkbox(&mut off, "Offline mode").on_hover_text("No internet connections at all (Crossref, timestamps, revocation checks, web pages)").changed() {
-                    app.settings.offline = off;
-                    glyphbind_core::net::set_offline(off);
-                    app.settings.save();
-                }
-                if ui.button("📖 User manual").clicked() {
-                    actions::open_manual(app);
-                }
-                let sessions = app.settings.sessions.clone();
-                for (name, tabs) in sessions.iter().take(3) {
-                    if ui.button(format!("📁 {name}")).on_hover_text("Reopen this reading session").clicked() {
-                        let missing = app.restore_session(tabs);
-                        if !missing.is_empty() {
-                            app.status_message = format!("⚠ Not found: {}", missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
-                        }
-                    }
-                }
-            });
-            if !app.settings.recent.is_empty() {
-                ui.add_space(30.0);
-                let col = width.min(ui.available_width());
-                // Heading, and (as in Acrobat) the ticked files opened together.
-                let ticked = super::topbar::recent_selection(ctx).len();
-                ui.label(RichText::new("Recent files").strong());
-                ui.allocate_ui_with_layout(vec2(col, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_width(col);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ticked > 0 {
-                            if ui.button(RichText::new(format!("Open {ticked} ticked")).strong()).on_hover_text("Each opens in its own tab").clicked() {
-                                super::topbar::open_recent_selection(ctx, app);
-                            }
-                            if crate::ui::small(ui, "Clear ticks").clicked() {
-                                super::topbar::set_recent_selection(ctx, Vec::new());
-                            }
-                        }
-                        let n = app.settings.recent.len();
-                        if ui.link(if n > 8 { format!("All {n}…") } else { "Choose several…".into() }).on_hover_text("Every recent file, with tick boxes to open several together").clicked() {
-                            super::topbar::open_recent_window(ctx);
-                        }
-                    });
-                });
-                ui.add_space(6.0);
-                let mut open = None;
-                let mut forget = None;
-                let mut tick = None;
-                // A fixed-width column, centred like the cards above; long names are cut
-                // short (the full path is in the tooltip) so they cannot widen it.
-                ui.allocate_ui_with_layout(vec2(col, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.set_width(col);
-                    egui::Frame::NONE.fill(ui.visuals().faint_bg_color).corner_radius(8.0).inner_margin(10.0).show(ui, |ui| {
-                        let inner = col - 20.0;
-                        ui.set_width(inner);
-                        let sel = super::topbar::recent_selection(ctx);
-                        for (i, r) in app.settings.recent.iter().take(8).enumerate() {
-                            ui.allocate_ui_with_layout(vec2(inner, 22.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if crate::ui::small(ui, "×").on_hover_text("Remove from recent files").clicked() {
-                                    forget = Some(r.path.clone());
-                                }
-                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                    let mut on = sel.contains(&r.path);
-                                    if ui.checkbox(&mut on, "").on_hover_text("Tick several to open them together (Shift-click ticks a run)").clicked() {
-                                        tick = Some((i, on));
-                                    }
-                                    ui.label("📄");
-                                    let name = actions::display_name(&r.path);
-                                    let shown: String = if name.chars().count() > 58 { format!("{}…", name.chars().take(57).collect::<String>()) } else { name };
-                                    let link = egui::Label::new(RichText::new(shown).strong().color(ui.visuals().hyperlink_color)).sense(Sense::click());
-                                    let resp = ui.add(link).on_hover_text(r.path.display().to_string());
-                                    if resp.hovered() {
-                                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                                    }
-                                    if resp.clicked() {
-                                        open = Some(r.path.clone());
-                                    }
-                                    let folder = r.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
-                                    ui.add(egui::Label::new(RichText::new(format!("page {} · {folder}", r.page)).small().color(theme::muted(app.dark))).truncate());
-                                });
-                            });
-                        }
-                    });
-                });
-                if let Some((i, on)) = tick {
-                    super::topbar::tick_recent(ctx, app, i, on);
-                }
-                if let Some(p) = forget {
-                    app.settings.forget(&p);
-                    app.settings.save();
-                }
-                if let Some(p) = open {
-                    actions::open_recent(app, ctx, p);
-                }
+                recent_files(ui, ctx, app, width);
+                set_up(ui, app, width, narrow);
+            } else {
+                set_up(ui, app, width, narrow);
+                recent_files(ui, ctx, app, width);
             }
             ui.add_space(36.0);
             ui.label(RichText::new("What you can do").strong());

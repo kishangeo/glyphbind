@@ -32,6 +32,9 @@ pub fn run(app: &mut GlyphbindApp, ctx: &egui::Context, action: Pending) {
         Pending::Open => {
             crate::dialog::pick_file(app, pdf_dialog().add_filter("XPS documents", &["xps", "oxps"]), |app, path| app.open_path(path));
         }
+        #[cfg(mobile)]
+        Pending::OpenPath(path) => crate::mobile::reopen(app, path),
+        #[cfg(not(mobile))]
         Pending::OpenPath(path) => app.open_path(path),
         Pending::Merge => combine(app),
         Pending::New => {

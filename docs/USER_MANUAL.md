@@ -1264,6 +1264,9 @@ for your files.
 - **Save** writes the document back to where it came from. **Save as**, exports and new
   documents open Android's *save to* screen once the file is ready; commands that write several
   files ask for a folder.
+- A file from the **recent list** is fetched again from where it came, so you see changes made to
+  it elsewhere. Without a connection Glyphbind opens its own copy and says so: check before
+  saving that the file was not changed on another device.
 - **On a phone** the bar along the bottom has the page list (*Pages*: thumbnails, bookmarks,
   comments, search results), *Comment*, *Edit*, *Fill & Sign*, and *Tools* for the rest. A tool
   that works on the page (a sticky note, a highlight, a measurement) moves its panel aside; the

@@ -62,7 +62,8 @@ public class MainActivity extends NativeActivity {
     }
     // Takes what the on-screen keyboard types (NativeActivity has no text field of its own).
     private View typing;
-    private static TextToSpeech voice;
+    private static volatile TextToSpeech voice;
+    private static volatile int speech;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -231,10 +232,13 @@ public class MainActivity extends NativeActivity {
         final MainActivity a = current;
         if (a == null) return;
         stopSpeaking();
+        final int turn = ++speech;
         voice = new TextToSpeech(a.getApplicationContext(), new TextToSpeech.OnInitListener() {
             public void onInit(int status) {
                 TextToSpeech v = voice;
-                if (status != TextToSpeech.SUCCESS || v == null) {
+                // (A voice that was replaced or stopped while it was starting.)
+                if (turn != speech || v == null) return;
+                if (status != TextToSpeech.SUCCESS) {
                     send("novoice");
                     return;
                 }
@@ -350,6 +354,8 @@ public class MainActivity extends NativeActivity {
             copy(in, o);
             return out.getPath();
         } catch (Exception e) {
+            // (Half a document is none.)
+            out.delete();
             return null;
         }
     }
