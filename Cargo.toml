@@ -38,6 +38,8 @@ rfd = "0.15"
 hayro = "0.9"
 getrandom = "0.4"
 png = "0.18"
+# (Already here through hayro and image: CMYK JPEGs with their inks as stored.)
+zune-jpeg = "0.5"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp"] }
 moxcms = "*"
 ttf-parser = "0.25"

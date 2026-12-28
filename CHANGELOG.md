@@ -12,7 +12,7 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 - Faster text: Find, Check references, the BibTeX list and the exports as text, HTML, RTF and Excel take about half the time or less on journal papers, and the Word export about a third less, with the same result. Several pages are read at once.
 - Faster pages: fonts are read once for a file, not for every page, when scrolling, printing, exporting pictures and comparing.
 - Android: what another app or the keyboard sends arrives at once.
-- Phones and tablets: a file opened from the recent list is fetched again first, so saving no longer undoes changes made to it elsewhere (on a computer, through Drive or iCloud). Documents from a cloud are fetched beside the app, which no longer stands still meanwhile, and one that breaks off half way no longer replaces the copy on the phone. Copies of files that are no longer in the recent list are removed after 30 days, unless they hold unsaved changes.
+- Phones and tablets: a file opened from the recent list is fetched again first, so saving no longer undoes changes made to it elsewhere (on a computer, through Drive or iCloud). Documents from a cloud are fetched beside the app, which no longer stands still meanwhile, and one that breaks off half way no longer replaces the copy on the phone. Saving back to Drive or iCloud also runs beside the app and is tried again when it fails, even after the app was closed; a copy with changes that have not arrived is never replaced. Copies of files that are no longer in the recent list are removed after 30 days, unless they hold unsaved changes.
 - Phones and tablets: the page you were on is kept when the system closes the app in the background, and the start page shows the files read last right under *Open a PDF*.
 - Tablets held upright: the page panel makes way while a tool is open; the page had shrunk to a sliver between the two.
 - Grain sizes: grains that touch are parted at their necks, shown as dark lines in the preview (switch: "Part touching grains"). On test images with known grains the mean size is now right to about 1 %, where touching grains made it 20 to 40 % too large before. The noise of an image no longer counts as area or puts holes into grains, and 16-bit images that use only 12 bits are read at full depth.
@@ -30,7 +30,16 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 - Text: accented letters and signs that a font gives only by name (Å, ø, ł, ½, ∂, ∑) are read, and small capitals come out as printed ("Figure", not "FIgurE").
 - Maps: distances and areas are worked out on the WGS 84 ellipsoid (up to 0.5 % more exact), and coordinates such as "S 12.5, W 45" or "45 W, 12.5 S" are read right.
 - Straighten a photographed page: the page gets its true proportions, not those of its sides in the picture.
+- Convert to grayscale: lines of text on the first page of many journal papers were lost, shaded areas of plots turned black, and some CMYK pictures came out as negatives. All three are right now, and pictures with a palette and spot colours turn gray too. The same loss of lines is mended in CMYK conversion, removing pictures, hidden layers, hairlines and spot colours.
+- Invert colours: the text of most papers stayed black on the black page. High contrast colours: shaded tables, plots and captions were covered by blocks in the text colour; light shades now stay near the background.
+- Embedding fonts (also in PDF/A): in papers that rely on the standard fonts, "fi" and "fl" ran into the letters after them ("difficulty").
+- Saved files are smaller: their lists of objects are compressed. A paper with many comments or links could come out larger than it was, even from Optimize.
+- CMYK pictures (JPEG) keep their colours when they are saved as pictures, made smaller or redacted.
 - Installers downloaded for an update are deleted once they are installed (about 100 MB each).
+- Pictures printed in a single ink (black as a spot colour, common in some journals): making a file smaller, blacking out part of such a picture, or saving it as a file turned it into a negative or left it out. They now keep their look.
+- Turn sideways and upside-down pages: takes a second or two instead of up to a minute for papers with real text; only scans are still read page by page.
+- Find scale bar is faster on scanned pages of text, with the same bars found.
+- Black-and-white scans: a scanned page with a photo or a coloured figure on it keeps its colours; the figure had become black blobs.
 
 ## 0.6.0 - 2026-12-27
 - Links in a PDF can be clicked: a web or mail address opens in your browser or mail program, a link inside the file goes to its place, with a way back. Pointing at one shows where it leads. Until now links were kept in the file but did nothing on the page. Links to programs and files are never opened.

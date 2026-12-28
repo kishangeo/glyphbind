@@ -26,6 +26,7 @@ hayro = { workspace = true }
 getrandom = { workspace = true }
 png = { workspace = true }
 image = { workspace = true }
+zune-jpeg = { workspace = true }
 boa_engine = { workspace = true }
 datamatrix = { workspace = true }
 fax = { workspace = true }

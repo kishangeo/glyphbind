@@ -6,7 +6,9 @@
 //!   carries the permission to write the document). Fetching runs beside the app, which stays
 //!   usable while a document comes from a cloud. A file from the recent list is fetched again
 //!   first: it may have been changed elsewhere, and a save must not undo that.
-//! - Saving: whenever such a copy changes on disk (Save), it is written back to its address.
+//! - Saving: whenever such a copy changes on disk (Save), it is written back to its address, beside
+//!   the app and again later when that fails. Until it has arrived a "<file>.unsent" note stays
+//!   next to the copy, which is then never replaced by a fetched one or tidied away.
 //! - Saving something new (a Save As or export dialog): the dialog returns a path in out/; once
 //!   the file is written, the system's "save to" screen asks where it goes. A folder dialog works
 //!   the same way with the system's folder chooser.
@@ -64,8 +66,20 @@ const PATIENCE: Duration = Duration::from_secs(12);
 /// Copies of documents that are no longer in the recent list go after this time.
 const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
 
+/// A saved copy on its way back to its address.
+struct Sending {
+    path: PathBuf,
+    uri: String,
+    /// When the copy was changed: it may be saved again meanwhile.
+    changed: SystemTime,
+    done: std::sync::mpsc::Receiver<bool>,
+}
+
 #[derive(Default)]
 struct State {
+    sending: Option<Sending>,
+    /// Copies that could not be written back: how often, and when it is tried again.
+    failed: HashMap<PathBuf, (u32, Instant)>,
     fetches: Vec<Fetch>,
     /// The app's copies and their addresses (as in the notes on disk, read once).
     notes: Option<HashMap<PathBuf, String>>,
@@ -203,6 +217,10 @@ fn settle(got: &Path, uri: &str) -> Option<PathBuf> {
     let dir = folder_of(uri);
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join(got.file_name()?);
+    if unsent(&path).exists() {
+        // What was saved here has not arrived there: it is not thrown away.
+        return Some(path);
+    }
     std::fs::rename(got, &path).or_else(|_| std::fs::copy(got, &path).map(|_| ())).ok()?;
     if let Some(d) = got.parent() {
         let _ = std::fs::remove_dir_all(d);
@@ -230,7 +248,11 @@ fn fetched(ctx: &egui::Context, app: &mut GlyphbindApp) {
             (none, _) => {
                 let missing = f.uris.len() - paths.len();
                 if !none {
+                    let waiting = paths.iter().any(|p| unsent(p).exists());
                     (f.then)(app, paths);
+                    if waiting {
+                        app.status_message = NOT_SENT.into();
+                    }
                 }
                 if missing > 0 {
                     app.status_message = "⚠ Could not read the chosen file.".into();
@@ -263,21 +285,35 @@ fn open_all(app: &mut GlyphbindApp, uris: Vec<String>) {
 pub fn reopen(app: &mut GlyphbindApp, path: PathBuf) {
     let uri = notes(|n| n.get(&path).cloned());
     match uri {
-        Some(uri) if app.tab_with(&path).is_none() && in_step(&path) => {
+        Some(uri) if app.tab_with(&path).is_none() && !unsent(&path).exists() => {
             fetch(app, vec![uri], path.is_file().then_some(path), Box::new(|app, paths| paths.into_iter().for_each(|p| app.open_path(p))));
         }
-        _ => app.open_path(path),
+        _ => {
+            let waiting = unsent(&path).exists();
+            app.open_path(path);
+            if waiting {
+                app.status_message = NOT_SENT.into();
+            }
+        }
     }
 }
 
-/// Whether nothing was saved to the copy since it was last the same as its document: the note is
-/// written anew each time they are.
-fn in_step(path: &Path) -> bool {
-    match (modified(path), modified(&note(path))) {
-        (Some(file), Some(note)) => file <= note,
-        (None, _) => true,
-        _ => false,
+const NOT_SENT: &str = "⚠ This copy has changes that have not reached the original yet: Save sends them.";
+
+/// The app has written `path`: when it is a copy, its document must get the changes, whatever
+/// happens to the app before that.
+pub fn saved(path: &Path) {
+    if notes(|n| n.contains_key(path)) {
+        let _ = std::fs::write(unsent(path), "");
+        STATE.with_borrow_mut(|s| s.failed.remove(path));
     }
+}
+
+/// The note next to a copy whose changes have not reached its document.
+fn unsent(path: &Path) -> PathBuf {
+    let mut n = path.as_os_str().to_owned();
+    n.push(".unsent");
+    PathBuf::from(n)
 }
 
 /// Notes that `path` is a copy of `uri`, and that the two are the same now.
@@ -493,26 +529,31 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
     }
 
     // Copies saved since they were last written back.
-    let mut changed = false;
+    let mut changed = sent(app);
     for (path, uri) in notes(|n| n.iter().map(|(p, u)| (p.clone(), u.clone())).collect::<Vec<_>>()) {
         let Some(t) = modified(&path) else { continue };
         let (before, synced) = STATE.with_borrow_mut(|s| (s.seen.insert(path.clone(), t), s.synced.get(&path).copied()));
         match synced {
             None => {
-                STATE.with_borrow_mut(|s| s.synced.insert(path.clone(), t));
+                // The app ended before a save had arrived: it goes now. After a longer time the
+                // document may have been changed elsewhere, and that is for the user to decide.
+                let late = modified(&unsent(&path)).and_then(|m| m.elapsed().ok()).is_some_and(|m| m < Duration::from_secs(3600));
+                STATE.with_borrow_mut(|s| s.synced.insert(path.clone(), if late { SystemTime::UNIX_EPOCH } else { t }));
+                changed |= late;
             }
             Some(old) if old != t => {
                 // Written back once it has stopped changing (a save in progress is left alone).
-                if before == Some(t) {
-                    app.status_message = if system::copy_out(&path, &uri) {
-                        remember(&path, &uri);
-                        format!("Saved {} to your files.", name_of(&path))
-                    } else {
-                        format!("⚠ Could not save {} back to where it came from: use Save As.", name_of(&path))
-                    };
-                    STATE.with_borrow_mut(|s| s.synced.insert(path.clone(), t));
-                } else {
-                    changed = true;
+                changed = true;
+                let free = STATE.with_borrow(|s| s.sending.is_none() && s.failed.get(&path).is_none_or(|(_, at)| *at <= now));
+                if before == Some(t) && free {
+                    let _ = std::fs::write(unsent(&path), "");
+                    let (tell, done) = std::sync::mpsc::channel();
+                    let (p, u) = (path.clone(), uri.clone());
+                    std::thread::spawn(move || {
+                        let _ = tell.send(system::copy_out(&p, &u));
+                        wake();
+                    });
+                    STATE.with_borrow_mut(|s| s.sending = Some(Sending { path, uri, changed: t, done }));
                 }
             }
             _ => {}
@@ -521,6 +562,39 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
     if changed || STATE.with_borrow(|s| !s.exports.is_empty()) {
         ctx.request_repaint_after(Duration::from_secs(1));
     }
+}
+
+/// Whether a copy is on its way back; says so when it has arrived, or has not.
+fn sent(app: &mut GlyphbindApp) -> bool {
+    use std::sync::mpsc::TryRecvError::Empty;
+    let Some(answer) = STATE.with_borrow(|s| s.sending.as_ref().map(|f| f.done.try_recv())) else { return false };
+    if answer == Err(Empty) {
+        return true;
+    }
+    let Some(f) = STATE.with_borrow_mut(|s| s.sending.take()) else { return false };
+    let name = name_of(&f.path);
+    if answer == Ok(true) {
+        STATE.with_borrow_mut(|s| {
+            s.failed.remove(&f.path);
+            s.synced.insert(f.path.clone(), f.changed);
+        });
+        if modified(&f.path) == Some(f.changed) {
+            let _ = std::fs::remove_file(unsent(&f.path));
+        }
+        remember(&f.path, &f.uri);
+        app.status_message = format!("Saved {name} to your files.");
+    } else {
+        let times = STATE.with_borrow_mut(|s| {
+            let e = s.failed.entry(f.path.clone()).or_insert((0, Instant::now()));
+            e.0 += 1;
+            e.1 = Instant::now() + Duration::from_secs(15 << e.0.min(5));
+            e.0
+        });
+        if times == 1 {
+            app.status_message = format!("⚠ {name} is saved on this device but could not be written back to where it came from. Trying again; Save As puts it elsewhere.");
+        }
+    }
+    false
 }
 
 /// Total size and latest change of a file, or of the files in a folder.
@@ -545,7 +619,7 @@ fn tidy(home: &Path, recent: &[PathBuf], old: Duration) {
     for top in ["opened", "out"] {
         for dir in std::fs::read_dir(home.join(top)).into_iter().flatten().flatten().map(|d| d.path()) {
             let files: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|f| f.path()).collect();
-            let done = |f: &PathBuf| aged(f) && !recent.contains(f) && (!note(f).exists() || in_step(f));
+            let done = |f: &PathBuf| aged(f) && !recent.contains(f) && f.extension().is_none_or(|e| e != "unsent");
             if aged(&dir) && files.iter().all(done) {
                 let _ = std::fs::remove_dir_all(&dir);
             }
@@ -611,8 +685,7 @@ fn copies_nothing_leads_to_are_removed() {
         std::fs::write(&file, "x").unwrap();
         std::fs::write(note(&file), "content://a").unwrap();
         if changed {
-            std::thread::sleep(Duration::from_millis(30));
-            std::fs::write(&file, "y").unwrap();
+            std::fs::write(unsent(&file), "").unwrap();
         }
         file
     };

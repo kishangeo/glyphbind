@@ -170,6 +170,8 @@ fn save_to(app: &mut GlyphbindApp, path: PathBuf) -> bool {
             // Our own save, not a change by another program: the watcher starts afresh. (It read
             // the file in again a second later, and the undo steps were gone.)
             app.file_stamp = None;
+            #[cfg(mobile)]
+            crate::mobile::saved(&path);
             sync_notes(app, &path);
             true
         }

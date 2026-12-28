@@ -375,12 +375,18 @@ bool gb_copy_out(const char *path, const char *address) {
     NSURL *url = urlOf(address);
     NSData *data = [NSData dataWithContentsOfFile:@(path)];
     if (!url || !data) return false;
+    // (Finished also when another app comes to the front meanwhile.)
+    __block UIBackgroundTaskIdentifier task = [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:^{
+        [UIApplication.sharedApplication endBackgroundTask:task];
+        task = UIBackgroundTaskInvalid;
+    }];
     BOOL open = [url startAccessingSecurityScopedResource];
     __block BOOL ok = NO;
     [[NSFileCoordinator new] coordinateWritingItemAtURL:url options:NSFileCoordinatorWritingForReplacing error:nil byAccessor:^(NSURL *to) {
         ok = [data writeToURL:to options:0 error:nil];
     }];
     if (open) [url stopAccessingSecurityScopedResource];
+    if (task != UIBackgroundTaskInvalid) [UIApplication.sharedApplication endBackgroundTask:task];
     return ok;
 }
 

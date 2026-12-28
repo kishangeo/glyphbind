@@ -244,7 +244,7 @@ pub fn add_printer_marks(doc: &mut Document, pages: &[u32], opts: &MarkOptions, 
 // ponytail: ignores scaling by the CTM (a 0.1 w inside a 10× cm is not a hairline); fine for typical drawings.
 pub fn fix_hairlines(doc: &mut Document, min_pt: f64) -> Result<usize> {
     let count = Cell::new(0usize);
-    crate::colour::rewrite_streams(doc, |ops| {
+    crate::colour::rewrite_streams(doc, |_, ops| {
         let mut changed = false;
         let ops = ops
             .into_iter()

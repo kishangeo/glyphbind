@@ -1804,7 +1804,7 @@ fn optimize(ui: &mut Ui, app: &mut GlyphbindApp) {
             ))
         });
     }
-    if wide(ui, "⬛ Black-and-white scans (CCITT G4)").on_hover_text("Scanned text pages become black and white with fax (CCITT Group 4) compression, often 5–10× smaller. Photos and small pictures are left alone.").clicked() {
+    if wide(ui, "⬛ Black-and-white scans (CCITT G4)").on_hover_text("Scanned text pages become black and white with fax (CCITT Group 4) compression, often 5–10× smaller. Pages with a photo or a coloured figure, and small pictures, are left alone.").clicked() {
         app.edit(|d| {
             let r = glyphbind_core::media::monochrome_images(d, true)?;
             Ok(if r.images == 0 { "No scanned text pages to convert".to_string() } else { format!("{} scan(s) to black and white: {} → {}", r.images, human_size(r.bytes_before), human_size(r.bytes_after)) })

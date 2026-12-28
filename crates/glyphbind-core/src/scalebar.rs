@@ -147,7 +147,12 @@ fn text_labels(doc: &Document, page: u32, to_px: &dyn Fn(f64, f64) -> (f64, f64)
 /// `thick` thickens the strokes first: dot-matrix data-bar fonts read as noise otherwise.
 /// `clear` blanks what runs off the edge of the area (see `clear_border`).
 fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink: Option<(u8, bool)>, thick: bool, clear: bool) -> Vec<Label> {
-    let mut out = Vec::new();
+    ocr_area(img, r, tesseract, zoom, ink, thick, clear).0
+}
+
+/// [`ocr_labels`], and the boxes of the ordinary words (four letters and more) read there.
+fn ocr_area(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink: Option<(u8, bool)>, thick: bool, clear: bool) -> (Vec<Label>, Vec<[f64; 4]>) {
+    let mut out = (Vec::new(), Vec::new());
     let (x0, y0) = (r[0].max(0.0) as u32, r[1].max(0.0) as u32);
     let (x1, y1) = ((r[2].max(0.0) as u32).min(img.width), (r[3].max(0.0) as u32).min(img.height));
     if x1 <= x0 + 20 || y1 <= y0 + 10 {
@@ -168,12 +173,21 @@ fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink:
         Some((ink, true)) => vec![gray.iter().map(|v| (v.abs_diff(ink) as u32 * 2).min(255) as u8).collect()],
         None => vec![gray.clone(), gray.iter().map(|v| 255 - v).collect()],
     };
-    for mut px in passes {
+    let read = |mut px: Vec<u8>| {
         if clear {
             clear_border(&mut px, w as usize, h as usize);
         }
         let px = if thick { darkest_around(&px, w, h, zoom.max(1)) } else { px };
-        let found = ocr_words(tesseract, &px, w, h);
+        ocr_words(tesseract, &px, w, h)
+    };
+    // (Side by side: both readings of a scanned page take seconds.)
+    let words: Vec<_> = std::thread::scope(|s| {
+        let runs: Vec<_> = passes.into_iter().map(|px| s.spawn(|| read(px))).collect();
+        runs.into_iter().map(|r| r.join().unwrap_or_default()).collect()
+    });
+    let place = |b: &[f64; 4]| [b[0] / z + x0 as f64, b[1] / z + y0 as f64, b[2] / z + x0 as f64, b[3] / z + y0 as f64];
+    for found in words {
+        out.1.extend(found.iter().filter(|(t, _, _)| t.chars().filter(|c| c.is_alphabetic()).count() >= 4 && parse_ocr_length(t).is_none()).map(|(_, b, _)| place(b)));
         for i in 0..found.len() {
             let (t, b, line) = &found[i];
             // The microscope's data bar also prints the working distance ("WD 10.0 mm").
@@ -191,7 +205,7 @@ fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink:
                 if after.is_some_and(|n| n.0.len() >= 3 && n.0.chars().all(|c| c.is_ascii_lowercase()) && n.1[0] - b[2] < b[3] - b[1]) {
                     continue;
                 }
-                out.push(Label { value, unit, text, bbox: [b[0] / z + x0 as f64, b[1] / z + y0 as f64, b[2] / z + x0 as f64, b[3] / z + y0 as f64], from_image: true, zoom });
+                out.0.push(Label { value, unit, text, bbox: place(&b), from_image: true, zoom });
             }
         }
     }
@@ -682,9 +696,12 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
             !inside_label && t[0] < zone[2] && t[2] > zone[0] && t[1] < zone[3] && t[3] > zone[1]
         })
     });
+    let mut words: Vec<[f64; 4]> = Vec::new();
     if let Some(t) = tesseract {
         for r in &regions {
-            labels.extend(ocr_labels(&img, *r, t, 1, None, false, false).into_iter().map(|l| Label { zoom: 0, ..l }));
+            let (found, others) = ocr_area(&img, *r, t, 1, None, false, false);
+            labels.extend(found.into_iter().map(|l| Label { zoom: 0, ..l }));
+            words.extend(others);
         }
     }
     let whole = [0.0, 0.0, w, h];
@@ -720,9 +737,13 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
         jobs.extend(dotted.iter().map(|(r, b)| (*r, *b, None)));
         for r in &regions {
             let win = [r[0].max(0.0) as u32, r[1].max(0.0) as u32, (r[2] as u32).min(img.width), (r[3] as u32).min(img.height)];
-            let mut cands = bars_in(&img, win, 12, 24, ((r[2] - r[0]) * 0.5) as u32);
+            // (On the scan of a whole page of text a longer stroke is the rule under a heading.)
+            let text = words.iter().filter(|w| w[0] >= r[0] && w[2] <= r[2] && w[1] >= r[1] && w[3] <= r[3]).count() >= 150;
+            let mut cands = bars_in(&img, win, 12, 24, ((r[2] - r[0]) * if text { 0.25 } else { 0.5 }) as u32);
             cands.retain(|b| !text_boxes.iter().any(|t| (b.x0 as f64) < t[2] && (b.x1 as f64) > t[0] && (b.y0 as f64) < t[3] && (b.y1 as f64) > t[1]));
             cands.retain(|b| !found.iter().any(|(_, o)| same(o, b)));
+            // Nor a stroke of a letter, in a word that was read.
+            cands.retain(|b| !words.iter().any(|w| b.x0 as f64 >= w[0] && b.x1 as f64 <= w[2] && b.y0 as f64 >= w[1] && b.y1 as f64 <= w[3]));
             // ponytail: at most 12 crops per image (each is two Tesseract runs); figures with many line-like strokes may keep a bar unread.
             cands.sort_by_key(|b| std::cmp::Reverse(b.x1 - b.x0));
             // Bars located through the whole image come with their label's box: read just that spot.

@@ -201,19 +201,21 @@ pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
         }
         let ps_name = face.names().into_iter().find(|n| n.name_id == name_id::POST_SCRIPT_NAME).and_then(|n| n.to_string()).unwrap_or_else(|| norm(&base));
         let symbolic = norm(&base).starts_with("symbol");
-        let first = d.get(b"FirstChar").ok().and_then(|o| o.as_i64().ok()).unwrap_or(32).clamp(0, 255) as u32;
+        let first = d.get(b"FirstChar").ok().and_then(|o| o.as_i64().ok()).unwrap_or(0).clamp(0, 255) as u32;
         let last = d.get(b"LastChar").ok().and_then(|o| o.as_i64().ok()).unwrap_or(255).clamp(first as i64, 255) as u32;
         let has_encoding = d.has(b"Encoding");
         let encoding = d.get_font_encoding(doc).ok();
         let upem = face.units_per_em().max(1) as f64;
         let scale = |v: f64| (v * 1000.0 / upem).round() as i64;
+        // (From code 0: journals keep "fi" and "fl" below 32, and without a width the next letters fell on them.)
         let widths: Vec<Object> = (first..=last)
             .map(|code| {
                 let gid = if symbolic {
                     char::from_u32(0xF000 + code).and_then(|c| face.glyph_index(c)).or_else(|| char::from_u32(code).and_then(|c| face.glyph_index(c)))
                 } else {
                     let text = encoding.as_ref().and_then(|e| e.bytes_to_string(&[code as u8]).ok()).unwrap_or_else(|| (code as u8 as char).to_string());
-                    text.chars().next().and_then(|c| face.glyph_index(c))
+                    let ligature = [("ff", 'ﬀ'), ("fi", 'ﬁ'), ("fl", 'ﬂ'), ("ffi", 'ﬃ'), ("ffl", 'ﬄ')].iter().find(|(s, _)| *s == text).map(|(_, c)| *c);
+                    ligature.or_else(|| text.chars().next()).and_then(|c| face.glyph_index(c))
                 };
                 Object::Integer(scale(face.glyph_hor_advance(gid.unwrap_or(GlyphId(0))).unwrap_or(0) as f64))
             })
@@ -288,6 +290,25 @@ mod tests {
             }
         }
         doc
+    }
+
+    #[test]
+    fn ligatures_below_32_keep_their_width() {
+        let mut doc = page_with_font("Times-Roman");
+        for d in doc.objects.values_mut().filter_map(|o| o.as_dict_mut().ok()) {
+            if d.has(b"BaseFont") {
+                for k in [b"FirstChar".as_slice(), b"LastChar", b"Widths"] {
+                    d.remove(k);
+                }
+                d.set("Encoding", dictionary! { "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding", "Differences" => vec![2.into(), Object::Name(b"fi".to_vec())] });
+            }
+        }
+        if embed_missing_fonts(&mut doc).embedded.is_empty() {
+            return; // no such font on this system
+        }
+        let font = doc.objects.values().filter_map(|o| o.as_dict().ok()).find(|d| d.has(b"BaseFont")).unwrap();
+        assert_eq!(font.get(b"FirstChar").unwrap().as_i64().unwrap(), 0);
+        assert!((500..620).contains(&font.get(b"Widths").unwrap().as_array().unwrap()[2].as_i64().unwrap()));
     }
 
     #[test]
