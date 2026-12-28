@@ -50,10 +50,12 @@ jobs:
         run: |
           DEVICE=$(xcrun simctl list devices available | sed -n 's/^ *\(iPhone [^(]*\) (.*/\1/p' | head -1)
           xcrun simctl boot "$DEVICE"; xcrun simctl bootstatus "$DEVICE" -b
+          # Left out as on Android: what needs a mouse, the desktop's menus or the Library.
+          skip=$(sed -n -e 's/^SKIP="$SKIP \(.*\)"$/\1/p' -e 's/^SKIP="\([a-z].*\)"$/\1/p' packaging/android/tests.sh | tr ' ' '\n' | sed 's/^/--skip /')
           status=0
           for t in glyphbind_core glyphbind_app; do
             f=$(find target/aarch64-apple-ios-sim/release -type f -perm +111 -name "$t-*" ! -name '*.*' -print0 | xargs -0 ls -t | head -1)
-            xcrun simctl spawn "$DEVICE" "$PWD/$f" || status=1
+            xcrun simctl spawn "$DEVICE" "$PWD/$f" $skip || status=1
           done
           exit $status
 

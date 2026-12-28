@@ -18,3 +18,4 @@ path = "src/main.rs"
 [target.'cfg(target_os = "ios")'.dependencies]
 glyphbind-app = { path = "../glyphbind-app" }
 eframe = { workspace = true }
+log = "0.4"

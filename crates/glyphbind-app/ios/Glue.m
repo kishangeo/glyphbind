@@ -387,7 +387,7 @@ bool gb_copy_out(const char *path, const char *address) {
 /// Opens a web, DOI or e-mail address in the app the system chooses.
 bool gb_open_url(const char *address) {
     NSURL *url = [NSURL URLWithString:@(address)];
-    if (!url) return false;
+    if (!url || !UIApplication.sharedApplication) return false;
     [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
     return true;
 }
