@@ -83,6 +83,19 @@ impl Glyph {
     }
 }
 
+/// The gap before glyph `i` of a line, from the end of the glyph before it. Of a superscript and a
+/// subscript set over one another, the one nearer to that side counts.
+pub(crate) fn gap_before(line: &[&Glyph], i: usize) -> f64 {
+    let (f, g, p) = (Frame::of(line), line[i], line[i - 1]);
+    let (mut end, mut start) = (f.span(p).1, f.span(g).0);
+    if g.size > p.size * 1.15 {
+        end = line[..i].iter().rev().take(24).take_while(|q| (q.size - p.size).abs() < p.size * 0.1).map(|q| f.span(q).1).fold(end, f64::max);
+    } else if p.size > g.size * 1.15 {
+        start = line[i..].iter().take(24).take_while(|q| (q.size - g.size).abs() < g.size * 0.1).map(|q| f.span(q).0).fold(start, f64::min);
+    }
+    start - end
+}
+
 /// The smallest gap, in em, that parts two words on this line: 0.2, or less where the letters
 /// stand close, since a justified line may be set with word gaps of 0.15 em and no spaces.
 pub fn word_gap(line: &[&Glyph]) -> f64 {
@@ -1696,7 +1709,9 @@ pub(crate) fn raised_digits(line: &[&Glyph]) -> Vec<bool> {
             let follows = i > 0 && (out[i - 1] || base.is_some_and(|b| std::ptr::eq(b, line[i - 1])));
             let plain = !g.text.is_empty() && g.text.chars().all(|c| c.is_ascii_digit() || "-−–+".contains(c));
             // A sign only with its digits: "5+" is no power.
-            follows && plain && (!sign(g) || line.get(i + 1).is_some_and(|n| digit(n) && raised(n)))
+            // "+0.58" is an uncertainty, no power.
+            let decimal = || g.text == "+" && line[i + 1..].iter().take_while(|n| raised(n)).any(|n| n.text == ".");
+            follows && plain && (!sign(g) || line.get(i + 1).is_some_and(|n| digit(n) && raised(n))) && !decimal()
         };
         if !out[i] {
             base = Some(g);
@@ -1760,7 +1775,58 @@ fn in_order<'g>(mut line: Vec<&'g Glyph>, f: &Frame) -> Vec<&'g Glyph> {
             }
         }
     }
-    out.into_iter().flat_map(|(w, _)| w).collect()
+    let mut line: Vec<&Glyph> = out.into_iter().flat_map(|(w, _)| w).collect();
+    stacked_apart(&mut line, f);
+    line
+}
+
+/// A superscript straight over a subscript ("+0.58" over "−0.43", "ex" over "amp") is read one
+/// after the other, not with the letters of both mixed ("+–00..5483").
+fn stacked_apart(line: &mut [&Glyph], f: &Frame) {
+    let largest = line.iter().map(|g| g.size).fold(0.0, f64::max);
+    if line.iter().all(|g| g.size >= largest * 0.85) {
+        return;
+    }
+    let mut a = 0;
+    while a < line.len() {
+        // Letters of one small size that follow one another or overlap.
+        let size = line[a].size;
+        let mut b = a + 1;
+        let mut end = f.span(line[a]).1;
+        while b < line.len() && (line[b].size - size).abs() < size * 0.1 && f.span(line[b]).0 - end < size * 0.5 {
+            end = end.max(f.span(line[b]).1);
+            b += 1;
+        }
+        let (start, run) = (a, &mut line[a..b]);
+        a = b;
+        if size >= largest * 0.85 || run.len() < 2 {
+            continue;
+        }
+        let mut ys: Vec<f64> = run.iter().map(|g| f.key(g).1).collect();
+        ys.sort_by(f64::total_cmp);
+        let Some(k) = (1..ys.len()).max_by(|i, j| (ys[*i] - ys[*i - 1]).total_cmp(&(ys[*j] - ys[*j - 1]))) else { continue };
+        // (Two straight rows, half a letter apart or more.)
+        if ys[k] - ys[k - 1] < size * 0.4 || ys[k - 1] - ys[0] > size * 0.25 || ys[ys.len() - 1] - ys[k] > size * 0.25 {
+            continue;
+        }
+        let split = (ys[k] + ys[k - 1]) / 2.0;
+        let (over, under): (Vec<&Glyph>, Vec<&Glyph>) = run.iter().partition(|g| f.key(g).1 > split);
+        // One over the other, from the same place on or centred, not one after the other.
+        let (o, u) = ((f.span(over[0]).0, f.span(over[over.len() - 1]).1), (f.span(under[0]).0, f.span(under[under.len() - 1]).1));
+        if o.1.min(u.1) - o.0.max(u.0) < 0.5 * (o.1 - o.0).min(u.1 - u.0) || (o.0 - u.0).abs() > size * 1.5 && (o.0 + o.1 - u.0 - u.1).abs() > size * 1.5 {
+            continue;
+        }
+        // "SO₄²⁻", "R_i³", "K_D of Fe–Mg" and "Σ i=1 to n" are read from below, all else from above.
+        let all = |row: &[&Glyph], of: &str| row.iter().all(|g| g.text.chars().all(|c| c.is_ascii_digit() || of.contains(c)));
+        let low_first = start > 0 && {
+            let before = line[start - 1].text.chars().last().unwrap_or(' ');
+            "Σ∑∏∫".contains(before) || (before.is_alphabetic() || ")]".contains(before) && !(all(&under, "") && all(&over, ""))) && (all(&under, "") || all(&over, "+-−–.*∗′'") || under.len() == 1 && over.len() > 1)
+        };
+        let (first, second) = if low_first { (under, over) } else { (over, under) };
+        for (at, g) in first.into_iter().chain(second).enumerate() {
+            line[start + at] = g;
+        }
+    }
 }
 
 fn make_line(gs: &[&Glyph], f: &Frame) -> TextLine {
@@ -1768,9 +1834,9 @@ fn make_line(gs: &[&Glyph], f: &Frame) -> TextLine {
     let mut bbox = gs[0].bbox;
     let mut prev: Option<&Glyph> = None;
     let visible = word_gap(gs);
-    for (g, raised) in gs.iter().zip(raised_digits(gs)) {
+    for (i, (g, raised)) in gs.iter().zip(raised_digits(gs)).enumerate() {
         if let Some(p) = prev {
-            if g.starts_word(p, f.span(g).0 - f.span(p).1, visible) && !text.ends_with(' ') && !g.text.starts_with(' ') {
+            if g.starts_word(p, gap_before(gs, i), visible) && !text.ends_with(' ') && !g.text.starts_with(' ') {
                 text.push(' ');
             }
         }
@@ -2793,6 +2859,24 @@ mod tests {
         replace_text(&mut d, 1, hit, "Hörz").unwrap();
         let text = page_text(&d, 1);
         assert!(text.contains("Hörz and Grüneisen") && !text.contains('¨'), "{text}");
+    }
+
+    #[test]
+    fn a_superscript_over_a_subscript_is_not_mixed_with_it() {
+        let read = |c: &str| page_text(&page(c, courier()), 1).trim().to_string();
+        // Courier is 0.6 of its size wide: 4 letters of 10 pt end at 124.
+        let two = |base: &str, x: f64, up: &str, low: &str| read(&format!("BT /F1 10 Tf 1 0 0 1 100 700 Tm ({base}) Tj /F1 6 Tf 1 0 0 1 {x} 704 Tm ({up}) Tj 1 0 0 1 {x} 698 Tm ({low}) Tj ET"));
+        assert_eq!(two("0.56", 124.0, "+0.58", "-0.43"), "0.56+0.58-0.43");
+        assert_eq!(two("dG", 112.0, "ex", "amp"), "dGexamp");
+        assert_eq!(two("R", 106.0, "3", "ij"), "Rij3");
+        assert_eq!(two("K", 106.0, "Fe-Mg", "D"), "KDFe-Mg");
+        assert_eq!(two("(x)", 118.0, "7", "3"), "(x)73");
+        // No space after the shorter one.
+        assert_eq!(read("BT /F1 10 Tf 1 0 0 1 100 700 Tm (A) Tj /F1 6 Tf 1 0 0 1 106 704 Tm (-1) Tj 1 0 0 1 106 698 Tm (diff) Tj /F1 10 Tf 1 0 0 1 120.5 700 Tm (d) Tj ET"), "Adiff-1d");
+        assert_eq!(read("BT /F1 10 Tf 1 0 0 1 100 700 Tm (A) Tj /F1 6 Tf 1 0 0 1 106 704 Tm (diff) Tj 1 0 0 1 106 698 Tm (i) Tj /F1 10 Tf 1 0 0 1 120.5 700 Tm (d) Tj ET"), "Aidiffd");
+        assert_eq!(two("SO", 112.0, "2-", "4"), "SO42-");
+        // One after the other they keep their places.
+        assert_eq!(read("BT /F1 10 Tf 1 0 0 1 100 700 Tm (H) Tj /F1 6 Tf 1 0 0 1 106 698 Tm (2) Tj 1 0 0 1 109.6 704 Tm (a) Tj ET"), "H2a");
     }
 
     #[test]

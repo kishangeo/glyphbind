@@ -742,18 +742,13 @@ fn table_rows(doc: &Document, page: u32) -> Vec<Vec<String>> {
             }
             !now
         });
-        let along = |x: f64, y: f64| x * first.dir.0 + y * first.dir.1;
-        let span = |g: &Glyph| {
-            let c = [along(g.bbox[0], g.bbox[1]), along(g.bbox[2], g.bbox[1]), along(g.bbox[0], g.bbox[3]), along(g.bbox[2], g.bbox[3])];
-            (c.into_iter().fold(f64::MAX, f64::min), c.into_iter().fold(f64::MIN, f64::max))
-        };
         let visible = crate::text::word_gap(&members);
         let raised = crate::text::raised_digits(&members);
         let mut cells: Vec<String> = vec![String::new()];
         let mut prev: Option<&Glyph> = None;
-        for (g, raised) in members.into_iter().zip(raised) {
+        for (i, (g, raised)) in members.iter().copied().zip(raised).enumerate() {
             if let Some(p) = prev {
-                let gap = span(g).0 - span(p).1;
+                let gap = crate::text::gap_before(&members, i);
                 if gap > g.size * 1.5 {
                     cells.push(String::new());
                 } else if g.starts_word(p, gap, visible) {

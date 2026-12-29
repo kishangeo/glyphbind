@@ -621,6 +621,37 @@ fn beside_box(l: &[f64; 4], b: &Bar, o: &Bar) -> bool {
     tb <= 4 && (to >= 2 * tb && lo > lb || to > tb && lo >= 2 * lb) && out(b) > -0.25 * (l[3] - l[1]) && out(o) < 0.5 * (l[3] - l[1])
 }
 
+/// Of a light and a dark line that touch, whether `a` is the bar: that is in the colour of the
+/// letters, which fill less of the label's box than their ground does.
+/// (The dark strip between white letters and their white bar is no bar.)
+fn in_label_ink(img: &RenderedPage, l: &[f64; 4], a: &Bar, b: &Bar) -> Option<bool> {
+    let lum = |x: u32, y: u32| {
+        let i = ((y * img.width + x) * 4) as usize;
+        ((img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10) as u8
+    };
+    let ink = |b: &Bar| lum((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+    let (ia, ib) = (ink(a), ink(b));
+    let gap = b.y0.saturating_sub(a.y1).max(a.y0.saturating_sub(b.y1));
+    if ia.abs_diff(ib) < 80 || gap > 6 || a.x0.max(b.x0) >= a.x1.min(b.x1) {
+        return None;
+    }
+    // A bar has one tone from end to end, a piece of the picture under the letters mostly not.
+    let uneven = |b: &Bar| {
+        let (y, end) = ((b.y0 + b.y1) / 2, (b.x1 - b.x0) / 10);
+        let tones = (b.x0 + end..=b.x1 - end).map(|x| lum(x, y));
+        tones.clone().max().unwrap_or(0) - tones.min().unwrap_or(0)
+    };
+    let (ua, ub) = (uneven(a), uneven(b));
+    if ua.min(ub) <= 12 && ua.max(ub) >= 30 {
+        return Some(ua < ub);
+    }
+    let (xs, ys) = (l[0].max(0.0) as u32..(l[2].max(0.0) as u32).min(img.width), l[1].max(0.0) as u32..(l[3].max(0.0) as u32).min(img.height));
+    // (The box may hold the bar itself.)
+    let ys = ys.filter(|y| [a, b].iter().all(|k| y + 1 < k.y0 || *y > k.y1 + 1));
+    let share = |i: u8, o: u8| ys.clone().flat_map(|y| xs.clone().map(move |x| (x, y))).filter(|&(x, y)| lum(x, y).abs_diff(i) < lum(x, y).abs_diff(o)).count();
+    Some(share(ia, ib) < share(ib, ia))
+}
+
 /// Of two lines near the same label, whether `a` is rather its bar than `b`: the edge of the box
 /// around a label and its bar, or of the panel, reaches past the bar at both ends; else the nearer.
 fn rather(l: &[f64; 4], a: &Bar, b: &Bar) -> bool {
@@ -948,6 +979,8 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
     // (Between the dots of a dotted scale there is only ground.)
     let dots = |b: &Bar| dotted.iter().any(|(_, d)| (d.x0, d.x1, d.y0) == (b.x0, b.x1, b.y0));
     found.retain(|(l, b)| sits_at(&l.bbox, b) && (dots(b) || !is_edge(&img, b)) && (!l.from_image || (l.unit != "m" || !micro) && !is_ground(&img, &l.bbox, b)));
+    // Many times as long as its label it is the axis of a graph ("4 cm⁻¹" over it) or the edge of a panel.
+    found.retain(|(l, b)| !l.from_image || (b.x1 - b.x0) as f64 <= 9.0 * (l.bbox[2] - l.bbox[0]));
     // Under 6.5 points it is a stroke of a letter in small print.
     found.retain(|(l, b)| !l.from_image || (b.x1 - b.x0) as f32 >= 6.5 * PX_PER_PT);
     // Image readings at the same spot that disagree ("710 µm" here, "410 µm" there) cancel out.
@@ -1009,6 +1042,7 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
         }
     }
     // A label belongs to one bar.
+    let rather = |l: &[f64; 4], a: &Bar, b: &Bar| in_label_ink(&img, l, a, b).unwrap_or_else(|| rather(l, a, b));
     let spare: Vec<bool> = chosen
         .iter()
         .enumerate()
@@ -1183,6 +1217,31 @@ mod tests {
         assert!(is_frame(&page(255, tall), &b), "a frame");
         assert!(!is_frame(&page(255, 12), &b) && !is_frame(&page(255, 0), &b), "end strokes; a plain bar");
         assert!(!is_frame(&page(40, 0), &b), "a dark picture");
+    }
+
+    #[test]
+    fn a_bar_has_the_colour_of_its_letters() {
+        // White letters and a white bar on a dark ground: the dark strip between them is a "bar" too.
+        let (w, h) = (200u32, 80u32);
+        let mut rgba = vec![60u8; (w * h * 4) as usize];
+        let mut fill = |x0: u32, x1: u32, y0: u32, y1: u32| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = ((y * w + x) * 4) as usize;
+                    rgba[i..i + 4].copy_from_slice(&[255; 4]);
+                }
+            }
+        };
+        for k in 0..6 {
+            fill(42 + k * 18, 47 + k * 18, 20, 36);
+        }
+        fill(40, 160, 42, 50);
+        let img = RenderedPage { width: w, height: h, rgba, scale: PX_PER_PT };
+        let (label, strip, bar) = ([40.0, 18.0, 150.0, 37.0], Bar { x0: 90, x1: 158, y0: 38, y1: 41 }, Bar { x0: 40, x1: 159, y0: 42, y1: 49 });
+        assert_eq!(in_label_ink(&img, &label, &bar, &strip), Some(true));
+        assert_eq!(in_label_ink(&img, &label, &strip, &bar), Some(false));
+        assert_eq!(in_label_ink(&img, &[40.0, 18.0, 160.0, 51.0], &bar, &strip), Some(true));
+        assert_eq!(in_label_ink(&img, &label, &bar, &Bar { y0: 70, y1: 72, ..strip }), None);
     }
 
     #[test]
