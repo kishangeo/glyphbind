@@ -426,12 +426,7 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
                 if neck.is_none() && j - i >= 4 && l.bbox[2] - l.bbox[0] > 1.5 * (bbox[2] - bbox[0]) && (l.bbox[0] - bbox[0]).abs() < 4.0 {
                     neck = Some((bbox, l.bbox));
                 }
-                if text.ends_with('-') {
-                    text.pop();
-                } else {
-                    text.push(' ');
-                }
-                text.push_str(&l.text);
+                crate::text::join_line(&mut text, &l.text);
                 bbox = [bbox[0].min(l.bbox[0]), bbox[1].min(l.bbox[1]), bbox[2].max(l.bbox[2]), bbox[3].max(l.bbox[3])];
                 j += 1;
             }

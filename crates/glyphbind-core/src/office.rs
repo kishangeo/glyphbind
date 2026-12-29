@@ -294,16 +294,6 @@ fn is_note(text: &str) -> bool {
         || crate::figures::caption_label(text).is_some() || text.starts_with(['*', '†', '‡', '⁎', '∗']) || ["table ", "e-mail", "corresponding"].iter().any(|w| text.to_lowercase().starts_with(w))
 }
 
-/// Adds a line to a paragraph; a word broken at the line's end is joined again.
-fn add_line(text: &mut String, line: &str) {
-    if text.ends_with('-') && line.starts_with(char::is_lowercase) {
-        text.pop();
-    } else if !text.is_empty() {
-        text.push(' ');
-    }
-    text.push_str(line);
-}
-
 /// The page numbers, as (page, line): the numbers at the top or the foot of the pages that count
 /// along with them.
 fn page_numbers(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashSet<(u32, String)> {
@@ -420,7 +410,7 @@ fn blocks(glyphs: &[Glyph], body: f64, head: Option<f64>, keep: impl Fn(&TextLin
             shown.insert(*n);
             out.push(Block::Picture(*n));
         }
-        add_line(&mut cur.0, &l.text);
+        crate::text::join_line(&mut cur.0, &l.text);
         place(Some(i), &mut waiting);
     }
     if !cur.0.trim().is_empty() {
@@ -440,7 +430,7 @@ fn push_text(out: &mut Vec<Block>, text: &str, mut kind: Para) {
         let mid_sentence = text.starts_with('(') || text.chars().find(|c| c.is_alphanumeric()).is_some_and(char::is_lowercase);
         let sentences = long > 60 && text.ends_with('.') || long > 80 && text.matches(". ").count() >= 2;
         if let (true, Some(Block::Text(title, Para::Heading1))) = (mid_sentence && long < 120, out.last_mut()) {
-            return add_line(title, text);
+            return crate::text::join_line(title, text);
         }
         if mid_sentence || sentences || text.ends_with('-') || long > 250 || crate::figures::caption_label(text).is_some() {
             kind = Para::Normal;
@@ -456,7 +446,7 @@ fn add_page(all: &mut Vec<Block>, mut page: Vec<Block>) {
     if let (Some(i), Some(j)) = (open, next) {
         if let (Block::Text(text, Para::Normal), Block::Text(rest, Para::Normal)) = (&mut all[i], &page[j]) {
             if goes_on(text, rest) {
-                add_line(text, rest);
+                crate::text::join_line(text, rest);
                 page.remove(j);
             }
         }

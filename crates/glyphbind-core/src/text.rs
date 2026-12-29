@@ -1967,13 +1967,7 @@ pub fn reflow_paragraphs(doc: &Document, page: u32) -> Vec<(String, bool)> {
         let text = l.text.trim();
         match out.last_mut() {
             Some((para, _)) if !new_para => {
-                if para.ends_with('-') && text.starts_with(char::is_lowercase) && para.chars().rev().nth(1).is_some_and(char::is_alphabetic) {
-                    para.pop();
-                    para.push_str(text);
-                } else {
-                    para.push(' ');
-                    para.push_str(text);
-                }
+                join_line(para, text);
             }
             _ => out.push((text.to_string(), heading)),
         }
@@ -1981,6 +1975,21 @@ pub fn reflow_paragraphs(doc: &Document, page: u32) -> Vec<(String, bool)> {
     }
     out.retain(|(t, _)| !t.is_empty());
     out
+}
+
+/// Adds a line to the text before it. A word broken at the line's end is joined again
+/// ("ringwood-" "ite"); a hyphen of its own stays ("NWA-" "7034", "major-" "and minor-element").
+pub(crate) fn join_line(text: &mut String, line: &str) {
+    let hyphen = text.ends_with('-') && text.chars().rev().nth(1).is_some_and(char::is_alphanumeric);
+    let first = line.split(|c: char| !c.is_alphabetic()).next().unwrap_or_default();
+    if hyphen && line.starts_with(char::is_alphanumeric) && !["and", "or", "to"].contains(&first) {
+        if line.starts_with(char::is_lowercase) && text.trim_end_matches('-').ends_with(char::is_lowercase) {
+            text.pop();
+        }
+    } else if !text.is_empty() && !text.ends_with(' ') {
+        text.push(' ');
+    }
+    text.push_str(line);
 }
 
 /// Lines in reading order: on multi-column pages, each column top to bottom,
@@ -2126,8 +2135,13 @@ pub fn reading_glyph_lines(glyphs: &[Glyph]) -> Vec<Vec<&Glyph>> {
 
 /// Glyphs grouped into lines in reading order (see [`reading_lines`]).
 fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
-    let lines = bucket_lines(refs, f);
-    let (lo, hi) = refs.iter().map(|g| f.span(g)).fold((f64::MAX, f64::MIN), |a, s| (a.0.min(s.0), a.1.max(s.1)));
+    in_columns(bucket_lines(refs, f), f, false)
+}
+
+/// `lines` column after column. `part` is two of the three columns of a page.
+fn in_columns<'g>(lines: Vec<Vec<&'g Glyph>>, f: &Frame, part: bool) -> Vec<Vec<&'g Glyph>> {
+    let span_of = |lines: &[Vec<&Glyph>]| lines.iter().flatten().map(|g| f.span(g)).fold((f64::MAX, f64::MIN), |a, s| (a.0.min(s.0), a.1.max(s.1)));
+    let (lo, hi) = span_of(&lines);
     let width = hi - lo;
 
     // Gutter: the position in the middle of the page crossed by the fewest lines.
@@ -2138,6 +2152,15 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
         let (a, b) = (f.span(w[0]), f.span(w[1]));
         a.1 <= x && x <= b.0 && b.0 - a.1 < w[1].size * 0.8 // a normal word gap still joins the line
     });
+    // Running text on both sides of `x`, not the cells of a table.
+    let prose = |x: f64| {
+        let long = |right: bool| lines.iter().filter(|l| !crosses(x, l)).filter(|l| {
+            let half: Vec<&&Glyph> = l.iter().filter(|g| (f.span(g).0 >= x) == right).collect();
+            let whole = half.windows(2).all(|w| f.span(w[1]).0 - f.span(w[0]).1 < w[1].size * 1.2);
+            whole && half.first().zip(half.last()).is_some_and(|(a, b)| f.span(b).1 - f.span(a).0 > width * 0.35)
+        }).count();
+        long(false) >= 6 && long(true) >= 6
+    };
     // The fewest crossings, and the most column-width splits.
     let mut best: Option<(usize, f64)> = None;
     let mut best_split: Option<(usize, f64)> = None;
@@ -2202,10 +2225,24 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
     let gutter = best
         .filter(|(n, x)| n * 4 < lines.len() && sides(*x))
         .map(|(_, x)| x)
-        .or_else(|| best_split.filter(|(s, x)| *s >= 6 && sides(*x)).map(|(_, x)| x));
+        .or_else(|| best_split.filter(|(s, x)| *s >= 6 && sides(*x)).map(|(_, x)| x))
+        .filter(|x| !part || prose(*x));
     let Some(gx) = gutter else {
-        return lines;
+        if part {
+            return lines;
+        }
+        return short_columns(&lines, f, width, 0, &|_| true).or_else(|| side_column(&lines, f, lo, width)).unwrap_or(lines);
     };
+    // (A gap inside a table over the page: the text under it has a gutter of its own. Unless more
+    // lines of a caption beside a figure stand at this one.)
+    let words = |half: &[&Glyph]| half.len() > 12 && one_run(half, f) && half.iter().filter(|g| g.text.chars().all(char::is_alphabetic)).count() * 10 > half.len() * 7;
+    let captions = || lines.iter().filter(|l| !crosses(gx, l)).filter(|l| {
+        let (a, b): (Vec<&Glyph>, Vec<&Glyph>) = l.iter().partition(|g| f.span(g).1 <= gx);
+        !a.is_empty() && !b.is_empty() && (words(&a) || words(&b))
+    }).count();
+    if let Some(out) = Some(()).filter(|_| !part && !prose(gx)).and_then(|_| short_columns(&lines, f, width, captions(), &|l| crosses(gx, l))) {
+        return out;
+    }
     let lines = close_columns_apart(lines, f, gx, &crosses);
 
     let mut out = Vec::new();
@@ -2219,10 +2256,17 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
     }
     let lines = if out.is_empty() { lines } else { body };
     let (mut left, mut right): (Vec<Vec<&Glyph>>, Vec<Vec<&Glyph>>) = (vec![], vec![]);
+    // Of a page of three columns, one side is two of them.
+    let (a, b) = lines.iter().filter(|l| !crosses(gx, l)).flatten().map(|g| f.span(g)).fold((f64::MIN, f64::MAX), |(a, b), s| if s.1 <= gx { (a.max(s.1), b) } else { (a, b.min(s.0)) });
+    let (wide_left, wide_right) = (!part && a - lo > 1.6 * (hi - b), !part && hi - b > 1.6 * (a - lo));
+    let flush = |out: &mut Vec<Vec<&'g Glyph>>, side: &mut Vec<Vec<&'g Glyph>>, wide: bool| {
+        let side = std::mem::take(side);
+        out.extend(if wide { in_columns(side, f, true) } else { side });
+    };
     for l in lines {
         if crosses(gx, &l) {
-            out.append(&mut left);
-            out.append(&mut right);
+            flush(&mut out, &mut left, wide_left);
+            flush(&mut out, &mut right, wide_right);
             out.push(l);
         } else {
             let (a, b): (Vec<&Glyph>, Vec<&Glyph>) = l.iter().partition(|g| f.span(g).1 <= gx);
@@ -2234,9 +2278,86 @@ fn reading_groups<'g>(refs: &[&'g Glyph], f: &Frame) -> Vec<Vec<&'g Glyph>> {
             }
         }
     }
-    out.append(&mut left);
-    out.append(&mut right);
+    flush(&mut out, &mut left, wide_left);
+    flush(&mut out, &mut right, wide_right);
     out
+}
+
+/// No space inside `l` is wider than those between words.
+fn one_run(l: &[&Glyph], f: &Frame) -> bool {
+    l.windows(2).all(|w| f.span(w[1]).0 - f.span(w[0]).1 < w[1].size * 1.2)
+}
+
+/// A few lines of text in two columns under a figure or table that fills the page: at least three
+/// lines part into two pieces of running text, the second always starting at the same place. Only
+/// those lines and the ones that go on with them are read column by column. Most of them must be
+/// `wrong` as the page is read otherwise, and more than the `other` lines of text that are right so.
+fn short_columns<'g>(lines: &[Vec<&'g Glyph>], f: &Frame, width: f64, other: usize, wrong: &dyn Fn(&[&Glyph]) -> bool) -> Option<Vec<Vec<&'g Glyph>>> {
+    let prose = |l: &[&Glyph]| {
+        let letters = l.iter().flat_map(|g| g.text.chars()).filter(|c| c.is_alphabetic()).count();
+        f.span(l[l.len() - 1]).1 - f.span(l[0]).0 > width * 0.3 && letters * 10 > l.len() * 7 && one_run(l, f)
+    };
+    let gap = |l: &[&Glyph], k: usize| f.span(l[k]).0 - f.span(l[k - 1]).1;
+    // (Left edge, start of the right half) of each line that parts so.
+    let halves: Vec<Option<(f64, f64)>> = lines.iter().map(|l| (1..l.len()).find(|k| gap(l, *k) >= l[*k].size * 0.8 && prose(&l[..*k]) && prose(&l[*k..])).map(|k| (f.span(l[0]).0, f.span(l[k]).0))).collect();
+    let near = |x: f64| halves.iter().flatten().filter(|h| (h.1 - x).abs() < 2.5).count();
+    let x = halves.iter().flatten().map(|h| h.1).max_by_key(|x| near(*x)).filter(|x| near(*x) >= 3.max(other + 1))?;
+    if lines.iter().zip(&halves).filter(|(l, h)| h.is_some_and(|h| (h.1 - x).abs() < 2.5) && wrong(l)).count() * 2 <= near(x) {
+        return None;
+    }
+    let edge = halves.iter().flatten().filter(|h| (h.1 - x).abs() < 2.5).map(|h| h.0).fold(f64::MAX, f64::min);
+    let gx = x - 2.5;
+    let part = |l: &[&'g Glyph]| -> (Vec<&'g Glyph>, Vec<&'g Glyph>) { l.iter().partition(|g| f.span(g).0 < gx) };
+    let fits = |l: &[&'g Glyph]| {
+        let (a, b) = part(l);
+        let starts = |half: &[&Glyph], x: f64| half.first().is_none_or(|g| (f.span(g).0 - x).abs() < g.size * 2.0 + 2.5 && one_run(half, f));
+        starts(&a, edge) && starts(&b, x) && a.last().is_none_or(|g| f.span(g).1 <= x - g.size * 0.5)
+    };
+    let mut inside: Vec<bool> = lines.iter().zip(&halves).map(|(l, h)| h.is_some_and(|h| (h.1 - x).abs() < 2.5) && fits(l)).collect();
+    let next = |i: usize, k: usize| (f.key(lines[i][0]).1 - f.key(lines[k][0]).1).abs() < lines[i][0].size * 1.8;
+    for i in 1..lines.len() {
+        inside[i] |= inside[i - 1] && next(i, i - 1) && fits(&lines[i]);
+    }
+    for i in (1..lines.len()).rev() {
+        inside[i - 1] |= inside[i] && next(i, i - 1) && fits(&lines[i - 1]);
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let to = i + inside[i..].iter().take_while(|x| **x).count();
+        let (left, right): (Vec<_>, Vec<_>) = lines[i..to].iter().map(|l| part(l)).unzip();
+        out.extend(left.into_iter().chain(right).filter(|l| !l.is_empty()));
+        if to < lines.len() {
+            out.push(lines[to].clone());
+        }
+        i = to + 1;
+    }
+    Some(out)
+}
+
+/// [`sidebar_apart`] for a page of one column with a narrow one beside it ("Key points", "Citation").
+/// A list of symbols and their meanings looks alike, but there every entry stands on the line of its
+/// meaning: a side column has a size of its own, or lines between those of the text.
+fn side_column<'g>(lines: &[Vec<&'g Glyph>], f: &Frame, lo: f64, width: f64) -> Option<Vec<Vec<&'g Glyph>>> {
+    let out = sidebar_apart(lines, f, lo, width)?;
+    let wide = |l: &[&Glyph]| f.span(l[l.len() - 1]).1 - f.span(l[0]).0 > width * 0.5 && one_run(l, f);
+    let text: Vec<f64> = out.iter().filter(|l| wide(l)).map(|l| f.span(l[0]).0).collect();
+    let edge = text.iter().copied().max_by_key(|x| text.iter().filter(|o| (*o - x).abs() < 2.0).count())?;
+    // The side's lines, joined to one of the text before; and those between two of them.
+    let mut sizes = (0, 0);
+    let mut between = 0;
+    for (i, l) in lines.iter().enumerate() {
+        let k = l.iter().position(|g| (f.span(g).0 - edge).abs() < 2.0);
+        match k {
+            Some(k) if k > 0 && wide(&l[k..]) => {
+                sizes.0 += 1;
+                sizes.1 += usize::from((l[0].size - l[k].size).abs() > 0.4);
+            }
+            None if f.span(l[l.len() - 1]).1 < edge && i > 0 => between += usize::from([i - 1, i + 1].iter().all(|n| lines.get(*n).is_some_and(|o| f.span(o[o.len() - 1]).1 > edge + width * 0.4))),
+            _ => {}
+        }
+    }
+    (text.len() >= 8 && sizes.0 >= 3 && (between >= 2 || sizes.1 * 3 > sizes.0 * 2)).then_some(out)
 }
 
 /// The columns of a scan may stand so close that the gap between them looks like a word's: such a
@@ -2896,6 +3017,66 @@ mod tests {
             assert_eq!(crate::inspect::search_text(&d, q, 5).len(), 1, "{q}");
             assert_eq!(find_on_page(&g, q).len(), 1, "{q}");
         }
+    }
+
+    #[test]
+    fn two_columns_under_a_wide_table_are_read_one_after_another() {
+        let line = "the olivine grains in this vein are small here and in";
+        let mut c = String::from("BT /F1 10 Tf 0 0 0 rg ");
+        // Fourteen rows of a table over the whole page, then four lines in two columns.
+        for row in 0..14 {
+            for col in 0..9 {
+                c += &format!("1 0 0 1 {} {} Tm (12.34 wt) Tj ", 40 + col * 55, 740 - row * 12);
+            }
+        }
+        for row in 0..4 {
+            for (x, side) in [(40, "left"), (288, "right")] {
+                c += &format!("1 0 0 1 {x} {} Tm ({side} {line}) Tj ", 540 - row * 12);
+            }
+        }
+        let doc = page(&(c + "ET"), dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+        let text: Vec<String> = reading_lines(&page_glyphs(&doc, 1).unwrap()).into_iter().map(|l| l.text).collect();
+        assert_eq!(text.len(), 14 + 8, "{text:?}");
+        assert!(text[14..18].iter().all(|l| l.starts_with("left") && !l.contains("right")) && text[18..].iter().all(|l| l.starts_with("right")), "{text:?}");
+    }
+
+    #[test]
+    fn lines_are_joined_at_hyphens() {
+        let join = |a: &str, b: &str| {
+            let mut t = a.to_string();
+            join_line(&mut t, b);
+            t
+        };
+        assert_eq!(join("the ringwood-", "ite grains"), "the ringwoodite grains");
+        assert_eq!(join("analyzed major-", "and minor-element"), "analyzed major- and minor-element");
+        assert_eq!(join("in NWA-", "7034"), "in NWA-7034");
+        assert_eq!(join("the Fe-", "Ni metal"), "the Fe-Ni metal");
+        assert_eq!(join("synthetic E-", "chondrites"), "synthetic E-chondrites");
+        assert_eq!(join("not measured -", "see text"), "not measured - see text");
+        assert_eq!(join("the vein", "is thin"), "the vein is thin");
+        assert_eq!(join("", "The vein"), "The vein");
+    }
+
+    #[test]
+    fn three_columns_are_read_one_after_another() {
+        // The words of the last two columns start `step` apart: cells of a table when it is wide.
+        let read = |step: f64| {
+            let mut c = String::from("BT /F1 10 Tf 0 0 0 rg ");
+            for row in 0..12 {
+                for (col, name) in ["one", "two", "six"].iter().enumerate() {
+                    for (k, word) in ["alpha", "bravo", "delta"].iter().enumerate() {
+                        let x = 20.0 + col as f64 * 190.0 + k as f64 * if col == 0 { 45.0 } else { step };
+                        c += &format!("1 0 0 1 {x} {} Tm ({word}{name}) Tj ", 700 - row * 12);
+                    }
+                }
+            }
+            let doc = page(&(c + "ET"), dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
+            reading_lines(&page_glyphs(&doc, 1).unwrap()).into_iter().map(|l| l.text).collect::<Vec<_>>()
+        };
+        let text = read(45.0);
+        assert_eq!(text.len(), 36, "{text:?}");
+        assert!(text[..12].iter().all(|l| l.contains("one") && !l.contains("two")) && text[12..24].iter().all(|l| l.contains("two") && !l.contains("six")), "{text:?}");
+        assert_eq!(read(60.0).len(), 24, "a table beside a column stays in rows");
     }
 
     #[test]

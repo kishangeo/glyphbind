@@ -27,7 +27,7 @@ jobs:
             Write-Error "Add the secrets MSIX_IDENTITY_NAME, MSIX_PUBLISHER and MSIX_PUBLISHER_DISPLAY (Partner Center → your app → Product identity) first."
             exit 1
           }
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ env.TARGET }}
@@ -56,7 +56,7 @@ jobs:
           & $appcert reset
           & $appcert test -appxpackagepath $msix -reportoutputpath "$PWD\dist\wack-report.xml"
           Write-Host "Report: dist\wack-report.xml"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: store-${{ matrix.arch }}
           path: |
@@ -68,7 +68,7 @@ jobs:
     needs: msix
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: store-*
           merge-multiple: true
@@ -85,7 +85,7 @@ jobs:
           Compress-Archive dist/Glyphbind.msixbundle dist/Glyphbind.zip -Force
           Move-Item dist/Glyphbind.zip dist/Glyphbind.msixupload -Force
           Get-ChildItem dist | Format-Table Name, Length
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Glyphbind-msixupload
           path: |

@@ -325,7 +325,7 @@ pub fn check_manuscript(doc: &Document) -> Vec<RefIssue> {
     // Figures and tables. A number may have a chapter's: (15, 6) is "Figure 15.6", (3, 0) "Figure 3".
     type Number = (u32, u32);
     let re = |r: &str| regex::Regex::new(r).unwrap();
-    let mention = re(r"(?i)\b(fig(?:ure)?|table)(s?)\.?\s*(\d{1,3})(?:\.(\d{1,2})\b)?");
+    let mention = re(r"(?i)\b(fig(?:ure)?|table)(s?)\.?\s*(\d{1,3})(?:\.(\d{1,2})(?:\b|[a-z]\b))?");
     let first = re(r"^\D*(\d{1,3})(?:[.–-](\d{1,2})\b)?");
     let lettered = re(r"(?i)^(?:supp|ext|app)|^\D*\b(?:[A-Z]{1,2}-?|[A-Z]\.)\d");
     let number = |label: &str| -> Option<Number> { first.captures(label).filter(|_| !lettered.is_match(label)).and_then(|c| Some((c[1].parse().ok()?, c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(0)))) };
@@ -334,6 +334,7 @@ pub fn check_manuscript(doc: &Document) -> Vec<RefIssue> {
     let theirs = re(r"(?i)(?:\b(?:their|his|her|supplementary|mentary|suppl?\.|supporting|extended data|appendix)|\b(?:1[89]|20)\d\d[a-z]?\)?[,:]?(?: see| their| in)?|\bet al\.[,:]?)\s*$");
     let of_others = re(r"^(?:\s*(?:,|and|–|-)\s*\d{1,3}\b)*[a-zA-Z]?[a-z,()\s–-]{0,8}\b(?:of|in|from|by)\s+(?:the\s+)?(?:\p{Lu}\. ?){0,3}(?:(?i:refs?\b|reference|suppl|support|append|electronic|online)|\[|\p{Lu}[\p{L}’'-]+(?:,? et al|,? and \p{Lu}|,? & \p{Lu}|,? \(?(?:1[89]|20)\d\d))");
     let therein = re(r"^[a-z,()\s–-]{0,8}\b(?:therein|(?:in|of) (?:that|their|his|her) )");
+    let goes_on = re(r"(?i)^[.:]?\s*[(\[]?cont(?:inued|['’]?d|\.)");
     let shown = |k: &str, (a, b): Number| if b == 0 { format!("{k} {a}") } else { format!("{k} {a}.{b}") };
     // Lines run on: "(Fig." and "3)" on the next one.
     let mut flow = String::new();
@@ -378,6 +379,10 @@ pub fn check_manuscript(doc: &Document) -> Vec<RefIssue> {
             // ("Fig. 3.5 GPa" is no chapter.)
             let num = if num.1 > 0 && !captioned(&num) && captioned(&(a, 0)) { (a, 0) } else { num };
             let mut rest = near(all.end(), 90);
+            // ("Table 3. (continued)" at the top of its next page, "Table 2018" where two columns met.)
+            if goes_on.is_match(rest) || rest.starts_with(|c: char| c.is_ascii_digit()) {
+                continue;
+            }
             let other = theirs.is_match(near(all.start(), -30)) || of_others.is_match(rest) || therein.is_match(rest);
             // (A caption's own label: "Fig. 3. Raman spectra".)
             if caption && start.is_match(near(all.start(), 40)) && captions.iter().any(|c| *c == (num, page)) && flow[..all.start()].ends_with(' ') && places.iter().any(|p| p.0 == all.start()) {
@@ -511,7 +516,7 @@ pub fn check_manuscript(doc: &Document) -> Vec<RefIssue> {
         // Groups of iron meteorites: IIAB, IVA.
         let iron = re(r"^(?:I{1,3}|IV)[A-G]{1,2}$").is_match(&a);
         // Formulas of one-letter elements (KCN, HCN) and systems of oxides (CMAS, NCFASH); ENE.
-        let formula = a.chars().all(|c| "NSEW".contains(c)) || a.len() >= 4 && a.chars().all(|c| "KNCFMASHOT".contains(c)) || a.len() <= 4 && a.chars().all(|c| "BCFHIKNOPSUVWY".contains(c));
+        let formula = a.chars().all(|c| "NSEW-".contains(c)) || a.len() >= 4 && a.chars().all(|c| "KNCFMASHOT".contains(c)) || a.len() <= 4 && a.chars().all(|c| "BCFHIKNOPSUVWY".contains(c));
         if count < 2 || roman || iron || formula || a.split('-').all(|p| p.len() < 3 || KNOWN.contains(&p) || a.contains('-') && explained(p)) || KNOWN.contains(&a.as_str()) || named.contains(&a) || explained(&a) {
             continue;
         }
@@ -989,6 +994,9 @@ mod tests {
             "Figure 3. The rim.",
             "Table 1. Compositions.",
             "Table 2. Raman bands.",
+            "Table 1. (continued)",
+            "The profile runs NNW-SSE and again NNW-SSE; Fig. 3.5b of the third chapter and the list in Table 2018 stay unread.",
+            "Figure 3.5. The profile.",
         ];
         crate::stamp::add_text_block(&mut doc, 1, 0.05, 0.05, &lines.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &crate::stamp::TextStyle { size: 8.0, ..Default::default() }, 20.0).unwrap();
         let found: Vec<String> = check_manuscript(&doc).into_iter().map(|i| format!("{}: {}", i.what, i.problem)).collect();

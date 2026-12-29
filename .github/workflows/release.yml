@@ -28,7 +28,7 @@ jobs:
       TARGET: ${{ matrix.arch == 'x64' && 'x86_64-pc-windows-msvc' || 'aarch64-pc-windows-msvc' }}
       PFX: ${{ secrets.WINDOWS_PFX_BASE64 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Keep the build machine's folders out of the programs (file paths in panic messages):
       # the source folder becomes /src and Cargo's downloaded crates /cargo.
       - name: Hide build paths
@@ -107,7 +107,7 @@ jobs:
           if ($env:IDN) { $a.IdentityName = $env:IDN; $a.Publisher = $env:PUB; $a.PublisherDisplayName = $env:PUBD }
           elseif ($env:PFX) { $a.Pfx = "$env:RUNNER_TEMP/sign.pfx"; $a.PfxPassword = "${{ secrets.WINDOWS_PFX_PASSWORD }}" }
           ./packaging/msix/build-msix.ps1 @a
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-${{ matrix.arch }}
           path: |
@@ -126,8 +126,8 @@ jobs:
           - { arch: arm64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           name: windows-${{ matrix.arch }}
           path: dist
@@ -155,7 +155,7 @@ jobs:
     needs: windows
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: windows-*
           merge-multiple: true
@@ -169,7 +169,7 @@ jobs:
           & $makeappx bundle /o /d bundle /bv $v /p "dist/Glyphbind-$v.msixbundle"
           Compress-Archive "dist/Glyphbind-$v.msixbundle" "dist/Glyphbind-$v.zip" -Force
           Move-Item "dist/Glyphbind-$v.zip" "dist/Glyphbind-$v.msixupload" -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: msix-bundle
           path: |
@@ -181,7 +181,7 @@ jobs:
     env:
       P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Keep the build machine's folders out of the programs (file paths in panic messages):
       # the source folder becomes /src and Cargo's downloaded crates /cargo.
       - name: Hide build paths
@@ -215,7 +215,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: sh packaging/macos/build-macos.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: macos
           path: dist/*.dmg*
@@ -227,7 +227,7 @@ jobs:
         os: [ubuntu-22.04, ubuntu-22.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Keep the build machine's folders out of the programs (file paths in panic messages):
       # the source folder becomes /src and Cargo's downloaded crates /cargo.
       - name: Hide build paths
@@ -254,7 +254,7 @@ jobs:
           chmod +x appimagetool
       - name: Packages
         run: APPIMAGETOOL=$PWD/appimagetool sh packaging/linux/build-linux.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.os }}
           path: |
@@ -283,8 +283,8 @@ jobs:
     needs: [windows, windows-installed, msix-bundle, macos, linux, android, android-starts, desktop-checks]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
         with:
           path: built
           merge-multiple: true

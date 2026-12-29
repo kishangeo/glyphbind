@@ -19,7 +19,7 @@ jobs:
   ipa:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
@@ -28,7 +28,7 @@ jobs:
           key: ios-device
       - name: Build for iPhone and iPad
         run: bash packaging/ios/build.sh device
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ios
           path: dist/Glyphbind-ios-unsigned.ipa
@@ -37,7 +37,7 @@ jobs:
   tests:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios-sim
@@ -62,7 +62,7 @@ jobs:
   screens:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios-sim
@@ -83,7 +83,7 @@ jobs:
             bash packaging/ios/screens.sh "$device" "$s" "shots/$on" $pdf || status=1
           done
           exit $status
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: ios-screens

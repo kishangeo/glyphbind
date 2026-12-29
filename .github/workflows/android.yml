@@ -40,7 +40,7 @@ jobs:
     env:
       KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
@@ -79,7 +79,7 @@ jobs:
           sh crates/glyphbind-android/java/build.sh target/release/apk/Glyphbind.apk "$CARGO_APK_RELEASE_KEYSTORE" "$CARGO_APK_RELEASE_KEYSTORE_PASSWORD" "$@"
           mkdir -p dist
           cp target/release/apk/Glyphbind.apk "dist/Glyphbind-${{ inputs.name || 'android' }}.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ inputs.name || 'android' }}
           path: dist/*.apk

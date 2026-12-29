@@ -1470,12 +1470,7 @@ pub fn review_notes(doc: &Document) -> Vec<NoteItem> {
                 // Join lines, mending words hyphenated at a line break.
                 let mut q = String::new();
                 for p in parts {
-                    if q.ends_with('-') && p.chars().next().is_some_and(|c| c.is_lowercase()) {
-                        q.pop();
-                    } else if !q.is_empty() {
-                        q.push(' ');
-                    }
-                    q.push_str(&p);
+                    crate::text::join_line(&mut q, &p);
                 }
                 q
             } else {
