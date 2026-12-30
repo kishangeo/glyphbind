@@ -13,6 +13,12 @@ Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `-
 - Scale bars: a thin gray bar between two strokes in the data strip of a micrograph is found.
 - Tablets: every tool panel is as narrow as it can be (Comment, Fill & Sign and Export took up to two fifths of the screen), and a wide one no longer leaves the next one wide, also on computers.
 - Turning a tablet, resizing the window or opening a panel keeps the line at the top of the page; before, the page moved half a screen each time.
+- Text of American Mineralogist and the GSA's journals: "flows", "significant" and "first" come out whole, not as "fl ows" and "signifi cant". They are now found by Find, read right in Word and the other exports, and blacked out by Redact; before, in some papers more than half of such words were missed there.
+- PDF/A: the files of many journals (Elsevier's among them) did not pass the check after converting, because of an empty form, an empty list of attachments, old LZW compression or a print profile. They do now. Only a file with a font that is missing from it and from your computer still fails, and the report names it.
+- Turn sideways pages: a scanned paper with "Downloaded from ..." printed up its margin was turned on its side. That line no longer counts.
+- Making a file smaller, and cleaning a scan: micrographs with a colour profile of their own came out darker. They keep the profile and look the same.
+- Remove pictures, and flatten layers: a drawing or a layer that had the same internal name as a picture or a hidden layer on another page was removed too.
+- File name from the title: ": " and "/" become a dash ("H5/6" was "H5 6"), a long title does not end in "for the", and the titles of manuscripts with line numbers, of scans, and with raised digits (226Ra) are read right.
 
 ## 0.7.0 - 2026-12-30
 - iPhone and iPad: a first test version (`Glyphbind-ios-unsigned.ipa`), with the pages, comments, measuring, editing, signing and text recognition of the Android app. Files open from and go back to Files and iCloud Drive; Share, Print, reading aloud and a hardware keyboard work the system's way. It is not in the App Store and not signed by Apple, so it must be signed with your own Apple account before an iPhone or iPad runs it. It has been tested in Apple's simulator, not yet on a real device.

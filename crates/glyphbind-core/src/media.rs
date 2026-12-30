@@ -430,6 +430,16 @@ fn color_info(doc: &Document, s: &Stream) -> Option<(usize, Option<Vec<u8>>)> {
     }
 }
 
+/// Gives `dict`, an image made anew from the pixels of `s`, its colour space: the profile it had,
+/// if the pixels are still its samples (micrographs with a "Dot Gain 20%" profile come out darker
+/// without it).
+fn set_space(doc: &Document, s: &Stream, dict: &mut Dictionary, ch: u8) {
+    let jpx = stream_filters(s).last().is_some_and(|f| f == b"JPXDecode");
+    if jpx || !matches!(color_info(doc, s), Some((n, None)) if n == ch as usize) {
+        dict.set("ColorSpace", Object::Name(if ch == 1 { b"DeviceGray".to_vec() } else { b"DeviceRGB".to_vec() }));
+    }
+}
+
 /// The decode parameters of a stream's last filter.
 fn last_parms<'a>(doc: &'a Document, s: &'a Stream) -> Option<&'a Dictionary> {
     match s.dict.get(b"DecodeParms").ok().map(|o| deref(doc, o)) {
@@ -940,7 +950,7 @@ pub fn downsample_images(doc: &mut Document, max_dpi: f64, quality: u8) -> Resul
         dict.set("Height", Object::Integer(nh as i64));
         dict.set("BitsPerComponent", Object::Integer(8));
         if !ink {
-            dict.set("ColorSpace", Object::Name(if ch == 1 { b"DeviceGray".to_vec() } else { b"DeviceRGB".to_vec() }));
+            set_space(doc, s, &mut dict, ch);
         }
         let new_stream = if was_jpeg {
             let mut out = Vec::new();
@@ -1224,7 +1234,7 @@ pub fn clean_scan(doc: &mut Document, page: u32, whiten_above: u8, despeckle: bo
         dict.remove(b"DecodeParms");
         dict.remove(b"Decode");
         dict.set("BitsPerComponent", Object::Integer(8));
-        dict.set("ColorSpace", Object::Name(if ch == 1 { b"DeviceGray".to_vec() } else { b"DeviceRGB".to_vec() }));
+        set_space(doc, s, &mut dict, ch as u8);
         let new_stream = if was_jpeg {
             let mut out = Vec::new();
             let color = if ch == 1 { image::ExtendedColorType::L8 } else { image::ExtendedColorType::Rgb8 };
@@ -1425,6 +1435,24 @@ mod tests {
         crate::render::RenderSnapshot::from_document(&doc).unwrap().render_page(1, 1.0).unwrap();
         // Already-small images are left alone.
         assert_eq!(downsample_images(&mut doc, 150.0, 75).unwrap().images, 0);
+    }
+
+    /// A micrograph with a profile of its own keeps it, or its grays would look different.
+    #[test]
+    fn colour_profiles_stay() {
+        let mut jpeg = Vec::new();
+        let px: Vec<u8> = (0..600u32 * 600).map(|i| (i % 600 * 255 / 600) as u8).collect();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95).encode(&px, 600, 600, image::ExtendedColorType::L8).unwrap();
+        let mut doc = crate::pages::blank_document(300.0, 300.0);
+        add_image(&mut doc, 1, (0.0, 0.0), (0.24, 0.24), &jpeg).unwrap();
+        let id = page_images(&doc, 1).unwrap()[0].id.unwrap();
+        let profile = doc.add_object(Stream::new(lopdf::dictionary! { "N" => 1 }, vec![0; 200]));
+        let own = Object::Array(vec!["ICCBased".into(), profile.into()]);
+        doc.get_object_mut(id).unwrap().as_stream_mut().unwrap().dict.set("ColorSpace", own.clone());
+        assert_eq!(downsample_images(&mut doc, 150.0, 75).unwrap().images, 1);
+        assert_eq!(clean_scan(&mut doc, 1, 200, false).unwrap(), 1);
+        let d = &doc.get_object(id).unwrap().as_stream().unwrap().dict;
+        assert_eq!((d.get(b"ColorSpace").unwrap(), d.get(b"Width").unwrap()), (&own, &Object::Integer(150)));
     }
 
     fn png_rgba(w: u32, h: u32) -> Vec<u8> {

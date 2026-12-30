@@ -45,6 +45,44 @@ pub fn unembedded_fonts(doc: &Document) -> Vec<String> {
     out
 }
 
+/// An annotation that must have an appearance and has none. (Links, pop-ups and those of no size,
+/// such as an invisible signature, need none.)
+fn lacks_appearance(d: &Dictionary) -> bool {
+    let no_size = d.get(b"Rect").and_then(Object::as_array).is_ok_and(|r| r.len() == 4 && r[0].as_float().ok() == r[2].as_float().ok() && r[1].as_float().ok() == r[3].as_float().ok());
+    d.has(b"Rect") && !d.has(b"AP") && !no_size && !matches!(d.get(b"Subtype").and_then(Object::as_name), Ok(b"Popup" | b"Link"))
+}
+
+fn is_lzw(s: &Stream) -> bool {
+    match s.dict.get(b"Filter") {
+        Ok(Object::Name(x)) => x == b"LZWDecode",
+        Ok(Object::Array(a)) => a.iter().any(|v| v.as_name().ok() == Some(b"LZWDecode")),
+        _ => false,
+    }
+}
+
+/// Takes LZW off a stream: what lies under it ("LZWDecode DCTDecode", a JPEG) stays, all else becomes Flate.
+fn drop_lzw(s: &mut Stream) -> bool {
+    let list = |k: &[u8]| match s.dict.get(k) {
+        Ok(Object::Array(a)) => a.clone(),
+        Ok(o) => vec![o.clone()],
+        Err(_) => vec![],
+    };
+    let (filters, parms) = (list(b"Filter"), list(b"DecodeParms"));
+    let Some(n) = filters.iter().rposition(|f| f.as_name().ok() == Some(b"LZWDecode")) else { return false };
+    let outer = lopdf::dictionary! { "Filter" => filters[..=n].to_vec(), "DecodeParms" => parms.iter().take(n + 1).cloned().collect::<Vec<_>>() };
+    let Ok(data) = Stream::new(outer, s.content.clone()).decompressed_content() else { return false };
+    s.set_plain_content(data);
+    if n + 1 == filters.len() {
+        let _ = s.compress();
+    } else {
+        s.dict.set("Filter", filters[n + 1..].to_vec());
+        if parms.len() > n + 1 {
+            s.dict.set("DecodeParms", parms[n + 1..].to_vec());
+        }
+    }
+    true
+}
+
 /// Checks a file against the main PDF/A-2b rules (ISO 19005-2, level b) without changing
 /// it. Returns the problems found; empty means it passes these checks.
 /// ponytail: the rules a converter can break most often, not all 140-odd of veraPDF's;
@@ -94,13 +132,7 @@ pub fn check_pdfa(doc: &Document) -> Vec<String> {
         let d = match o {
             Object::Dictionary(d) => d,
             Object::Stream(s) => {
-                let f = s.dict.get(b"Filter").ok();
-                let has = |n: &[u8]| match f {
-                    Some(Object::Name(x)) => x == n,
-                    Some(Object::Array(a)) => a.iter().any(|v| v.as_name().ok() == Some(n)),
-                    _ => false,
-                };
-                lzw |= has(b"LZWDecode");
+                lzw |= is_lzw(s);
                 external |= s.dict.has(b"F") && !s.dict.has(b"Type");
                 &s.dict
             }
@@ -112,7 +144,7 @@ pub fn check_pdfa(doc: &Document) -> Vec<String> {
         if d.get(b"Type").ok().and_then(|t| t.as_name().ok()) == Some(b"Annot".as_slice()) || d.has(b"Subtype") && d.has(b"Rect") {
             let sub = d.get(b"Subtype").ok().and_then(|s| s.as_name().ok()).unwrap_or(b"");
             if sub != b"Popup" && sub != b"Link" && !sub.is_empty() && d.has(b"Rect") {
-                if !d.has(b"AP") {
+                if lacks_appearance(d) {
                     no_ap += 1;
                 }
                 if d.get(b"F").ok().and_then(|f| f.as_i64().ok()).unwrap_or(0) & 4 == 0 {
@@ -136,7 +168,7 @@ pub fn check_pdfa(doc: &Document) -> Vec<String> {
     if no_print > 0 {
         p.push(format!("{no_print} annotation(s) not set to print (6.3.2)"));
     }
-    if cat.get(b"Names").ok().and_then(|n| deref(doc, n).as_dict().ok()).is_some_and(|n| n.has(b"EmbeddedFiles")) {
+    if !crate::outline::list_attachments(doc).is_empty() {
         p.push("Embedded files: PDF/A-2 allows only PDF/A attachments; check each one (6.8)".into());
     }
     if cat.get(b"AcroForm").ok().and_then(|a| deref(doc, a).as_dict().ok()).is_some_and(|a| a.get(b"NeedAppearances").ok().and_then(|v| v.as_bool().ok()) == Some(true)) {
@@ -181,7 +213,7 @@ pub fn convert_to_pdfa2b(doc: &mut Document) -> Result<PdfaReport> {
             d.set("F", Object::Integer(nf));
             flagged += 1;
         }
-        if !d.has(b"AP") && !matches!(sub.as_slice(), b"Popup" | b"Link") && d.get(b"Rect").is_ok() {
+        if lacks_appearance(d) {
             no_ap += 1;
         }
     }
@@ -197,9 +229,15 @@ pub fn convert_to_pdfa2b(doc: &mut Document) -> Result<PdfaReport> {
         }
     }
 
-    // 3. Output intent with an embedded sRGB profile.
-    let has_intent = doc.catalog()?.has(b"OutputIntents");
-    if !has_intent {
+    // 3. Output intent with an embedded sRGB profile, or with the one a print file has already
+    // (all intents of a file must share one profile).
+    let mut intents = doc.catalog()?.get(b"OutputIntents").ok().and_then(|o| deref(doc, o).as_array().ok()).cloned().unwrap_or_default();
+    let profiles: Vec<(bool, Object)> = intents.iter().filter_map(|i| deref(doc, i).as_dict().ok()).filter_map(|d| Some((d.get(b"S").and_then(Object::as_name).ok() == Some(b"GTS_PDFA1".as_slice()), d.get(b"DestOutputProfile").ok()?.clone()))).collect();
+    if let (Some((_, profile)), false) = (profiles.first(), profiles.iter().any(|p| p.0)) {
+        intents.push(Object::Dictionary(lopdf::dictionary! { "Type" => "OutputIntent", "S" => "GTS_PDFA1", "OutputConditionIdentifier" => Object::string_literal("Custom"), "Info" => Object::string_literal("The print profile of this file"), "DestOutputProfile" => profile.clone() }));
+        doc.catalog_mut()?.set("OutputIntents", Object::Array(intents));
+        r.fixed.push("Added a PDF/A output intent with the file's own colour profile".into());
+    } else if profiles.is_empty() {
         let icc = moxcms::ColorProfile::new_srgb().encode().map_err(|e| GlyphbindError::InvalidArgument(format!("ICC profile: {e:?}")))?;
         let mut st = Stream::new(Dictionary::from_iter(vec![("N", Object::Integer(3))]), icc);
         let _ = st.compress();
@@ -255,7 +293,13 @@ pub fn convert_to_pdfa2b(doc: &mut Document) -> Result<PdfaReport> {
     }
     doc.version = "1.7".into();
 
-    // 6. What cannot be fixed here.
+    // 6. LZW compression becomes Flate.
+    let lzw = doc.objects.values_mut().filter_map(|o| o.as_stream_mut().ok()).filter(|s| is_lzw(s)).map(drop_lzw).filter(|done| *done).count();
+    if lzw > 0 {
+        r.fixed.push(format!("Compressed {lzw} LZW stream(s) anew"));
+    }
+
+    // 7. Fonts, and what cannot be fixed here.
     let embed = crate::fonts::embed_missing_fonts(doc);
     if !embed.embedded.is_empty() {
         r.fixed.push(format!("Embedded installed fonts: {}", embed.embedded.join(", ")));
@@ -485,6 +529,32 @@ mod tests {
         let doc = Document::load_mem(&bytes).unwrap();
         let after = check_pdfa(&doc);
         assert!(after.iter().all(|p| !p.contains("XMP") && !p.contains("output intent")), "{after:?}");
+    }
+
+    /// Elsevier's papers: a form without a field that names Helvetica and ZapfDingbats, an empty
+    /// list of attachments, and a stream in LZW.
+    #[test]
+    fn pdfa_of_a_journal_paper_passes() {
+        let mut doc = crate::pages::blank_document(200.0, 200.0);
+        let font = doc.add_object(lopdf::dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "ZapfDingbats" });
+        let form = lopdf::dictionary! { "Fields" => Vec::<Object>::new(), "DR" => lopdf::dictionary! { "Font" => lopdf::dictionary! { "ZaDb" => font } } };
+        // "-----A---B", the example of the PDF standard.
+        let lzw = doc.add_object(Stream::new(lopdf::dictionary! { "Filter" => "LZWDecode" }, vec![0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01]));
+        let cat = doc.catalog_mut().unwrap();
+        cat.set("AcroForm", form);
+        cat.set("Names", lopdf::dictionary! { "EmbeddedFiles" => lopdf::dictionary! {} });
+        cat.set("PieceInfo", lzw);
+        // A print file's own output intent.
+        cat.set("OutputIntents", vec![lopdf::dictionary! { "Type" => "OutputIntent", "S" => "GTS_PDFX", "DestOutputProfile" => lzw }.into()]);
+        // An invisible signature field.
+        doc.add_object(lopdf::dictionary! { "Type" => "Annot", "Subtype" => "Widget", "Rect" => vec![Object::Integer(-10); 4] });
+        let r = convert_to_pdfa2b(&mut doc).unwrap();
+        assert_eq!((r.problems, check_pdfa(&doc)), (vec![], vec![]));
+        let s = doc.get_object(lzw).unwrap().as_stream().unwrap();
+        assert_eq!(s.decompressed_content().unwrap(), b"-----A---B");
+        // A JPEG under LZW stays a JPEG.
+        let mut jpeg = Stream::new(lopdf::dictionary! { "Filter" => vec!["LZWDecode".into(), "DCTDecode".into()] }, vec![0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01]);
+        assert!(drop_lzw(&mut jpeg) && !is_lzw(&jpeg) && jpeg.content == b"-----A---B" && jpeg.dict.get(b"Filter").unwrap().as_array().unwrap().len() == 1);
     }
 
     #[test]
