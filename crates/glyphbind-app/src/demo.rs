@@ -13,8 +13,9 @@
 //! `click`, `down`, `up`, `scroll DY N`, `type TEXT`, `key Enter`, `rec`, `cut`, `end`.
 //! `shot NAME` (iPhone, iPad): waits until the test script (packaging/ios/screens.sh) has taken a
 //! picture of the whole screen, with the system's keyboard and pickers.
-//! `keyboard`: waits until the on-screen keyboard is there, and says how long it took. The test
-//! script fails when it has not come after 90 seconds.
+//! `keyboard X Y`: waits until the on-screen keyboard is there, and says how long it took. Every 15
+//! seconds without it the field at X Y is tapped again, as a person would (a simulator's keyboard
+//! service sometimes stops while it opens). The test script fails when it has not come after 90.
 //! The mouse and keyboard of the computer are left out meanwhile.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
@@ -201,8 +202,8 @@ struct Film {
     saved: u32,
     /// Waiting for the picture to be taken.
     shot: bool,
-    /// Since when the on-screen keyboard is waited for.
-    keyboard: Option<std::time::Instant>,
+    /// Since when the on-screen keyboard is waited for, and how often the field was tapped again.
+    keyboard: Option<(std::time::Instant, u64)>,
     /// Frames since the last click (drawn as a ring).
     clicked: u32,
 }
@@ -217,7 +218,7 @@ enum Step {
     Key(egui::Key),
     On(bool),
     Shot(String),
-    Keyboard,
+    Keyboard(egui::Pos2),
     End,
 }
 
@@ -250,7 +251,7 @@ fn script() -> Film {
             "rec" => f.steps.push_back(Step::On(true)),
             "cut" => f.steps.push_back(Step::On(false)),
             "shot" => f.steps.push_back(Step::Shot(rest.into())),
-            "keyboard" => f.steps.push_back(Step::Keyboard),
+            "keyboard" => f.steps.push_back(Step::Keyboard(egui::pos2(num(0, at.x), num(1, at.y)))),
             "end" => f.steps.push_back(Step::End),
             _ => eprintln!("demo: unknown step {line}"),
         }
@@ -295,8 +296,9 @@ pub fn play(ctx: &egui::Context, raw: &mut egui::RawInput) {
             f.steps.push_front(step.take().unwrap());
         }
     }
-    if let Some(Step::Keyboard) = step {
-        let t = f.keyboard.get_or_insert_with(std::time::Instant::now).elapsed();
+    if let Some(Step::Keyboard(field)) = step {
+        let (since, taps) = *f.keyboard.get_or_insert_with(|| (std::time::Instant::now(), 0));
+        let t = since.elapsed();
         if keyboard_up(ctx) {
             eprintln!("demo: keyboard up after {:.1} s", t.as_secs_f32());
             f.keyboard = None;
@@ -304,7 +306,14 @@ pub fn play(ctx: &egui::Context, raw: &mut egui::RawInput) {
             eprintln!("demo: no keyboard");
             f.keyboard = None;
         } else {
-            f.steps.push_front(Step::Keyboard);
+            f.steps.push_front(Step::Keyboard(field));
+            if t.as_secs() / 15 > taps {
+                eprintln!("demo: field tapped again after {:.1} s", t.as_secs_f32());
+                f.keyboard = Some((since, t.as_secs() / 15));
+                for s in [Step::Press(false), Step::Press(true), Step::To(field)] {
+                    f.steps.push_front(s);
+                }
+            }
         }
     }
     while let Some(Step::On(on)) = step {

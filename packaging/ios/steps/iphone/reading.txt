@@ -7,7 +7,7 @@ wait 20
 shot scrolled
 to 324 133 4
 click
-keyboard
+keyboard 200 178
 wait 20
 shot keyboard
 type scale bar
