@@ -13,6 +13,8 @@
 //! `click`, `down`, `up`, `scroll DY N`, `type TEXT`, `key Enter`, `rec`, `cut`, `end`.
 //! `shot NAME` (iPhone, iPad): waits until the test script (packaging/ios/screens.sh) has taken a
 //! picture of the whole screen, with the system's keyboard and pickers.
+//! `keyboard`: waits until the on-screen keyboard is there, and says how long it took. The test
+//! script fails when it has not come after 20 seconds.
 //! The mouse and keyboard of the computer are left out meanwhile.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
@@ -199,6 +201,8 @@ struct Film {
     saved: u32,
     /// Waiting for the picture to be taken.
     shot: bool,
+    /// Since when the on-screen keyboard is waited for.
+    keyboard: Option<std::time::Instant>,
     /// Frames since the last click (drawn as a ring).
     clicked: u32,
 }
@@ -213,6 +217,7 @@ enum Step {
     Key(egui::Key),
     On(bool),
     Shot(String),
+    Keyboard,
     End,
 }
 
@@ -245,11 +250,21 @@ fn script() -> Film {
             "rec" => f.steps.push_back(Step::On(true)),
             "cut" => f.steps.push_back(Step::On(false)),
             "shot" => f.steps.push_back(Step::Shot(rest.into())),
+            "keyboard" => f.steps.push_back(Step::Keyboard),
             "end" => f.steps.push_back(Step::End),
             _ => eprintln!("demo: unknown step {line}"),
         }
     }
     f
+}
+
+/// Whether the on-screen keyboard covers the bottom of the window (the bars there are lower).
+fn keyboard_up(ctx: &egui::Context) -> bool {
+    #[cfg(mobile)]
+    let covered = crate::system_bar_gaps(ctx);
+    #[cfg(not(mobile))]
+    let covered = insets(ctx);
+    covered.bottom > 120.0
 }
 
 /// The next step of the film in place of what the mouse and keyboard did.
@@ -278,6 +293,18 @@ pub fn play(ctx: &egui::Context, raw: &mut egui::RawInput) {
         f.shot = file.exists();
         if f.shot {
             f.steps.push_front(step.take().unwrap());
+        }
+    }
+    if let Some(Step::Keyboard) = step {
+        let t = f.keyboard.get_or_insert_with(std::time::Instant::now).elapsed();
+        if keyboard_up(ctx) {
+            eprintln!("demo: keyboard up after {:.1} s", t.as_secs_f32());
+            f.keyboard = None;
+        } else if t.as_secs() >= 20 {
+            eprintln!("demo: no keyboard");
+            f.keyboard = None;
+        } else {
+            f.steps.push_front(Step::Keyboard);
         }
     }
     while let Some(Step::On(on)) = step {

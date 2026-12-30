@@ -3,7 +3,8 @@ wait 90
 shot reading
 to 255 94 4
 click
-wait 60
+keyboard
+wait 20
 shot keyboard
 key Enter
 wait 30
