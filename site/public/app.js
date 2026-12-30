@@ -79,7 +79,7 @@
     const primary = document.getElementById("primary");
     primary.href = latest(file);
     primary.textContent = label;
-    note.textContent = (os === "android" ? "An APK from GitHub, not Google Play: Android asks once to allow installing it. First version, best on tablets. " : "") + "Other systems and formats are under Download below.";
+    note.textContent = (os === "android" ? "An APK from GitHub, not Google Play: Android asks once to allow installing it. " : "") + "Other systems and formats are under Download below.";
     // This computer's card comes first, so on a phone it is not screens below the heading.
     const card = document.querySelector('.platform[data-os="' + os + '"]');
     if (card) {

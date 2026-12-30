@@ -5,8 +5,8 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
-- iPhone and iPad: a first version of the app is in the source code (`crates/glyphbind-ios`), with the pages, comments, measuring, editing, signing and text recognition of the Android app. Files open from and go back to Files and iCloud Drive; Share, Print, reading aloud and a hardware keyboard work the system's way.
+## 0.7.0 - 2026-12-30
+- iPhone and iPad: a first test version (`Glyphbind-ios-unsigned.ipa`), with the pages, comments, measuring, editing, signing and text recognition of the Android app. Files open from and go back to Files and iCloud Drive; Share, Print, reading aloud and a hardware keyboard work the system's way. It is not in the App Store and not signed by Apple, so it must be signed with your own Apple account before an iPhone or iPad runs it. It has been tested in Apple's simulator, not yet on a real device.
 - Opening: a file opens faster (its DOI and title are looked up when they are needed, not before the first page shows), and on Windows the window opens in the middle of its screen at once instead of jumping there.
 - Check the manuscript reported many things that were no mistakes: figures of other papers, supplementary figures, captions it had not recognized, abbreviations explained in other words, headings, names of samples and instruments. On published papers it now reports about 0.5 points per paper instead of 10. A figure out of order is reported once, and a unit written in two ways with both spellings. Also on the command line: `glyphbind check-manuscript`.
 - Faster text: Find, Check references, the BibTeX list and the exports as text, HTML, RTF and Excel take about half the time or less on journal papers, and the Word export about a third less, with the same result. Several pages are read at once.

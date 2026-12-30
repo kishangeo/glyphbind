@@ -1283,7 +1283,18 @@ for your files.
   web-page conversion, the Library (it indexes folders, which Android does not let apps read)
   and the system certificate store.
 
-### 19.5 What differs between systems
+### 19.5 iPhone and iPad (test version)
+
+`Glyphbind-ios-unsigned.ipa` is a first test version for iOS and iPadOS 16 and newer. It is not in
+the App Store and not signed by Apple: an iPhone or iPad runs it only after you have signed it with
+your own Apple account, for example with Xcode on a Mac. It has been tested in Apple's simulator,
+not yet on a real device, so keep a copy of the files you change with it.
+
+It has the layout and the tools of the Android app (19.4). Files open from and are saved to Files
+and iCloud Drive; Print, Share, reading aloud and a hardware keyboard work the system's way. What
+is missing on Android is missing here too.
+
+### 19.6 What differs between systems
 
 The editor itself is the same everywhere. A few features use helpers from the system:
 

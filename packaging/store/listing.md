@@ -72,6 +72,12 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.7.0:
+- Pages of three columns are read column by column in copying, Find and every export.
+- More scale bars are found and measured right; touching grains are counted one by one.
+- Check the manuscript reports far fewer things that are no mistakes.
+- Files open faster; Find and the exports take about half the time or less.
+
 Version 0.6.0:
 - Links in a PDF can be clicked, and bookmarks and search results open at their exact place.
 - Combining, inserting and deleting pages keeps links, bookmarks, form fields, layers and page numbers.
@@ -81,40 +87,6 @@ Version 0.5.1:
 - More scale bars are found, and fewer other strokes are taken for one.
 - Figures of scanned papers are cut out of the page when exported.
 - References, broken DOIs and closely set tables are read better.
-
-Version 0.5.0:
-- Export tables: the tables of a paper are found, shown and saved to Excel, Word or CSV with their format.
-- Lengths from scale bars are right in many more figures.
-- Equations look as printed in Word.
-- DOIs in Springer papers' reference lists are read whole.
-
-Version 0.4.0:
-- Export to Word keeps tables, figures and section headings, as flowing text.
-- Signs, small digits and powers are read as printed: 5 µm, SiO2, 10⁻⁶.
-- Tables and figures are exported whole far more often.
-- References, citations, titles and DOIs are found in many more papers.
-
-Version 0.3.16:
-- OCR of Russian, Ukrainian, Greek, Hindi, Bengali, Arabic, Persian and Korean is built in: nothing to install or download
-- More accurate OCR: 95.5 % of the words on 30 scanned pages (94 % before)
-- Saving keeps the undo steps
-
-Version 0.3.15:
-- Text recognition (OCR) is built in and works offline: nothing to install.
-- Many more scale bars are read from micrographs.
-
-Version 0.3.14:
-- Conference abstract titles no longer run on into the author names.
-
-Version 0.3.13:
-- Redacting or replacing a word on a scanned page removes only that word.
-- Reference lists, paper titles and DOIs are found in many more papers.
-- Scale bars are paired with the right label, and frames are no longer taken for bars.
-
-Version 0.3.12:
-- Continuous scrolling moves steadily from one page to the next, and the view stays put after zooming in.
-- Page Up and Page Down scroll by a screen; tabs and reopened files return to the spot you were reading.
-- Unsaved work is safer after a crash, and failed exports say why.
 
 ## Product features
 
