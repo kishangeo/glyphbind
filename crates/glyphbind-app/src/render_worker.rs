@@ -6,9 +6,10 @@
 //!   only the latest edit matters.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use glyphbind_core::render::{RenderSnapshot, RenderedPage};
@@ -139,29 +140,36 @@ fn spawn_pool(name: &str, ctx: Context, workers: usize, wanted: Arc<std::sync::M
         let (shared, done_tx, ctx, wanted) = (shared.clone(), done_tx.clone(), ctx.clone(), wanted.clone());
         thread::Builder::new()
             .name(format!("{name}-{i}"))
-            .spawn(move || loop {
-                let job = {
+            .spawn(move || {
+                let next = |patience: Option<Duration>| loop {
                     let (m, c) = &*shared;
                     let mut q = m.lock().unwrap();
-                    loop {
+                    let job = loop {
                         if let Some(j) = q.0.pop() {
                             break j;
                         }
                         if q.1 {
-                            return;
+                            return Next::Closed;
                         }
-                        q = c.wait(q).unwrap();
+                        q = match patience {
+                            None => c.wait(q).unwrap(),
+                            Some(t) => {
+                                let (q, time) = c.wait_timeout(q, t).unwrap();
+                                if time.timed_out() && q.0.is_empty() {
+                                    return Next::Idle;
+                                }
+                                q
+                            }
+                        };
+                    };
+                    drop(q);
+                    let (first, last) = *wanted.lock().unwrap();
+                    // (Else: scrolled past before its turn came.)
+                    if (first..=last).contains(&job.page) {
+                        return Next::Job(job);
                     }
                 };
-                let (first, last) = *wanted.lock().unwrap();
-                if job.page < first || job.page > last {
-                    continue; // scrolled past before its turn came
-                }
-                let image = job.snapshot.render_page(job.page, job.px_per_pt).map_err(|e| e.to_string());
-                if done_tx.send(Done { generation: job.generation, page: job.page, image }).is_err() {
-                    return;
-                }
-                ctx.request_repaint();
+                draw(next, &done_tx, &ctx)
             })
             .expect("failed to spawn render thread");
     }
@@ -173,14 +181,61 @@ fn pool_size() -> usize {
     thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1)).clamp(1, 4)
 }
 
+/// What a render thread does next.
+enum Next {
+    Job(Job),
+    /// Nothing came within the time.
+    Idle,
+    /// The app is closing.
+    Closed,
+}
+
+/// Draws the jobs `next` gives. Pages of one document share their fonts and letter shapes; both
+/// are let go when nothing came for a while (a closed document leaves the memory).
+fn draw(mut next: impl FnMut(Option<Duration>) -> Next, done: &Sender<Done>, ctx: &Context) {
+    let mut waiting = None;
+    loop {
+        let mut job = match waiting.take() {
+            Some(job) => job,
+            None => match next(None) {
+                Next::Job(job) => job,
+                Next::Idle => continue,
+                Next::Closed => return,
+            },
+        };
+        let snapshot = job.snapshot.clone();
+        let mut painter = snapshot.painter();
+        loop {
+            let image = painter.page(job.page, job.px_per_pt).map_err(|e| e.to_string());
+            if done.send(Done { generation: job.generation, page: job.page, image }).is_err() {
+                return;
+            }
+            ctx.request_repaint();
+            job = match next(Some(Duration::from_secs(3))) {
+                Next::Job(j) if Arc::ptr_eq(&j.snapshot, &snapshot) => j,
+                Next::Job(j) => {
+                    waiting = Some(j);
+                    break;
+                }
+                Next::Idle => break,
+                Next::Closed => return,
+            };
+        }
+    }
+}
+
 fn run(jobs: Receiver<Job>, done: Sender<Done>, ctx: Context, latest_only: bool) {
     let mut queue: Vec<Job> = Vec::new();
-    loop {
+    let next = |patience: Option<Duration>| loop {
         // Block for work, then drain whatever else has arrived.
         if queue.is_empty() {
-            match jobs.recv() {
+            let got = match patience {
+                None => jobs.recv().map_err(|_| Next::Closed),
+                Some(t) => jobs.recv_timeout(t).map_err(|e| if e == RecvTimeoutError::Timeout { Next::Idle } else { Next::Closed }),
+            };
+            match got {
                 Ok(job) => queue.push(job),
-                Err(_) => return, // app closed
+                Err(other) => return other,
             }
         }
         queue.extend(jobs.try_iter());
@@ -191,18 +246,11 @@ fn run(jobs: Receiver<Job>, done: Sender<Done>, ctx: Context, latest_only: bool)
         if latest_only && queue.len() > 1 {
             queue.drain(..queue.len() - 1);
         }
-        let Some(job) = queue.pop() else { continue };
-
-        let image = job
-            .snapshot
-            .render_page(job.page, job.px_per_pt)
-            .map_err(|e| e.to_string());
-        let msg = Done { generation: job.generation, page: job.page, image };
-        if done.send(msg).is_err() {
-            return;
+        if let Some(job) = queue.pop() {
+            return Next::Job(job);
         }
-        ctx.request_repaint();
-    }
+    };
+    draw(next, &done, &ctx)
 }
 
 /// Night reading: pages are shown with inverted colours (light text on dark paper).

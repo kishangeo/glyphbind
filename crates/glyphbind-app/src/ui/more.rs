@@ -281,8 +281,8 @@ pub fn production(ui: &mut Ui, app: &mut GlyphbindApp) {
 /// Batch: a watched folder.
 pub fn batch(ui: &mut Ui, app: &mut GlyphbindApp) {
     ui.add_space(6.0);
-    if cfg!(target_os = "android") {
-        return; // Android lets no app read a folder
+    if cfg!(mobile) {
+        return; // phones let no app read a folder
     }
     ui.label(RichText::new("Watched folder").strong());
     match &app.watching {

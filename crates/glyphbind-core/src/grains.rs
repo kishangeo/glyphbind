@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::{GlyphbindError, Result};
-use crate::measure::{equivalent_diameter, particles_in_mask, stats, Stats};
+use crate::measure::{equivalent_diameter, grain_mask, label_grains, particles_of, stats, Stats};
 
 /// File types read as micrographs.
 pub const EXTENSIONS: [&str; 6] = ["tif", "tiff", "png", "jpg", "jpeg", "bmp"];
@@ -22,6 +22,8 @@ pub struct Options {
     pub bright: bool,
     /// Specks smaller than this many pixels are noise.
     pub min_px: usize,
+    /// Grains that touch are parted at their necks (else they count as one).
+    pub split: bool,
     /// Micrometres per pixel for images that carry no scale (and have no readable scale bar).
     pub um_per_px: Option<f64>,
     /// Rows at the bottom to leave out (the data bar); `None` finds them.
@@ -32,7 +34,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { threshold: None, bright: false, min_px: 20, um_per_px: None, bottom_rows: None, tesseract: None }
+        Options { threshold: None, bright: false, min_px: 20, split: true, um_per_px: None, bottom_rows: None, tesseract: None }
     }
 }
 
@@ -122,16 +124,19 @@ fn decode(data: &[u8]) -> Result<Gray> {
         let mut dec = Decoder::new(std::io::Cursor::new(data)).map_err(|e| bad(e.to_string()))?;
         let (w, h) = dec.dimensions().map_err(|e| bad(e.to_string()))?;
         let n = w as usize * h as usize;
-        // 16-bit images keep their top 8 bits.
+        // 16-bit images are read over the range they use: many cameras fill 12 of the 16 bits.
         let px: Vec<u8> = match dec.read_image().map_err(|e| bad(e.to_string()))? {
             DecodingResult::U8(v) => v,
-            DecodingResult::U16(v) => v.iter().map(|x| (x >> 8) as u8).collect(),
+            DecodingResult::U16(v) => {
+                let top = v.iter().max().copied().unwrap_or(0).max(255) as u32;
+                v.iter().map(|x| (*x as u32 * 255 / top) as u8).collect()
+            }
             _ => return Err(bad("unsupported TIFF sample format".into())),
         };
         let ch = px.len() / n.max(1);
         let gray = match ch {
             1 => px,
-            3 | 4 => px.chunks_exact(ch).map(|p| (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) as u8).collect(),
+            3 | 4 => px.chunks_exact(ch).map(|p| (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).round() as u8).collect(),
             2 => px.as_chunks::<2>().0.iter().map(|p| p[0]).collect(), // grey + alpha
             _ => return Err(bad("unsupported TIFF colour type".into())),
         };
@@ -256,7 +261,7 @@ fn prepare(path: &Path, o: &Options) -> Result<Prepared> {
         .max(1);
     let px = &g.px[..rows * g.width];
     let threshold = o.threshold.unwrap_or_else(|| crate::media::otsu(px));
-    let mask = px.iter().map(|v| if o.bright { *v > threshold } else { *v < threshold }).collect();
+    let mask = grain_mask(px, g.width, rows, threshold, o.bright, o.min_px);
     Ok(Prepared { g, meta, rows, threshold, mask })
 }
 
@@ -274,9 +279,7 @@ pub fn analyse_file(path: &Path, o: &Options) -> Result<ImageResult> {
         },
     };
     let phase_fraction = mask.iter().filter(|m| **m).count() as f64 / mask.len() as f64;
-    // ponytail: touching grains count as one (no watershed split); lower the threshold or
-    // measure those by hand.
-    let grains = particles_in_mask(&mask, g.width, rows, o.min_px.max(1))
+    let grains = particles_of(&label_grains(&mask, g.width, rows, o.split), g.width, rows, o.min_px)
         .into_iter()
         .map(|p| {
             let s = um_per_px.unwrap_or(1.0);
@@ -288,12 +291,16 @@ pub fn analyse_file(path: &Path, o: &Options) -> Result<ImageResult> {
 }
 
 /// What the analysis sees, to check the threshold: the image in grey with grain pixels in
-/// orange and the left-out data bar darkened. Returns width, height, RGBA and the threshold.
+/// orange, dark lines where touching grains are parted, and the left-out data bar darkened. Returns width, height, RGBA and the threshold.
 pub fn preview(path: &Path, o: &Options) -> Result<(usize, usize, Vec<u8>, u8)> {
-    let Prepared { g, threshold, mask, .. } = prepare(path, o)?;
+    let Prepared { g, threshold, mask, rows, .. } = prepare(path, o)?;
+    let label = label_grains(&mask, g.width, rows, o.split);
+    // The last pixel of a grain before another one.
+    let parted = |i: usize| [(i + 1, !(i + 1).is_multiple_of(g.width)), (i + g.width, true)].iter().any(|(j, within)| *within && label.get(*j).is_some_and(|l| *l != 0 && *l != label[i]));
     let mut rgba = Vec::with_capacity(g.px.len() * 4);
     for (i, v) in g.px.iter().enumerate() {
         rgba.extend_from_slice(&match mask.get(i) {
+            Some(true) if parted(i) => [60, 20, 0, 255],
             Some(true) => [255, 140, 0, 255],
             Some(false) => [*v, *v, *v, 255],
             None => [v / 3, v / 3, v / 3, 255],

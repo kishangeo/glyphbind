@@ -73,11 +73,6 @@ pub fn overlay_pdf(doc: &mut Document, other: &Document, foreground: bool, repea
     Ok(pages.len())
 }
 
-/// Colour operator → its operands as numbers, or None.
-fn colour_op(op: &Operation) -> Option<Vec<f32>> {
-    matches!(op.operator.as_str(), "g" | "G" | "rg" | "RG" | "k" | "K" | "sc" | "SC" | "scn" | "SCN").then(|| op.operands.iter().filter_map(|o| o.as_float().ok()).collect())
-}
-
 /// Puts a rectangle of `bg` behind each page's content.
 fn page_background(doc: &mut Document, bg: [f32; 3]) -> Result<()> {
     for (n, pid) in doc.get_pages() {
@@ -97,80 +92,54 @@ fn page_background(doc: &mut Document, bg: [f32; 3]) -> Result<()> {
     Ok(())
 }
 
-/// High-contrast recolouring (Stirling's "replace colours"): all text and drawing in `fg`
-/// on a `bg` background; pictures stay as they are.
-pub fn recolour(doc: &mut Document, fg: [f32; 3], bg: [f32; 3]) -> Result<usize> {
-    let n = crate::colour::rewrite_streams(doc, |ops| {
-        let mut changed = false;
-        let out = ops
-            .into_iter()
-            .map(|op| match colour_op(&op) {
-                Some(_) => {
-                    changed = true;
-                    let stroke = op.operator.chars().next().is_some_and(|c| c.is_ascii_uppercase());
-                    Operation::new(if stroke { "RG" } else { "rg" }, fg.iter().map(|v| Object::Real(*v)).collect())
-                }
-                None if op.operator == "cs" || op.operator == "CS" => {
-                    changed = true;
-                    Operation::new(if op.operator == "CS" { "CS" } else { "cs" }, vec![Object::Name(b"DeviceRGB".to_vec())])
-                }
-                None => op,
-            })
-            .collect();
-        (out, changed)
-    })?;
-    // Text drawn in the default black needs a colour too.
+/// What is drawn in the default black gets a colour too.
+fn default_colour(doc: &mut Document, c: [f32; 3]) -> Result<()> {
+    let set = |op: &str| Operation::new(op, c.iter().map(|v| Object::Real(*v)).collect());
     for (_, pid) in doc.get_pages() {
-        let ops = doc.get_page_content(pid);
-        let mut content = format!("{} {} {} rg {} {} {} RG\n", fg[0], fg[1], fg[2], fg[0], fg[1], fg[2]).into_bytes();
-        content.extend(ops);
-        let decoded = crate::content::decode(&content).map_err(|e| bad(e.to_string()))?;
-        crate::text::set_page_content(doc, pid, decoded.operations)?;
+        let mut ops = crate::content::decode(&doc.get_page_content(pid)).map_err(|e| bad(e.to_string()))?.operations;
+        ops.splice(0..0, [set("rg"), set("RG")]);
+        crate::text::set_page_content(doc, pid, ops)?;
     }
+    Ok(())
+}
+
+/// High-contrast recolouring (Stirling's "replace colours"): text and drawing in `fg` on a
+/// `bg` background; pictures stay as they are. White becomes `bg` and light shades stay near
+/// it: a shaded table all in `fg` was a block without its numbers.
+pub fn recolour(doc: &mut Document, fg: [f32; 3], bg: [f32; 3]) -> Result<usize> {
+    let n = crate::colour::change_art(doc, |[r, g, b]| {
+        let dark = ((1.0 - (0.299 * r + 0.587 * g + 0.114 * b)) * 1.5).clamp(0.0, 1.0);
+        std::array::from_fn(|i| bg[i] as f64 + (fg[i] - bg[i]) as f64 * dark)
+    })?;
+    default_colour(doc, fg)?;
     page_background(doc, bg)?;
     Ok(n)
 }
 
 /// Inverts the document's colours (white on black), pictures included.
 pub fn invert_colours(doc: &mut Document) -> Result<usize> {
-    let inv = |v: &Object| Object::Real(1.0 - v.as_float().unwrap_or(0.0));
-    let n = crate::colour::rewrite_streams(doc, |ops| {
-        let mut changed = false;
-        let out = ops
-            .into_iter()
-            .map(|mut op| {
-                match op.operator.as_str() {
-                    "g" | "G" | "rg" | "RG" => {
-                        op.operands = op.operands.iter().map(inv).collect();
-                        changed = true;
-                    }
-                    "k" | "K" => {
-                        // CMYK inverted through RGB: r = (1-c)(1-k) → 1 - r.
-                        let v: Vec<f32> = op.operands.iter().filter_map(|o| o.as_float().ok()).collect();
-                        if v.len() == 4 {
-                            let rgb = [(1.0 - v[0]) * (1.0 - v[3]), (1.0 - v[1]) * (1.0 - v[3]), (1.0 - v[2]) * (1.0 - v[3])];
-                            op = Operation::new(if op.operator == "K" { "RG" } else { "rg" }, rgb.iter().map(|c| Object::Real(1.0 - c)).collect());
-                            changed = true;
-                        }
-                    }
-                    _ => {}
-                }
-                op
-            })
-            .collect();
-        (out, changed)
-    })?;
+    let n = crate::colour::change_art(doc, |c| c.map(|v| 1.0 - v))?;
+    default_colour(doc, [1.0; 3])?;
+    // (A soft mask says how much of a picture shows, not its colours.)
+    let masks: HashSet<ObjectId> = doc.objects.values().filter_map(|o| o.as_stream().ok()?.dict.get(b"SMask").ok()?.as_reference().ok()).collect();
     // Pictures: a reversed /Decode array inverts them without touching their data.
-    let images: Vec<ObjectId> = doc.objects.iter().filter(|(_, o)| o.as_stream().is_ok_and(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image".as_slice()))).map(|(id, _)| *id).collect();
+    let images: Vec<ObjectId> = doc.objects.iter().filter(|(_, o)| o.as_stream().is_ok_and(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image".as_slice()))).map(|(id, _)| *id).filter(|id| !masks.contains(id)).collect();
     for id in images {
-        let Ok(Object::Stream(s)) = doc.get_object_mut(id) else { continue };
+        let Ok(s) = doc.get_object(id).and_then(Object::as_stream) else { continue };
         if s.dict.has(b"ImageMask") {
             continue;
         }
-        let comps = match s.dict.get(b"ColorSpace").ok() {
-            Some(Object::Name(n)) if n == b"DeviceRGB" => 3,
-            Some(Object::Name(n)) if n == b"DeviceCMYK" => 4,
-            Some(Object::Name(n)) if n == b"DeviceGray" => 1,
+        // Turning a palette's numbers round would mix its colours up: the palette itself is inverted.
+        if let Some(space) = crate::media::palette_through(doc, s, "DeviceRGB", &|p| p.map(|v| 255 - v).to_vec()) {
+            if let Ok(Object::Stream(s)) = doc.get_object_mut(id) {
+                s.dict.set("ColorSpace", space);
+            }
+            continue;
+        }
+        let known = s.dict.get(b"ColorSpace").ok().and_then(|cs| crate::media::components(doc, cs));
+        let Ok(Object::Stream(s)) = doc.get_object_mut(id) else { continue };
+        let comps = match known {
+            Some(n) => n,
             _ if s.dict.get(b"Filter").ok().and_then(|f| f.as_name().ok()) == Some(b"JPXDecode".as_slice()) => continue,
             _ => 3,
         };
@@ -211,7 +180,7 @@ pub fn remove_all_images(doc: &mut Document) -> Result<usize> {
         }
     }
     let removed = std::cell::Cell::new(0);
-    crate::colour::rewrite_streams(doc, |ops| {
+    crate::colour::rewrite_streams(doc, |_, ops| {
         let before = ops.len();
         let out: Vec<Operation> = ops.into_iter().filter(|op| !(op.operator == "BI" || (op.operator == "Do" && op.operands.first().and_then(|n| n.as_name().ok()).is_some_and(|n| names.contains(n))))).collect();
         removed.set(removed.get() + before - out.len());
@@ -226,6 +195,7 @@ pub fn remove_all_images(doc: &mut Document) -> Result<usize> {
 /// picture (and loses its text). Some offices ask for "a scan".
 pub fn scanner_effect(doc: &Document, dpi: f32, seed: u32) -> Result<Document> {
     let snap = crate::render::RenderSnapshot::from_document(doc)?;
+    let mut painter = snap.painter();
     let mut out: Option<Document> = None;
     let mut seed = seed.max(1);
     let mut rnd = move || {
@@ -236,7 +206,7 @@ pub fn scanner_effect(doc: &Document, dpi: f32, seed: u32) -> Result<Document> {
     };
     for p in 1..=doc.get_pages().len() as u32 {
         let (pw, ph) = crate::stamp::page_display_size(doc, p)?;
-        let img = snap.render_page(p, dpi / 72.0)?;
+        let img = painter.page(p, dpi / 72.0)?;
         let (w, h) = (img.width, img.height);
         // A small turn (±0.6°), toner a touch gray, paper a touch dark, grain.
         let angle = ((rnd() % 1200) as f64 / 1000.0 - 0.6).to_radians();
@@ -548,5 +518,19 @@ mod tests {
         let s = scanner_effect(&text_doc(&["Copy"]), 50.0, 7).unwrap();
         assert_eq!(s.get_pages().len(), 1);
         assert_eq!(crate::media::page_images(&s, 1).unwrap().len(), 1);
+    }
+
+    /// Papers choose colours with "cs … scn", and leave body text in the default black: both
+    /// stayed black on the black page.
+    #[test]
+    fn inverted_text_can_be_read() {
+        let mut doc = crate::pages::blank_document(100.0, 100.0);
+        let pid = doc.get_pages()[&1];
+        let c = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), b"10 10 20 20 re f /DeviceCMYK cs 0 0 0 1 scn 50 10 20 20 re f 0 g 10 50 20 20 re f".to_vec()));
+        doc.get_dictionary_mut(pid).unwrap().set("Contents", c);
+        invert_colours(&mut doc).unwrap();
+        let img = crate::render::RenderSnapshot::from_document(&doc).unwrap().render_page(1, 1.0).unwrap();
+        let at = |x: u32, y: u32| img.rgba[((100 - y) * img.width + x) as usize * 4];
+        assert_eq!([at(20, 20), at(60, 20), at(20, 60), at(80, 80)], [255, 255, 255, 0]);
     }
 }

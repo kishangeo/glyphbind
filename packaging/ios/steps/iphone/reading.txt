@@ -1,0 +1,17 @@
+# Steps for packaging/ios/screens.sh (places in points). Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+wait 90
+shot reading
+to 200 500 4
+scroll -900 20
+wait 20
+shot scrolled
+to 324 133 4
+click
+keyboard
+wait 20
+shot keyboard
+type scale bar
+key Enter
+wait 60
+shot found
+end

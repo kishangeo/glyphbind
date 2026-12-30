@@ -56,8 +56,9 @@ pub fn bench_file(path: &Path, repeat: usize, max_pages: u32) -> Result<FileResu
         let n = pages.min(max_pages.max(1));
         let t = Instant::now();
         let snap = crate::render::RenderSnapshot::from_document(&s.document)?;
+        let mut painter = snap.painter();
         for p in 1..=n {
-            snap.render_page(p, 150.0 / 72.0)?;
+            painter.page(p, 150.0 / 72.0)?;
         }
         render.push(ms(t) / n.max(1) as f64);
         let t = Instant::now();

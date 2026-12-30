@@ -17,13 +17,54 @@ fn find_rc() -> Option<PathBuf> {
     versions.into_iter().rev().map(|v| v.join("x64").join("rc.exe")).find(|p| p.exists())
 }
 
+/// The Objective-C half of the iOS app (ios/Glue.m), compiled with Xcode's own compiler.
+fn uikit(dir: &Path) {
+    let source = dir.join("ios/Glue.m");
+    println!("cargo:rerun-if-changed={}", source.display());
+    println!("cargo:rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
+    if !cfg!(target_os = "macos") {
+        println!("cargo:warning=The iOS app can only be linked on a Mac; type checks work everywhere");
+        return;
+    }
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let (object, library) = (out.join("glue.o"), out.join("libglyphbindglue.a"));
+    let target = std::env::var("TARGET").unwrap();
+    let simulator = target.ends_with("-sim") || target.starts_with("x86_64");
+    let arch = if target.starts_with("x86_64") { "x86_64" } else { "arm64" };
+    let min = std::env::var("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or_else(|_| "16.0".into());
+    let sdk = if simulator { "iphonesimulator" } else { "iphoneos" };
+    let run = |c: &mut std::process::Command| assert!(c.status().is_ok_and(|s| s.success()), "{c:?} failed");
+    run(std::process::Command::new("xcrun")
+        .args(["--sdk", sdk, "clang", "-c", "-O2", "-fobjc-arc", "-Wall", "-Werror=objc-method-access", "-target"])
+        .arg(format!("{arch}-apple-ios{min}{}", if simulator { "-simulator" } else { "" }))
+        .arg(&source)
+        .arg("-o")
+        .arg(&object));
+    let _ = std::fs::remove_file(&library);
+    run(std::process::Command::new("xcrun").args(["ar", "rcs"]).arg(&library).arg(&object));
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=glyphbindglue");
+    for framework in ["UIKit", "Foundation", "AVFAudio", "UniformTypeIdentifiers"] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+    }
+}
+
 fn main() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let ico = dir.join("../../assets/logo/glyphbind.ico");
     let manifest = dir.join("glyphbind.manifest");
     println!("cargo:rerun-if-changed={}", ico.display());
     println!("cargo:rerun-if-changed={}", manifest.display());
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    // `mobile`: Android and iOS, where files come and go through the system (src/mobile.rs).
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    println!("cargo::rustc-check-cfg=cfg(mobile)");
+    if os == "android" || os == "ios" {
+        println!("cargo::rustc-cfg=mobile");
+    }
+    if os == "ios" {
+        uikit(dir);
+    }
+    if os != "windows" {
         return;
     }
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());

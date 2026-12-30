@@ -350,6 +350,43 @@ fn stream_filters(s: &Stream) -> Vec<Vec<u8>> {
 }
 
 /// Number of colour components of an image's colour space, and an RGB palette for /Indexed.
+fn cmyk_to_rgb(data: &[u8]) -> Vec<u8> {
+    let part = |v: u8, k: u8| ((255 - v as u16) * (255 - k as u16) / 255) as u8;
+    data.as_chunks::<4>().0.iter().flat_map(|c| [part(c[0], c[3]), part(c[1], c[3]), part(c[2], c[3])]).collect()
+}
+
+/// The colour space of a palette image with its colours (as RGB) put through `conv` into `space`:
+/// the pixels stay as they are, whatever their depth. None for other images.
+pub(crate) fn palette_through(doc: &Document, s: &Stream, space: &str, conv: &dyn Fn([u8; 3]) -> Vec<u8>) -> Option<Object> {
+    let (_, palette) = color_info(doc, s)?;
+    let colours: Vec<u8> = palette?.as_chunks::<3>().0.iter().flat_map(|p| conv(*p)).collect();
+    let hival = deref(doc, s.dict.get(b"ColorSpace").ok()?).as_array().ok()?.get(2)?.clone();
+    Some(Object::Array(vec![Object::Name(b"Indexed".to_vec()), Object::Name(space.as_bytes().to_vec()), hival, Object::String(colours, lopdf::StringFormat::Hexadecimal)]))
+}
+
+/// A CMYK JPEG's samples as stored (0 = no ink), four a pixel; None for other JPEGs.
+fn cmyk_jpeg(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+    let mut d = zune_jpeg::JpegDecoder::new(ZCursor::new(data));
+    d.decode_headers().ok()?;
+    let space = d.input_colorspace()?;
+    if d.info()?.components != 4 {
+        return None;
+    }
+    d.set_options(DecoderOptions::default().jpeg_set_out_colorspace(space));
+    let mut px = d.decode().ok()?;
+    if space == ColorSpace::YCCK {
+        for c in px.chunks_exact_mut(4) {
+            let (y, cb, cr) = (c[0] as f32, c[1] as f32, c[2] as f32);
+            c[0] = (434.456 - y - 1.402 * cr) as u8;
+            c[1] = (119.541 - y + 0.344 * cb + 0.714 * cr) as u8;
+            c[2] = (481.816 - y - 1.772 * cb) as u8;
+        }
+    }
+    let (w, h) = d.dimensions()?;
+    Some((w as u32, h as u32, px))
+}
+
 fn color_info(doc: &Document, s: &Stream) -> Option<(usize, Option<Vec<u8>>)> {
     let cs = deref(doc, s.dict.get(b"ColorSpace").ok()?);
     match cs {
@@ -366,8 +403,10 @@ fn color_info(doc: &Document, s: &Stream) -> Option<(usize, Option<Vec<u8>>)> {
             }
             Some(b"Indexed") => {
                 let base = match deref(doc, a.get(1)?) {
-                    Object::Name(n) if n == b"DeviceRGB" => 3,
-                    Object::Name(n) if n == b"DeviceGray" => 1,
+                    Object::Name(n) if n == b"DeviceRGB" || n == b"CalRGB" => 3,
+                    Object::Name(n) if n == b"DeviceGray" || n == b"CalGray" => 1,
+                    Object::Name(n) if n == b"DeviceCMYK" => 4,
+                    Object::Array(b) if b.first().and_then(|o| o.as_name().ok()) == Some(b"CalRGB") => 3,
                     Object::Array(b) if b.first().and_then(|o| o.as_name().ok()) == Some(b"ICCBased") => {
                         deref(doc, b.get(1)?).as_stream().ok()?.dict.get(b"N").ok()?.as_i64().ok()? as usize
                     }
@@ -378,7 +417,11 @@ fn color_info(doc: &Document, s: &Stream) -> Option<(usize, Option<Vec<u8>>)> {
                     Object::Stream(st) => st.decompressed_content().unwrap_or_else(|_| st.content.clone()),
                     _ => return None,
                 };
-                let rgb: Vec<u8> = if base == 3 { lookup } else { lookup.iter().flat_map(|g| [*g, *g, *g]).collect() };
+                let rgb: Vec<u8> = match base {
+                    3 => lookup,
+                    4 => cmyk_to_rgb(&lookup),
+                    _ => lookup.iter().flat_map(|g| [*g, *g, *g]).collect(),
+                };
                 Some((1, Some(rgb)))
             }
             _ => None,
@@ -516,18 +559,73 @@ fn unpacked(doc: &Document, s: &Stream) -> Option<Stream> {
     Some(Stream::new(dict, wrap.decompressed_content().ok()?))
 }
 
+/// The colour space of an image drawn in one ink (`/Separation`): 0 is no ink there, not black.
+fn one_ink<'a>(doc: &'a Document, s: &'a Stream) -> Option<&'a Vec<Object>> {
+    deref(doc, s.dict.get(b"ColorSpace").ok()?).as_array().ok().filter(|a| a.first().and_then(|o| o.as_name().ok()) == Some(b"Separation"))
+}
+
 /// Decodes an image XObject to 8-bit RGB (or gray) pixels: (width, height, channels, data).
 fn decode_pixels(doc: &Document, s: &Stream) -> Result<(u32, u32, u8, Vec<u8>)> {
+    // JPEG 2000 brings its own colours.
+    if stream_filters(s).last().is_some_and(|f| f == b"JPXDecode") {
+        return decode_samples(doc, s);
+    }
+    let unsupported = || bad("Unsupported image colour space");
+    let Some(ink) = one_ink(doc, s) else {
+        // The samples of these are no gray or RGB values: such an image is left as it is.
+        let space = s.dict.get(b"ColorSpace").ok().and_then(|c| deref(doc, c).as_array().ok()).and_then(|a| a.first()?.as_name().ok());
+        if matches!(space, Some(b"DeviceN" | b"Lab")) {
+            return Err(unsupported());
+        }
+        return decode_samples(doc, s);
+    };
+    // What each amount of ink looks like.
+    let (alt, tint) = ink.get(2).zip(ink.get(3)).ok_or_else(unsupported)?;
+    let n = components(doc, alt).ok_or_else(unsupported)?;
+    let mut shades: Vec<[u8; 3]> = Vec::with_capacity(256);
+    for v in 0..256 {
+        let c = crate::function::eval(doc, tint, &[v as f64 / 255.0]).filter(|c| c.len() == n).ok_or_else(unsupported)?;
+        let c: Vec<u8> = c.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0).round() as u8).collect();
+        shades.push(match c[..] {
+            [g] => [g; 3],
+            [r, g, b] if !matches!(deref(doc, alt), Object::Array(a) if a.first().and_then(|o| o.as_name().ok()) == Some(b"Lab")) => [r, g, b],
+            [_, _, _, _] => cmyk_to_rgb(&c).try_into().map_err(|_| unsupported())?,
+            _ => return Err(unsupported()),
+        });
+    }
+    let (w, h, ch, px) = decode_samples(doc, s)?;
+    if ch != 1 {
+        return Err(unsupported());
+    }
+    Ok(match shades.iter().all(|c| c[0] == c[1] && c[1] == c[2]) {
+        true => (w, h, 1, px.iter().map(|v| shades[*v as usize][0]).collect()),
+        false => (w, h, 3, px.iter().flat_map(|v| shades[*v as usize]).collect()),
+    })
+}
+
+/// [`decode_pixels`] with the amounts of ink as they are stored in an image of one ink.
+fn decode_samples(doc: &Document, s: &Stream) -> Result<(u32, u32, u8, Vec<u8>)> {
     let inner = unpacked(doc, s);
     let s = inner.as_ref().unwrap_or(s);
     let w = s.dict.get(b"Width").and_then(Object::as_i64).unwrap_or(0) as u32;
     let h = s.dict.get(b"Height").and_then(Object::as_i64).unwrap_or(0) as u32;
     let filters = stream_filters(s);
+    // /Decode [1 0 …]: the samples count the other way round.
+    let turned = s.dict.get(b"Decode").and_then(Object::as_array).ok().and_then(|d| d.first()).and_then(|v| v.as_float().ok()) == Some(1.0);
+    let turn = |mut px: Vec<u8>| {
+        if turned {
+            px.iter_mut().for_each(|v| *v = 255 - *v);
+        }
+        px
+    };
     if filters.last().map(|f| f.as_slice()) == Some(b"DCTDecode") {
+        if let Some((w, h, px)) = cmyk_jpeg(&s.content) {
+            return Ok((w, h, 3, cmyk_to_rgb(&turn(px))));
+        }
         let img = image::load_from_memory_with_format(&s.content, image::ImageFormat::Jpeg).map_err(|e| bad(&format!("JPEG: {e}")))?;
         return Ok(match img.color().channel_count() {
-            1 => (img.width(), img.height(), 1, img.into_luma8().into_raw()),
-            _ => (img.width(), img.height(), 3, img.into_rgb8().into_raw()),
+            1 => (img.width(), img.height(), 1, turn(img.into_luma8().into_raw())),
+            _ => (img.width(), img.height(), 3, turn(img.into_rgb8().into_raw())),
         });
     }
     if let Some(f) = filters.last().filter(|f| matches!(f.as_slice(), b"JPXDecode" | b"JBIG2Decode" | b"CCITTFaxDecode")) {
@@ -537,7 +635,8 @@ fn decode_pixels(doc: &Document, s: &Stream) -> Result<(u32, u32, u8, Vec<u8>)> 
         return decode_special(doc, s, f, w, h);
     }
     let bpc = s.dict.get(b"BitsPerComponent").and_then(Object::as_i64).unwrap_or(8);
-    if bpc == 1 && color_info(doc, s).is_some_and(|(n, p)| n == 1 && p.is_none()) {
+    let space = color_info(doc, s).or_else(|| one_ink(doc, s).map(|_| (1, None)));
+    if bpc == 1 && matches!(space, Some((1, None))) {
         // One bit per pixel, rows padded to whole bytes; 1 is white unless /Decode [1 0].
         let data = if filters.is_empty() { s.content.clone() } else { s.decompressed_content().map_err(|e| bad(&format!("{e}")))? };
         let inverted = s.dict.get(b"Decode").and_then(Object::as_array).ok().and_then(|d| d.first()).and_then(|v| v.as_float().ok()) == Some(1.0);
@@ -552,7 +651,7 @@ fn decode_pixels(doc: &Document, s: &Stream) -> Result<(u32, u32, u8, Vec<u8>)> 
         return Err(bad("Only 8-bit images are supported for this"));
     }
     let data = if filters.is_empty() { s.content.clone() } else { s.decompressed_content().map_err(|e| bad(&format!("{e}")))? };
-    let (n, palette) = color_info(doc, s).ok_or_else(|| bad("Unsupported image colour space"))?;
+    let (n, palette) = space.ok_or_else(|| bad("Unsupported image colour space"))?;
     // In usize, so a bogus Width/Height cannot overflow; such an image fails the length check.
     let px = w as usize * h as usize;
     if data.len() < px.saturating_mul(n) {
@@ -560,20 +659,9 @@ fn decode_pixels(doc: &Document, s: &Stream) -> Result<(u32, u32, u8, Vec<u8>)> 
     }
     Ok(match (n, palette) {
         (1, Some(pal)) => (w, h, 3, data[..px].iter().flat_map(|i| pal.get(*i as usize * 3..*i as usize * 3 + 3).unwrap_or(&[0, 0, 0]).to_vec()).collect()),
-        (1, None) => (w, h, 1, data[..px].to_vec()),
-        (3, _) => (w, h, 3, data[..px * 3].to_vec()),
-        (4, _) => (
-            w,
-            h,
-            3,
-            data[..px * 4]
-                .chunks(4)
-                .flat_map(|c| {
-                    let k = 255 - c[3] as u16;
-                    [c[0], c[1], c[2]].map(|v| ((255 - v as u16) * k / 255) as u8)
-                })
-                .collect(),
-        ),
+        (1, None) => (w, h, 1, turn(data[..px].to_vec())),
+        (3, _) => (w, h, 3, turn(data[..px * 3].to_vec())),
+        (4, _) => (w, h, 3, cmyk_to_rgb(&turn(data[..px * 4].to_vec()))),
         _ => return Err(bad("Unsupported image colour space")),
     })
 }
@@ -638,14 +726,13 @@ fn blank_pixels(doc: &Document, s: &Stream, ctm: &[f64; 6], rects: &[[f64; 4]], 
     }
     // The samples as stored: `n` per pixel, one byte each, with the bits they came from.
     let (w, h, n, bits, mut px) = if bilevel || matches!(last, Some(b"DCTDecode" | b"JPXDecode")) {
-        let (w, h, n, px) = decode_pixels(doc, s).ok()?;
-        if bilevel {
-            dict.remove(b"Decode"); // already applied
-        } else if last == Some(b"JPXDecode") || color_info(doc, s).is_none_or(|(c, _)| c != n as usize) {
+        // (A fax image keeps its colour space, and so its samples.)
+        let (w, h, n, px) = if bilevel { decode_samples(doc, s) } else { decode_pixels(doc, s) }.ok()?;
+        dict.remove(b"Decode"); // already applied
+        if !bilevel && (last == Some(b"JPXDecode") || color_info(doc, s).is_none_or(|(c, _)| c != n as usize)) {
             if last == Some(b"JPXDecode") && color_info(doc, s).is_some_and(|(_, p)| p.is_some()) {
                 return None; // palette indices inside JPEG 2000
             }
-            dict.remove(b"Decode");
             dict.set("ColorSpace", Object::Name(if n == 1 { b"DeviceGray".to_vec() } else { b"DeviceRGB".to_vec() }));
         }
         (w as usize, h as usize, n as usize, if bilevel { 1 } else { 8 }, px)
@@ -753,7 +840,8 @@ fn blank_pixels(doc: &Document, s: &Stream, ctm: &[f64; 6], rects: &[[f64; 4]], 
 }
 
 /// Samples per pixel of any colour space.
-fn components(doc: &Document, cs: &Object) -> Option<usize> {
+/// Samples per pixel of an image in this colour space.
+pub(crate) fn components(doc: &Document, cs: &Object) -> Option<usize> {
     match deref(doc, cs) {
         Object::Name(n) => match n.as_slice() {
             b"DeviceGray" | b"CalGray" => Some(1),
@@ -777,7 +865,7 @@ fn components(doc: &Document, cs: &Object) -> Option<usize> {
 pub fn extract_image(doc: &Document, id: ObjectId) -> Result<(Vec<u8>, &'static str)> {
     let s = doc.get_object(id)?.as_stream().map_err(|_| bad("Not an image"))?;
     let filters = stream_filters(s);
-    if filters == [b"DCTDecode".to_vec()] && color_info(doc, s).map(|c| c.0) != Some(4) {
+    if filters == [b"DCTDecode".to_vec()] && color_info(doc, s).map(|c| c.0) != Some(4) && (one_ink(doc, s).is_none() || decode_pixels(doc, s).is_err()) {
         return Ok((s.content.clone(), "jpg"));
     }
     if filters == [b"JPXDecode".to_vec()] {
@@ -832,7 +920,9 @@ pub fn downsample_images(doc: &mut Document, max_dpi: f64, quality: u8) -> Resul
             continue;
         }
         let was_jpeg = stream_filters(s).last().map(|f| f.as_slice()) == Some(b"DCTDecode");
-        let Ok((w, h, ch, data)) = decode_pixels(doc, s) else { continue };
+        // (A picture in one ink stays in that ink, so its tones stay exactly the same.)
+        let ink = one_ink(doc, s).is_some();
+        let Ok((w, h, ch, data)) = (if ink { decode_samples(doc, s) } else { decode_pixels(doc, s) }) else { continue };
         let scale = max_dpi / dpi;
         let (nw, nh) = (((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1));
         let resized: Vec<u8> = if ch == 1 {
@@ -849,7 +939,9 @@ pub fn downsample_images(doc: &mut Document, max_dpi: f64, quality: u8) -> Resul
         dict.set("Width", Object::Integer(nw as i64));
         dict.set("Height", Object::Integer(nh as i64));
         dict.set("BitsPerComponent", Object::Integer(8));
-        dict.set("ColorSpace", Object::Name(if ch == 1 { b"DeviceGray".to_vec() } else { b"DeviceRGB".to_vec() }));
+        if !ink {
+            dict.set("ColorSpace", Object::Name(if ch == 1 { b"DeviceGray".to_vec() } else { b"DeviceRGB".to_vec() }));
+        }
         let new_stream = if was_jpeg {
             let mut out = Vec::new();
             let color = if ch == 1 { image::ExtendedColorType::L8 } else { image::ExtendedColorType::Rgb8 };
@@ -875,7 +967,8 @@ pub fn downsample_images(doc: &mut Document, max_dpi: f64, quality: u8) -> Resul
 /// Black and white with CCITT Group 4 compression (Acrobat's monochrome image option),
 /// which makes text scans several times smaller. Images that are already two-tone are
 /// always converted; with `scans`, also gray or colour images that cover at least half a
-/// page (scanned pages), thresholded at their own Otsu level. Small pictures are left alone,
+/// page (scanned pages), thresholded at their own Otsu level, unless there is a photo or a
+/// coloured figure on that page: it would become black blobs. Small pictures are left alone,
 /// and nothing is replaced unless it gets smaller.
 pub fn monochrome_images(doc: &mut Document, scans: bool) -> Result<DownsampleReport> {
     // Largest share of a page each image covers.
@@ -902,11 +995,12 @@ pub fn monochrome_images(doc: &mut Document, scans: bool) -> Result<DownsampleRe
         if w > u16::MAX as u32 || w < 8 || h < 8 {
             continue;
         }
+        let figure = scans && share >= 0.5 && has_figure(&data, w as usize, ch as usize);
         let gray: Vec<u8> = if ch == 1 { data } else { data.chunks_exact(3).map(|p| ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8).collect() };
         let two_tone = gray.iter().filter(|v| **v > 40 && **v < 215).count() * 100 < gray.len();
         // A scanned text page is mostly paper and ink; a photo is not, and stays as it is.
         let mostly = gray.iter().filter(|v| **v < 64 || **v > 192).count() * 10 >= gray.len() * 9;
-        if !two_tone && !(scans && share >= 0.5 && mostly) {
+        if !two_tone && !(scans && share >= 0.5 && mostly && !figure) {
             continue;
         }
         let t = if two_tone { 128 } else { otsu(&gray) };
@@ -946,6 +1040,25 @@ pub fn monochrome_images(doc: &mut Document, scans: bool) -> Result<DownsampleRe
     Ok(report)
 }
 
+/// Whether at least one part in 200 of a scanned page is a photo or a coloured figure: squares with
+/// more middle tones and strong colours than paper and ink. (Lines of text are mostly paper.)
+fn has_figure(px: &[u8], w: usize, ch: usize) -> bool {
+    let side = (w / 50).max(8);
+    let toned = |p: &[u8]| {
+        let (lo, hi) = (*p.iter().min().unwrap_or(&0), *p.iter().max().unwrap_or(&0));
+        hi - lo > 90 || (64..=192).contains(&((lo as u16 + hi as u16) / 2))
+    };
+    let (mut squares, mut toned_squares) = (0, 0);
+    for band in px.chunks_exact(w * ch * side) {
+        for x in (0..w / side).map(|i| i * side) {
+            let n = band.chunks_exact(w * ch).flat_map(|row| row[x * ch..(x + side) * ch].chunks_exact(ch)).filter(|p| toned(p)).count();
+            squares += 1;
+            toned_squares += (n * 2 > side * side) as usize;
+        }
+    }
+    toned_squares * 200 >= squares.max(1)
+}
+
 /// Otsu's threshold of a gray image.
 pub(crate) fn otsu(gray: &[u8]) -> u8 {
     let mut hist = [0u64; 256];
@@ -975,6 +1088,12 @@ pub(crate) fn otsu(gray: &[u8]) -> u8 {
 /// JPEG stays JPEG). Returns false when it was gray already or cannot be decoded.
 pub fn grayscale_image(doc: &mut Document, id: ObjectId) -> Result<bool> {
     let Ok(s) = doc.get_object(id).and_then(Object::as_stream) else { return Ok(false) };
+    if let Some(space) = palette_through(doc, s, "DeviceGray", &|p| vec![((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8]) {
+        if let Ok(Object::Stream(s)) = doc.get_object_mut(id) {
+            s.dict.set("ColorSpace", space);
+        }
+        return Ok(true);
+    }
     let was_jpeg = stream_filters(s).last().map(|f| f.as_slice()) == Some(b"DCTDecode");
     let Ok((w, h, ch, data)) = decode_pixels(doc, s) else { return Ok(false) };
     if ch == 1 {
@@ -1193,10 +1312,57 @@ mod ccitt_tests {
         assert_eq!(back[(50 * w + 90) as usize], 255, "paper");
         assert_eq!(extract_image(&doc, id).unwrap().1, "png");
     }
+
+    #[test]
+    fn a_scan_with_a_figure_keeps_its_colours() {
+        // Lines of text on gray-edged paper; the second page has a small coloured figure too.
+        for figure in [false, true] {
+            let img = image::RgbImage::from_fn(800, 1000, |x, y| {
+                let noise = (x * 7919 % 31 + y * 104_729 % 37) as u8 % 9;
+                image::Rgb(if figure && (600..700).contains(&x) && (500..600).contains(&y) { [220, 120 + noise, 30] } else if y % 40 < 12 && x % 9 < 6 && (80..720).contains(&x) { [if x % 9 == 0 { 120 } else { 30 }; 3] } else { [240 + noise; 3] })
+            });
+            let mut png = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            let mut doc = images_to_pdf(&[png]).unwrap();
+            assert_eq!(monochrome_images(&mut doc, true).unwrap().images, usize::from(!figure), "figure: {figure}");
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn pictures_in_one_ink_keep_their_look() {
+        use lopdf::dictionary;
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        // Light on the left (little ink), dark on the right, as a JPEG and as plain samples.
+        let ink = image::GrayImage::from_fn(400, 400, |x, _| image::Luma([if x < 200 { 20 } else { 230 }]));
+        let mut jpg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 95).encode(&ink, 400, 400, image::ExtendedColorType::L8).unwrap();
+        let tint = dictionary! { "FunctionType" => 2, "Domain" => vec![0.into(), 1.into()], "N" => 1, "C0" => vec![0.into(); 4], "C1" => vec![0.into(), 0.into(), 0.into(), 1.into()] };
+        let space = Object::Array(vec!["Separation".into(), "Black".into(), "DeviceCMYK".into(), tint.into()]);
+        let dict = dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => 400, "Height" => 400, "BitsPerComponent" => 8, "ColorSpace" => space };
+        let mut packed = dict.clone();
+        packed.set("Filter", "DCTDecode");
+        for s in [Stream::new(packed, jpg), Stream::new(dict, ink.into_raw())] {
+            let id = doc.add_object(s.clone());
+            let look = |doc: &Document, s: &Stream| {
+                let (w, h, ch, px) = decode_pixels(doc, s).unwrap();
+                assert_eq!(ch, 1);
+                (px[(h / 2 * w + w / 4) as usize], px[(h / 2 * w + w * 3 / 4) as usize])
+            };
+            let (a, b) = look(&doc, &s);
+            assert!(a.abs_diff(235) < 4 && b.abs_diff(25) < 4, "{a} {b}");
+            // The saved picture and one with an area taken out look the same.
+            let (file, _) = extract_image(&doc, id).unwrap();
+            let file = image::load_from_memory(&file).unwrap().into_luma8();
+            assert!(file.get_pixel(100, 200).0[0] > 230 && file.get_pixel(300, 200).0[0] < 30);
+            let cut = blank_pixels(&doc, &s, &[400.0, 0.0, 0.0, 400.0, 0.0, 0.0], &[[0.0, 0.0, 40.0, 40.0]], None).unwrap();
+            let (a, b) = look(&doc, &cut);
+            assert!(a > 230 && b < 30, "{a} {b}");
+        }
+    }
 
     #[test]
     fn overlay_lines_up_from_two_features() {

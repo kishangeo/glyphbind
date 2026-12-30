@@ -170,6 +170,9 @@ enum Commands {
         /// Smallest grain, in pixels
         #[arg(long, default_value_t = 20)]
         min_px: usize,
+        /// Count grains that touch as one (default: parted at their necks)
+        #[arg(long)]
+        keep_touching: bool,
         /// Micrometres per pixel for images without a scale
         #[arg(long)]
         um_per_px: Option<f64>,
@@ -666,6 +669,9 @@ enum Commands {
     /// Peer review: a reviewer report from the comments in a manuscript, each tied to its
     /// margin line numbers ("L42–45"); comments starting "Major" (or red) are major points
     ReviewReport { input: PathBuf },
+    /// Check a manuscript before submission: figures and tables without a caption, never mentioned
+    /// or out of order, abbreviations never explained, units written in several ways, word count
+    CheckManuscript { input: PathBuf },
     /// Peer review: references never cited; with --online also DOIs Crossref does not know
     /// and retracted papers (only the DOIs are sent)
     CheckRefs {
@@ -1139,16 +1145,15 @@ fn run(cli: Cli) -> Res {
         }
         Commands::Text { input, output, reflow } => {
             let s = open(&input)?;
-            let text: String = (1..=s.document.get_pages().len() as u32)
-                .map(|p| {
-                    if reflow {
-                        let paras: Vec<String> = glyphbind_core::text::reflow_paragraphs(&s.document, p).into_iter().map(|(t, h)| if h { format!("## {t}") } else { t }).collect();
-                        format!("{}\n\u{c}", paras.join("\n\n"))
-                    } else {
-                        format!("{}\n\u{c}", glyphbind_core::text::page_text(&s.document, p))
-                    }
-                })
-                .collect();
+            let text = glyphbind_core::text::by_page(1..=s.document.get_pages().len() as u32, |p| {
+                if reflow {
+                    let paras: Vec<String> = glyphbind_core::text::reflow_paragraphs(&s.document, p).into_iter().map(|(t, h)| if h { format!("## {t}") } else { t }).collect();
+                    format!("{}\n\u{c}", paras.join("\n\n"))
+                } else {
+                    format!("{}\n\u{c}", glyphbind_core::text::page_text(&s.document, p))
+                }
+            })
+            .concat();
             match output {
                 Some(o) => std::fs::write(o, text)?,
                 None => print!("{text}"),
@@ -1248,14 +1253,14 @@ fn run(cli: Cli) -> Res {
             print!("{}", response::response_text(&points, &title));
             eprintln!("{} point(s)", points.len());
         }
-        Commands::Grains { inputs, threshold, lighter, min_px, um_per_px, bottom, no_ocr, grains_csv } => {
+        Commands::Grains { inputs, threshold, lighter, min_px, keep_touching, um_per_px, bottom, no_ocr, grains_csv } => {
             use glyphbind_core::grains;
             let mut files = Vec::new();
             for i in &inputs {
                 if i.is_dir() { files.extend(grains::list_images(i)?) } else { files.push(i.clone()) }
             }
             let tesseract = (!no_ocr).then(glyphbind_core::ocr::label_reader);
-            let o = grains::Options { threshold, bright: lighter, min_px, um_per_px, bottom_rows: bottom, tesseract };
+            let o = grains::Options { threshold, bright: lighter, min_px, split: !keep_touching, um_per_px, bottom_rows: bottom, tesseract };
             let mut results = Vec::new();
             for f in &files {
                 match grains::analyse_file(f, &o) {
@@ -1397,8 +1402,16 @@ fn run(cli: Cli) -> Res {
                     glyphbind_core::stamp::label_areas(&mut s.document, p, &boxes, l, [0.0, 0.0, 0.0])?;
                 }
             }
+            let phrases: Vec<String> = hits.iter().map(|h| h.1.clone()).collect();
+            let (hidden, noted) = glyphbind_core::hidden::forget(&mut s.document, &phrases);
             s.save_as(output)?;
             println!("{} match(es); removed {removed} character(s).", hits.len());
+            if hidden > 0 {
+                println!("Also taken out of {hidden} bookmark title(s), alternative text(s) or document properties.");
+            }
+            if noted > 0 {
+                eprintln!("warning: {noted} comment(s) still contain it.");
+            }
         }
         Commands::Links { input, output } => {
             let mut s = open(&input)?;
@@ -2477,6 +2490,12 @@ fn run(cli: Cli) -> Res {
         Commands::CheckRefs { input, online } => {
             let s = open(&input)?;
             for i in glyphbind_core::peerreview::check_references(&s.document, online)? {
+                println!("{} (p. {}): {}", i.what, i.page, i.problem);
+            }
+        }
+        Commands::CheckManuscript { input } => {
+            let s = open(&input)?;
+            for i in glyphbind_core::peerreview::check_manuscript(&s.document) {
                 println!("{} (p. {}): {}", i.what, i.page, i.problem);
             }
         }

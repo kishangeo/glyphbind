@@ -28,6 +28,7 @@ pub mod grains;
 pub mod formcalc;
 pub mod forms;
 pub mod doctor;
+pub mod hidden;
 pub mod impose;
 pub mod inspect;
 pub mod jbig2;
@@ -137,7 +138,7 @@ pub fn fast_clone(doc: &mut Document) -> Document {
 /// Serializes a document the way [`DocumentSession`] saves it.
 // Fast Web View (linearized) output is written by `linearize::linearize`, not here.
 pub fn save_bytes(doc: &mut Document, compact: bool) -> Result<Vec<u8>> {
-    let opts = lopdf::SaveOptions::builder().use_object_streams(compact).use_xref_streams(compact).build();
+    let opts = lopdf::SaveOptions::builder().use_object_streams(compact).use_xref_streams(compact).compression_level(6).build();
     let mut buf = Vec::new();
     doc.save_with_options(&mut buf, opts)?;
     Ok(buf)

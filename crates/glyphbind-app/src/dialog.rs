@@ -1,5 +1,5 @@
-//! File dialogs. On Windows, macOS and Linux these are the system's own dialogs (rfd). On Android
-//! they are the system's document screens (see `android.rs`), which answer later, not at once:
+//! File dialogs. On Windows, macOS and Linux these are the system's own dialogs (rfd). On phones
+//! they are the system's document screens (see `mobile.rs`), which answer later, not at once:
 //! - choosing files goes through `pick_file` / `pick_files` below, which run what comes next once
 //!   the user has chosen (at once on the desktop);
 //! - choosing where to *save* (save_file) returns a path in the app's storage at once; when the
@@ -11,15 +11,15 @@
 use crate::state::GlyphbindApp;
 use std::path::PathBuf;
 
-#[cfg(not(any(target_os = "android", target_os = "linux", feature = "demo")))]
+#[cfg(not(any(mobile, target_os = "linux", feature = "demo")))]
 pub use rfd::FileDialog;
 
-#[cfg(all(feature = "demo", not(any(target_os = "android", target_os = "linux"))))]
+#[cfg(all(feature = "demo", not(any(mobile, target_os = "linux"))))]
 pub use demo::FileDialog;
 
 /// Scripted sessions (see `demo.rs`) show no windows of the system: files are saved in the folder
 /// `GLYPHBIND_SAVE`, and choosing one to open is cancelled.
-#[cfg(all(feature = "demo", not(any(target_os = "android", target_os = "linux"))))]
+#[cfg(all(feature = "demo", not(any(mobile, target_os = "linux"))))]
 mod demo {
     use std::path::{Path, PathBuf};
 
@@ -120,8 +120,8 @@ mod linux {
 #[cfg(target_os = "linux")]
 pub use linux::missing;
 
-#[cfg(target_os = "android")]
-pub use android::FileDialog;
+#[cfg(mobile)]
+pub use phone::FileDialog;
 
 /// Lets the user choose a file, then runs `then` with it (not at all when they cancel).
 pub fn pick_file(app: &mut GlyphbindApp, dialog: FileDialog, then: impl FnOnce(&mut GlyphbindApp, PathBuf) + 'static) {
@@ -135,7 +135,7 @@ pub fn pick_files(app: &mut GlyphbindApp, dialog: FileDialog, then: impl FnOnce(
 
 type Then = Box<dyn FnOnce(&mut GlyphbindApp, Vec<PathBuf>)>;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn pick(app: &mut GlyphbindApp, dialog: FileDialog, multiple: bool, then: Then) {
     let paths = if multiple { dialog.pick_files() } else { dialog.pick_file().map(|p| vec![p]) };
     if let Some(paths) = paths.filter(|p| !p.is_empty()) {
@@ -143,16 +143,15 @@ fn pick(app: &mut GlyphbindApp, dialog: FileDialog, multiple: bool, then: Then) 
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn pick(app: &mut GlyphbindApp, dialog: FileDialog, multiple: bool, then: Then) {
-    let mimes = mimes_for(&dialog.extensions);
-    crate::android::pick(app, &mimes, multiple, then);
+    crate::mobile::pick(app, &dialog.extensions, multiple, then);
 }
 
 /// The picker's document types for a dialog's file extensions; any type when one is unusual
 /// (Android often labels certificates, recipes and the like as plain binary files).
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn mimes_for(exts: &[String]) -> Vec<&'static str> {
+pub fn mimes_for(exts: &[String]) -> Vec<&'static str> {
     let mut out = Vec::new();
     for e in exts {
         let m = match e.to_lowercase().as_str() {
@@ -175,8 +174,8 @@ fn mimes_for(exts: &[String]) -> Vec<&'static str> {
     out
 }
 
-#[cfg(target_os = "android")]
-mod android {
+#[cfg(mobile)]
+mod phone {
     use std::path::{Path, PathBuf};
 
     #[derive(Default, Clone)]
@@ -204,10 +203,10 @@ mod android {
             self
         }
         pub fn pick_folder(self) -> Option<PathBuf> {
-            crate::android::save_target("", true)
+            crate::mobile::save_target("", true)
         }
         pub fn save_file(self) -> Option<PathBuf> {
-            crate::android::save_target(self.file_name.as_deref().unwrap_or("Glyphbind.pdf"), false)
+            crate::mobile::save_target(self.file_name.as_deref().unwrap_or("Glyphbind.pdf"), false)
         }
     }
 }

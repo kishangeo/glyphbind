@@ -1,6 +1,6 @@
 //! Screenshot mode, for the website's gallery only: built with `--features demo` (release
 //! builds never have it). `GLYPHBIND_DEMO` sets up one screen once the document is shown, e.g.
-//! `tool=Organize;dark=1;page=3;palette=redact`. Keys: size (WxH), tool, dark, page, zoom, left (0/1),
+//! `tool=Organize;dark=1;page=3;palette=redact`. Keys: size (WxH), tool, dark, page, zoom, left (0/1), bars (with touch: "top,bottom"),
 //! grid (thumbnail scale), palette (Ctrl+K query), search (sidebar), manual_search, full_check (1),
 //! compare (path of the newer version), highlight (words, comma-separated), status, hand (1),
 //! calib ("50 µm@fx0 fy0 fx1 fy1", the scale bar's ends), view ("fx fy" at the top-left),
@@ -11,8 +11,14 @@
 //! the folder `GLYPHBIND_REC`, for the short films; `packaging/film.py` makes GIF and MP4 of
 //! them. One step a line, places in window points: `wait N` (frames, 15 a second), `to X Y N`,
 //! `click`, `down`, `up`, `scroll DY N`, `type TEXT`, `key Enter`, `rec`, `cut`, `end`.
+//! `shot NAME` (iPhone, iPad): waits until the test script (packaging/ios/screens.sh) has taken a
+//! picture of the whole screen, with the system's keyboard and pickers.
+//! `keyboard`: waits until the on-screen keyboard is there, and says how long it took. The test
+//! script fails when it has not come after 90 seconds.
 //! The mouse and keyboard of the computer are left out meanwhile.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+
+#![cfg_attr(mobile, allow(dead_code))]
 
 use crate::state::{GlyphbindApp, Tool};
 
@@ -167,6 +173,10 @@ pub fn keyboard(ctx: &egui::Context) {
 pub fn insets(ctx: &egui::Context) -> egui::epaint::MarginF32 {
     let up = KEYBOARD.load(std::sync::atomic::Ordering::Relaxed);
     let wide = ctx.viewport_rect().width() > ctx.viewport_rect().height();
+    // bars=62,34: another phone's bars at the top and bottom.
+    if let Some((top, bottom)) = value("bars").and_then(|b| b.split_once(',').and_then(|(t, b)| Some((t.parse().ok()?, b.parse().ok()?)))) {
+        return egui::epaint::MarginF32 { left: 0.0, right: 0.0, top, bottom: if up { 336.0 } else { bottom } };
+    }
     egui::epaint::MarginF32 { left: if wide { 30.0 } else { 0.0 }, right: 0.0, top: 28.0, bottom: if up { if wide { 200.0 } else { 330.0 } } else { 20.0 } }
 }
 
@@ -189,6 +199,10 @@ struct Film {
     n: u64,
     on: bool,
     saved: u32,
+    /// Waiting for the picture to be taken.
+    shot: bool,
+    /// Since when the on-screen keyboard is waited for.
+    keyboard: Option<std::time::Instant>,
     /// Frames since the last click (drawn as a ring).
     clicked: u32,
 }
@@ -202,6 +216,8 @@ enum Step {
     Type(char),
     Key(egui::Key),
     On(bool),
+    Shot(String),
+    Keyboard,
     End,
 }
 
@@ -233,11 +249,22 @@ fn script() -> Film {
             "key" => f.steps.extend(egui::Key::from_name(rest).map(Step::Key)),
             "rec" => f.steps.push_back(Step::On(true)),
             "cut" => f.steps.push_back(Step::On(false)),
+            "shot" => f.steps.push_back(Step::Shot(rest.into())),
+            "keyboard" => f.steps.push_back(Step::Keyboard),
             "end" => f.steps.push_back(Step::End),
             _ => eprintln!("demo: unknown step {line}"),
         }
     }
     f
+}
+
+/// Whether the on-screen keyboard covers the bottom of the window (the bars there are lower).
+fn keyboard_up(ctx: &egui::Context) -> bool {
+    #[cfg(mobile)]
+    let covered = crate::system_bar_gaps(ctx);
+    #[cfg(not(mobile))]
+    let covered = insets(ctx);
+    covered.bottom > 120.0
 }
 
 /// The next step of the film in place of what the mouse and keyboard did.
@@ -257,6 +284,29 @@ pub fn play(ctx: &egui::Context, raw: &mut egui::RawInput) {
     // A pointer at rest sends nothing, or no hint would ever open.
     raw.events = if f.n == 1 { vec![egui::Event::PointerMoved(f.at)] } else { Vec::new() };
     let mut step = f.steps.pop_front();
+    if let (Some(Step::Shot(name)), Some(dir)) = (&step, std::env::var_os("GLYPHBIND_REC")) {
+        // The script takes the picture and removes the file.
+        let file = std::path::PathBuf::from(dir).join("shot");
+        if !f.shot {
+            let _ = std::fs::write(&file, name);
+        }
+        f.shot = file.exists();
+        if f.shot {
+            f.steps.push_front(step.take().unwrap());
+        }
+    }
+    if let Some(Step::Keyboard) = step {
+        let t = f.keyboard.get_or_insert_with(std::time::Instant::now).elapsed();
+        if keyboard_up(ctx) {
+            eprintln!("demo: keyboard up after {:.1} s", t.as_secs_f32());
+            f.keyboard = None;
+        } else if t.as_secs() >= 90 {
+            eprintln!("demo: no keyboard");
+            f.keyboard = None;
+        } else {
+            f.steps.push_front(Step::Keyboard);
+        }
+    }
     while let Some(Step::On(on)) = step {
         f.on = on;
         step = f.steps.pop_front();

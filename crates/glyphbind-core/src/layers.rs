@@ -155,7 +155,7 @@ pub fn flatten_layers(doc: &mut Document) -> Result<usize> {
         }
     }
     let removed = std::cell::Cell::new(0usize);
-    crate::colour::rewrite_streams(doc, |ops| {
+    crate::colour::rewrite_streams(doc, |_, ops| {
         let mut out = Vec::with_capacity(ops.len());
         let mut skip_depth = 0usize; // > 0 while inside hidden marked content
         let mut changed = false;

@@ -54,6 +54,16 @@ fn round_value(v: f64) -> bool {
     [1.0, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 10.0].iter().any(|n| (m - n).abs() < 1e-6)
 }
 
+/// "12 µm", "15 µm", "350 µm": rarer, and one digit away from a round value. They count when every
+/// reading of the label says so.
+fn rare_value(v: f64) -> bool {
+    if v <= 0.0 || !v.is_finite() {
+        return false;
+    }
+    let m = v / 10f64.powf(v.log10().floor());
+    [1.2, 1.5, 3.5].iter().any(|n| (m - n).abs() < 1e-6)
+}
+
 /// Scale-bar labels read by OCR often have µ read as u, p, j or y, and 0 as O.
 fn parse_ocr_length(text: &str) -> Option<(f64, String)> {
     // ".2mm": a digit was lost before the point (0.2 mm), or the point is a speck (2 mm).
@@ -82,6 +92,10 @@ fn parse_ocr_length(text: &str) -> Option<(f64, String)> {
     } else {
         num.to_string()
     };
+    // "05 nm" is no label: a digit was misread.
+    if num.len() > 1 && num.starts_with('0') && num[1..].starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
     // "rn" is a misread "m".
     let unit = unit.trim().to_lowercase().replace("rn", "m");
     // 60 µm is rare, and a likely misreading of garbled print: only with a clean unit.
@@ -93,7 +107,7 @@ fn parse_ocr_length(text: &str) -> Option<(f64, String)> {
         "m" if slashed => "µm".to_string(),
         u => u.replace('0', "o"),
     };
-    parse_length(&format!("{num} {unit}")).filter(|(v, _)| round_value(*v) && !(doubtful && num.trim_start_matches(['0', '.', ',']).starts_with('6')))
+    parse_length(&format!("{num} {unit}")).filter(|(v, _)| (round_value(*v) || rare_value(*v) && !doubtful) && !(doubtful && num.trim_start_matches(['0', '.', ',']).starts_with('6')))
 }
 
 /// Labels in the page's own text: a number followed by a length unit.
@@ -147,7 +161,12 @@ fn text_labels(doc: &Document, page: u32, to_px: &dyn Fn(f64, f64) -> (f64, f64)
 /// `thick` thickens the strokes first: dot-matrix data-bar fonts read as noise otherwise.
 /// `clear` blanks what runs off the edge of the area (see `clear_border`).
 fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink: Option<(u8, bool)>, thick: bool, clear: bool) -> Vec<Label> {
-    let mut out = Vec::new();
+    ocr_area(img, r, tesseract, zoom, ink, thick, clear).0
+}
+
+/// [`ocr_labels`], and the boxes of the ordinary words (four letters and more) read there.
+fn ocr_area(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink: Option<(u8, bool)>, thick: bool, clear: bool) -> (Vec<Label>, Vec<[f64; 4]>) {
+    let mut out = (Vec::new(), Vec::new());
     let (x0, y0) = (r[0].max(0.0) as u32, r[1].max(0.0) as u32);
     let (x1, y1) = ((r[2].max(0.0) as u32).min(img.width), (r[3].max(0.0) as u32).min(img.height));
     if x1 <= x0 + 20 || y1 <= y0 + 10 {
@@ -168,12 +187,21 @@ fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink:
         Some((ink, true)) => vec![gray.iter().map(|v| (v.abs_diff(ink) as u32 * 2).min(255) as u8).collect()],
         None => vec![gray.clone(), gray.iter().map(|v| 255 - v).collect()],
     };
-    for mut px in passes {
+    let read = |mut px: Vec<u8>| {
         if clear {
             clear_border(&mut px, w as usize, h as usize);
         }
         let px = if thick { darkest_around(&px, w, h, zoom.max(1)) } else { px };
-        let found = ocr_words(tesseract, &px, w, h);
+        ocr_words(tesseract, &px, w, h)
+    };
+    // (Side by side: both readings of a scanned page take seconds.)
+    let words: Vec<_> = std::thread::scope(|s| {
+        let runs: Vec<_> = passes.into_iter().map(|px| s.spawn(|| read(px))).collect();
+        runs.into_iter().map(|r| r.join().unwrap_or_default()).collect()
+    });
+    let place = |b: &[f64; 4]| [b[0] / z + x0 as f64, b[1] / z + y0 as f64, b[2] / z + x0 as f64, b[3] / z + y0 as f64];
+    for found in words {
+        out.1.extend(found.iter().filter(|(t, _, _)| t.chars().filter(|c| c.is_alphabetic()).count() >= 4 && parse_ocr_length(t).is_none()).map(|(_, b, _)| place(b)));
         for i in 0..found.len() {
             let (t, b, line) = &found[i];
             // The microscope's data bar also prints the working distance ("WD 10.0 mm").
@@ -191,7 +219,7 @@ fn ocr_labels(img: &RenderedPage, r: [f64; 4], tesseract: &Path, zoom: u32, ink:
                 if after.is_some_and(|n| n.0.len() >= 3 && n.0.chars().all(|c| c.is_ascii_lowercase()) && n.1[0] - b[2] < b[3] - b[1]) {
                     continue;
                 }
-                out.push(Label { value, unit, text, bbox: [b[0] / z + x0 as f64, b[1] / z + y0 as f64, b[2] / z + x0 as f64, b[3] / z + y0 as f64], from_image: true, zoom });
+                out.0.push(Label { value, unit, text, bbox: place(&b), from_image: true, zoom });
             }
         }
     }
@@ -234,7 +262,7 @@ fn darkest_around(px: &[u8], w: u32, h: u32, r: u32) -> Vec<u8> {
 }
 
 /// Words Tesseract finds in a gray image: text, box in pixels and a line key.
-fn ocr_words(tesseract: &Path, gray: &[u8], w: u32, h: u32) -> Vec<(String, [f64; 4], (u32, u32, u32))> {
+pub(crate) fn ocr_words(tesseract: &Path, gray: &[u8], w: u32, h: u32) -> Vec<(String, [f64; 4], (u32, u32, u32))> {
     let mut png = Vec::new();
     {
         let mut e = png::Encoder::new(&mut png, w, h);
@@ -272,6 +300,11 @@ struct Bar {
 
 /// Thin horizontal bars of light or dark pixels inside `win` (pixels).
 fn bars_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, max_len: u32) -> Vec<Bar> {
+    strokes_in(img, win, min_len, max_thick, max_len, 90)
+}
+
+/// [`bars_in`], where what is darker than `black` counts as dark.
+fn strokes_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, max_len: u32, black: u32) -> Vec<Bar> {
     let lum = |x: u32, y: u32| {
         let i = ((y * img.width + x) * 4) as usize;
         (img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10
@@ -280,7 +313,7 @@ fn bars_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, max_
     let (least, min_len) = (min_len, min_len.min(12));
     let mut out = Vec::new();
     for dark in [true, false] {
-        let on = |x: u32, y: u32| if dark { lum(x, y) < 90 } else { lum(x, y) > 170 };
+        let on = |x: u32, y: u32| if dark { lum(x, y) < black } else { lum(x, y) > 170 };
         // Runs per row.
         let mut rows: Vec<Vec<(u32, u32)>> = Vec::new();
         for y in win[1]..win[3] {
@@ -328,8 +361,16 @@ fn bars_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, max_
                     let open = |y: u32| (a..=b).filter(|&x| on(x, y)).count() < (len as usize) * 3 / 4;
                     // Nor a piece of a longer line: the frayed first or last row of a bar would give
                     // it a wrong length.
-                    let piece = [y0.checked_sub(1), y0.checked_sub(2), Some(y1 + 1), Some(y1 + 2)].into_iter().flatten().filter(|y| *y < img.height).any(|y| {
+                    // (Not the blurred rows next to a thick bar, which run on into dark or light grains there;
+                    // it can have rounded corners too.)
+                    let rim = (thick / 2).clamp(2, 4);
+                    let near = if thick >= 6 { rim } else { 1 };
+                    let piece = [y0.checked_sub(near), y0.checked_sub(near + 1), Some(y1 + near), Some(y1 + near + 1)].into_iter().flatten().filter(|y| *y < img.height).any(|y| {
                         let mid = (a + b) / 2;
+                        // (Joined to it: not the white page a few rows below.)
+                        if !(y.min(y1)..=y.max(y0)).all(|y| on(mid, y)) {
+                            return false;
+                        }
                         let from = (0..=mid).rev().take_while(|x| on(*x, y)).last();
                         let to = (mid..img.width).take_while(|x| on(*x, y)).last();
                         from.zip(to).is_some_and(|(f, t)| f <= a + 1 && t + 1 >= b && t - f > b - a + 3)
@@ -345,11 +386,25 @@ fn bars_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, max_
                             };
                             (1..=40i64).filter(line).count() >= 34
                         };
-                        // (Under the middle of the bar as well: that is the white page below a figure.)
-                        [a, b].iter().all(|x| (x.saturating_sub(4)..=(x + 4).min(img.width - 1)).any(upright)) && (dark || ![a + len / 3, a + len / 2, b - len / 3].into_iter().all(upright))
+                        // (A dark picture is not equally dark everywhere.)
+                        let under = |x: u32| if dark { (1..=40i64).map(|k| if step < 0 { y0 as i64 - k } else { y1 as i64 + k }).filter(|y| (0..img.height as i64).contains(y) && lum(x, *y as u32) < 130).count() >= 30 } else { upright(x) };
+                        // (Under the middle of the bar as well: that is the white page below a figure, or a dark picture around the box of a label.)
+                        // (Longer than 80 points one end is enough: the white gap between two panels.)
+                        let ends = [a, b].into_iter().filter(|&x| (x.saturating_sub(4)..=(x + 4).min(img.width - 1)).any(upright)).count();
+                        (ends == 2 || ends == 1 && !dark && len as f32 > 80.0 * PX_PER_PT) && ![a + len / 3, a + len / 2, b - len / 3].into_iter().all(under)
                     };
                     let side = turns(-1) || turns(1);
-                    if !piece && !side && (y0 < 2 || open(y0 - 1) || open(y0 - 2)) && (y1 + 2 >= img.height || open(y1 + 1) || open(y1 + 2)) {
+                    if !piece && !side && (y0 < rim || (1..=rim).any(|k| open(y0 - k))) && (y1 + rim >= img.height || (1..=rim).any(|k| open(y1 + k))) {
+                        // A white bar on light grey ground (or black on dark) ends where its own shade does.
+                        let (mid, my) = ((a + b) / 2, (y0 + y1) / 2);
+                        let ink = lum(mid, my);
+                        let other = |x: u32| lum(x, my).abs_diff(ink) >= 35;
+                        let ends = |x: &u32| (*x..*x + 4).all(other);
+                        let (mut a, mut b) = (a, b);
+                        if thick >= 4 {
+                            b = (mid..b.saturating_sub(3)).find(ends).map_or(b, |x| x - 1);
+                            a = (a + 3..=mid).rev().find(|x| (*x - 3..=*x).all(other)).map_or(a, |x| x + 1);
+                        }
                         out.push((dark, Bar { x0: a, x1: b, y0, y1 }));
                     }
                 }
@@ -365,11 +420,209 @@ fn bars_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, max_
             // (Nine pixels out as well: the end strokes of a bracket-shaped bar are thinner.)
             let flanked = |b: &Bar, y: u32, dark: bool| b.x0 >= 9 && b.x1 + 9 < img.width && [b.x0 - 4, b.x1 + 4, b.x0 - 9, b.x1 + 9].iter().all(|x| if dark { lum(*x, y) < 90 } else { lum(*x, y) > 170 });
             // (Both on the other's ground: the shorter one is the bar.)
-            let bar = b.x1 - b.x0 < o.x1 - o.x0 && flanked(b, (b.y0 + b.y1) / 2, *other);
+            // (Or it lies in a box of the other ink with a margin of a few pixels all around.)
+            let is = |x: u32, y: u32, dark: bool| if dark { lum(x, y) < 90 } else { lum(x, y) > 170 };
+            let (mid, my) = ((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+            let boxed = || b.x0 >= 3 && b.x1 + 3 < img.width && b.y0 >= 3 && b.y1 + 3 < img.height && [(b.x0 - 3, my), (b.x1 + 3, my), (mid, b.y0 - 3), (mid, b.y1 + 3)].iter().all(|p| is(p.0, p.1, *other));
+            let bar = b.x1 - b.x0 < o.x1 - o.x0 && (flanked(b, my, *other) || boxed());
             ink != other && (o.y0 > b.y1 && o.y0 - b.y1 <= 12 || b.y0 > o.y1 && b.y0 - o.y1 <= 12) && shared * 10 >= len * 7 && flanked(o, y, *ink) && !bar
         })
     };
     out.iter().filter(|b| b.1.x1 - b.1.x0 + 1 >= least && !strip(b)).map(|b| b.1).collect()
+}
+
+/// The scales Hitachi microscopes write into an image: eleven small light dots in a row, equally
+/// far apart, on the dark data bar. The label gives the length from the first to the last.
+fn dotted_in(img: &RenderedPage, win: [u32; 4]) -> Vec<Bar> {
+    let lum = |x: u32, y: u32| {
+        let i = ((y * img.width + x) * 4) as usize;
+        (img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10
+    };
+    let on = |x: u32, y: u32| lum(x, y) > 120;
+    // The light run around `x` in row `y` (or within a pixel or two of it), if it is a dot's.
+    let dot = |x: f64, y: f64, wide: f64| -> Option<(f64, f64)> {
+        let y = y.round();
+        if y < win[1] as f64 || y >= win[3] as f64 {
+            return None;
+        }
+        let x = [0.0, -1.0, 1.0, -2.0, 2.0].iter().map(|d| (x + d).round()).find(|x| *x >= win[0] as f64 && *x < win[2] as f64 && on(*x as u32, y as u32))? as u32;
+        let a = (win[0]..=x).rev().take_while(|x| on(*x, y as u32)).last()?;
+        let b = (x..win[2]).take_while(|x| on(*x, y as u32)).last()?;
+        let w = (b - a + 1) as f64;
+        (w <= wide).then_some(((a + b) as f64 / 2.0, w))
+    };
+    let mut rows: Vec<(f64, f64, u32, u32)> = Vec::new(); // (first dot, last dot, top, bottom)
+    for y in win[1]..win[3] {
+        let mut last: Option<(f64, f64)> = None;
+        let mut x = win[0];
+        while x < win[2] {
+            if !on(x, y) {
+                x += 1;
+                continue;
+            }
+            let from = x;
+            while x < win[2] && on(x, y) {
+                x += 1;
+            }
+            let here = ((from + x - 1) as f64 / 2.0, (x - from) as f64);
+            let Some(first) = last.replace(here).filter(|f| f.1 >= 2.0 && f.1 <= 14.0 && here.1 <= 14.0) else { continue };
+            let step = here.0 - first.0;
+            if !(6.0..=90.0).contains(&step) || first.1.max(here.1) > 0.5 * step {
+                continue;
+            }
+            // Scans are tilted a little: up to six pixels over the row.
+            for tilt in [0.0, -0.3, 0.3, -0.6, 0.6] {
+                let wide = (0.5 * step).min(14.0);
+                let mut at = vec![first.0, here.0];
+                while at.len() < 12 {
+                    let k = at.len() as f64;
+                    // (The step is known better with every dot.)
+                    let next = first.0 + (at[at.len() - 1] - first.0) / (k - 1.0) * k;
+                    match dot(next, y as f64 + tilt * k, wide) {
+                        Some((c, _)) => at.push(c),
+                        None => break,
+                    }
+                }
+                let d = (at[at.len() - 1] - first.0) / (at.len() - 1) as f64;
+                let even = at.iter().enumerate().all(|(k, x)| (x - first.0 - d * k as f64).abs() <= 1.0 + 0.04 * d);
+                // The last one or two are often cut off with the picture's edge, or run into the
+                // white page there: ten steps are known from the others.
+                let missing = 11 - at.len().min(11);
+                let page = |x: f64| x + 1.0 >= win[2] as f64 || (0..12).all(|k| (x + k as f64) as u32 >= win[2] || lum((x + k as f64) as u32, (y as f64 + tilt * 10.0).round().max(0.0) as u32) > 235);
+                let cut = || (1..=2).contains(&missing) && page(at[at.len() - 1] + 1.4 * d);
+                // Eleven, no more: a dotted line in a drawing goes on. And nothing between them.
+                let clear = || (0..at.len() - 1).all(|k| {
+                    let (a, b) = ((at[k] + 0.35 * d) as u32, (at[k + 1] - 0.35 * d) as u32);
+                    (a..=b).all(|x| !on(x, (y as f64 + tilt * k as f64).round() as u32))
+                });
+                if (at.len() == 11 || cut()) && even && dot(first.0 - d, y as f64 - tilt, wide).is_none() && clear() {
+                    match rows.iter_mut().find(|r| (r.0 - first.0).abs() <= 3.0 && (r.1 - first.0 - 10.0 * d).abs() <= 4.0 && y - r.3 <= 3) {
+                        Some(r) => r.3 = y,
+                        None => rows.push((first.0, first.0 + 10.0 * d, y, y)),
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    rows.into_iter().filter(|r| r.3 > r.2).map(|(a, b, y0, y1)| Bar { x0: a.round() as u32, x1: (b.round() as u32).saturating_sub(1), y0, y1 }).collect()
+}
+
+/// The connected patches lighter than `least` inside `win`: their pixels (y * width + x, inside
+/// `win`; none kept of patches over 40 pixels wide or high) and box.
+fn light_patches(img: &RenderedPage, win: [u32; 4], least: u32) -> Vec<(Vec<usize>, [usize; 4])> {
+    let (w, h) = (win[2].saturating_sub(win[0]) as usize, win[3].saturating_sub(win[1]) as usize);
+    let light = |x: usize, y: usize| {
+        let i = ((y + win[1] as usize) * img.width as usize + x + win[0] as usize) * 4;
+        img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32 > least * 10
+    };
+    let mut seen = vec![false; w * h];
+    let mut out = Vec::new();
+    for start in 0..w * h {
+        if seen[start] || !light(start % w, start / w) {
+            continue;
+        }
+        seen[start] = true;
+        let mut patch = vec![start];
+        let mut b = [start % w, start / w, start % w, start / w];
+        let mut at = 0;
+        while at < patch.len() {
+            let (x, y) = (patch[at] % w, patch[at] / w);
+            b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
+            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                if nx < w && ny < h && !seen[ny * w + nx] && light(nx, ny) {
+                    seen[ny * w + nx] = true;
+                    patch.push(ny * w + nx);
+                }
+            }
+            at += 1;
+        }
+        if b[2] - b[0] < 40 && b[3] - b[1] < 40 {
+            out.push((patch, b));
+        }
+    }
+    out
+}
+
+/// The label under eleven squares ([`squares_in`]), which ends below the last one. It lies on the
+/// micrograph as they do, so only patches of the size of a letter are kept, at four levels of light.
+fn label_of_squares(img: &RenderedPage, b: &Bar, dot: f64, tesseract: &Path) -> Vec<Label> {
+    let at = |v: f64, most: u32| v.max(0.0).min(most as f64) as u32;
+    let win = [at(b.x1 as f64 - 16.0 * dot, img.width), at(b.y0 as f64 + 1.7 * dot, img.height), at(b.x1 as f64 + 2.0 * dot, img.width), at(b.y0 as f64 + 7.0 * dot, img.height)];
+    const ZOOM: usize = 3;
+    const RIM: usize = 30;
+    let (w, h) = (win[2].saturating_sub(win[0]) as usize, win[3].saturating_sub(win[1]) as usize);
+    let (pw, ph) = (w * ZOOM + 2 * RIM, h * ZOOM + 2 * RIM);
+    let mut out = Vec::new();
+    for least in [130, 145, 160, 180] {
+        let mut px = vec![255u8; pw * ph];
+        for (patch, [x0, y0, x1, y1]) in light_patches(img, win, least) {
+            let (lw, lh) = ((x1 - x0 + 1) as f64 / dot, (y1 - y0 + 1) as f64 / dot);
+            if !(1.1..=3.0).contains(&lh) || lw > 4.5 {
+                continue;
+            }
+            for p in patch {
+                for k in 0..ZOOM * ZOOM {
+                    px[(RIM + p / w * ZOOM + k / ZOOM) * pw + RIM + p % w * ZOOM + k % ZOOM] = 0;
+                }
+            }
+        }
+        let place = |v: f64, from: u32| (v - RIM as f64) / ZOOM as f64 + from as f64;
+        for (text, r, _) in ocr_words(tesseract, &px, pw as u32, ph as u32) {
+            // (No unit of a microscope has an "o": it is a zero.)
+            let text = text.replace(['O', 'o'], "0");
+            if let Some((value, unit)) = parse_ocr_length(&text) {
+                out.push(Label { value, unit, text, bbox: [place(r[0], win[0]), place(r[1], win[1]), place(r[2], win[0]), place(r[3], win[1])], from_image: true, zoom: ZOOM as u32 });
+            }
+        }
+    }
+    out
+}
+
+/// The same eleven dots written over the micrograph itself, without a data bar: small light
+/// squares, mostly hollow, each with a dark outline that parts it from the light grains around.
+/// With the width of a dot, its dimmer rim included.
+fn squares_in(img: &RenderedPage, win: [u32; 4]) -> Vec<(Bar, f64)> {
+    // Light patches of the size of a dot, nearly square.
+    let h = win[3].saturating_sub(win[1]) as usize;
+    let mut dots: Vec<[f64; 4]> = Vec::new(); // middle x, middle y, width, top
+    for (_, [x0, y0, x1, y1]) in light_patches(img, win, 150) {
+        let (dw, dh) = (x1 - x0 + 1, y1 - y0 + 1);
+        if (3..=14).contains(&dw) && dw.abs_diff(dh) <= 2 {
+            dots.push([(x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0, dw as f64, y0 as f64]);
+        }
+    }
+    // Row by row, so that a dot's neighbours are looked for in a few rows only.
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new(); h + 1];
+    for (i, d) in dots.iter().enumerate() {
+        rows[d[1] as usize].push(i);
+    }
+    let near = |x: f64, y: f64, dw: f64| {
+        let y = y as usize;
+        (y.saturating_sub(1)..=(y + 1).min(h)).any(|r| rows[r].iter().any(|i| (dots[*i][0] - x).abs() <= 1.5 && (dots[*i][2] - dw).abs() <= 2.0))
+    };
+    let mut out: Vec<(Bar, f64)> = Vec::new();
+    for a in &dots {
+        let y = a[1] as usize;
+        for b in (y.saturating_sub(1)..=(y + 1).min(h)).flat_map(|r| &rows[r]).map(|i| &dots[*i]) {
+            let step = (b[0] - a[0]) / 10.0;
+            if !(6.0..=90.0).contains(&step) || step < 1.8 * a[2] || (a[2] - b[2]).abs() > 2.0 {
+                continue;
+            }
+            // Eleven, no more, of which one may have run into a light grain.
+            let there = (1..10).filter(|k| near(a[0] + step * *k as f64, a[1], a[2])).count();
+            if there < 8 || near(a[0] - step, a[1], a[2]) || near(b[0] + step, a[1], a[2]) {
+                continue;
+            }
+            let (x0, x1) = (win[0] + a[0].round() as u32, win[0] + b[0].round() as u32);
+            if !out.iter().any(|(o, _)| o.x0.abs_diff(x0) <= 3 && o.x1.abs_diff(x1) <= 3 && o.y0.abs_diff(win[1] + a[3] as u32) <= 3) {
+                // (The top rim: the middle of a hollow dot is dark, and the bar's tone is the label's.)
+                let top = win[1] + a[3] as u32;
+                out.push((Bar { x0, x1: x1.saturating_sub(1), y0: top, y1: top + 1 }, a[2] + 2.0));
+            }
+        }
+    }
+    out
 }
 
 /// The bar that belongs to `label`: close to it, above, below or beside it.
@@ -388,11 +641,40 @@ fn bar_for(img: &RenderedPage, l: &Label, region: [f64; 4], text_boxes: &[[f64; 
     }
     let max_len = ((region[2] - region[0]) * 0.8) as u32;
     // A scale bar is at least about half as long as its label ("100 µm" over a 25 µm-wide stub is not one).
-    let bars = bars_in(img, win, (0.8 * h).max(0.5 * (l.bbox[2] - l.bbox[0])).max(8.0) as u32, (1.2 * h).max(3.0) as u32, max_len);
+    // (A thick one at the middle of a long label, "50 micron", may be shorter.)
     let (cx, cy) = ((l.bbox[0] + l.bbox[2]) / 2.0, (l.bbox[1] + l.bbox[3]) / 2.0);
+    let least_for = |f: f64| (0.8 * h).max(f * (l.bbox[2] - l.bbox[0])).max(8.0) as u32;
+    let (least, thick) = (least_for(0.5), (1.2 * h).max(3.0) as u32);
+    let mut bars = bars_in(img, win, least_for(0.3), thick, max_len);
+    bars.retain(|b| b.x1 - b.x0 + 1 >= least || b.y1 - b.y0 >= 3 && ((b.x0 + b.x1) as f64 / 2.0 - cx).abs() < h);
+    let lum = |x: u32, y: u32| {
+        let i = ((y.min(img.height - 1) * img.width + x.min(img.width - 1)) * 4) as usize;
+        (img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10
+    };
+    let good = |b: &Bar| !is_edge(img, b) && !is_ground(img, &l.bbox, b);
+    if !l.from_image || !bars.iter().any(good) {
+        // A gray bar on white, over or under a label of the page's text or in the white box of a picture's label.
+        let off = if l.from_image { 4 } else { 6 };
+        // (One place may lie under the tail of a "µ".)
+        let on_white = |b: &Bar| (0..=4).map(|k| b.x0 + (b.x1 - b.x0) * k / 4).filter(|x| lum(*x, b.y0.saturating_sub(off)) > 225 && lum(*x, b.y1 + off) > 225).count() >= 4;
+        let gray: Vec<Bar> = strokes_in(img, win, least, thick, max_len, 180).into_iter().filter(|b| on_white(b) && !bars.iter().any(|o| o.y0 <= b.y1 + 1 && o.y1 + 1 >= b.y0 && o.x0 <= b.x1 && o.x1 >= b.x0)).collect();
+        bars.extend(gray);
+    }
+    if !l.from_image {
+        // A bar with its label set into it: "———— 100 m ————".
+        let beside = |b: &&Bar| b.y0 as f64 <= cy + 0.3 * h && b.y1 as f64 >= cy - 0.3 * h;
+        let left = bars.iter().filter(beside).find(|b| (b.x1 as f64) < l.bbox[0] + 2.0 && l.bbox[0] - (b.x1 as f64) < h);
+        let right = bars.iter().filter(beside).find(|b| b.x0 as f64 > l.bbox[2] - 2.0 && b.x0 as f64 - l.bbox[2] < h);
+        if let Some((a, b)) = left.zip(right).filter(|(a, b)| a.y0.abs_diff(b.y0) <= 1 && a.y1.abs_diff(b.y1) <= 1) {
+            // (To its ends, also past the part of the page looked at.)
+            let (y, ink) = ((a.y0 + a.y1) / 2, lum((a.x0 + a.x1) / 2, (a.y0 + a.y1) / 2));
+            let on = |x: &u32| lum(*x, y).abs_diff(ink) < 60;
+            return Some(Bar { x0: (0..=a.x0).rev().take_while(on).last()?, x1: (b.x1..img.width).take_while(on).last()?, ..*a });
+        }
+    }
     bars.into_iter()
         // (A bar may lie inside the box read around its label; the ground of the letters may too.)
-        .filter(|b| !l.from_image || !is_ground(img, &l.bbox, b))
+        .filter(|b| !is_edge(img, b) && (l.from_image || !is_frame(img, b)) && (!l.from_image || !is_ground(img, &l.bbox, b)))
         // Not a dash, underline or rule inside a line of text.
         .filter(|b| !text_boxes.iter().any(|t| (b.x0 as f64) < t[2] && (b.x1 as f64) > t[0] && (b.y0 as f64) < t[3] && (b.y1 as f64) > t[1]))
         .min_by(|a, b| {
@@ -408,6 +690,47 @@ fn bar_for(img: &RenderedPage, l: &Label, region: [f64; 4], text_boxes: &[[f64; 
             };
             d(a).total_cmp(&d(b))
         })
+}
+
+/// Whether `b` is the edge of a picture or of a box rather than a bar: it does not stand out, darker
+/// or lighter, from both what lies above it and what lies below it.
+fn is_edge(img: &RenderedPage, b: &Bar) -> bool {
+    let lum = |x: u32, y: u32| {
+        let i = ((y * img.width + x) * 4) as usize;
+        (img.rgba[i] as i32 * 3 + img.rgba[i + 1] as i32 * 6 + img.rgba[i + 2] as i32) / 10
+    };
+    let stands_out = |x: &u32| {
+        let ink = lum(*x, (b.y0 + b.y1) / 2);
+        // (The rows next to a bar are blurred.)
+        let side = |step: i64, sign: i32| {
+            (2..=4i64).any(|k| {
+                let y = if step < 0 { b.y0 as i64 - k } else { b.y1 as i64 + k };
+                !(0..img.height as i64).contains(&y) || (lum(*x, y as u32) - ink) * sign >= 50
+            })
+        };
+        [1, -1].iter().any(|s| side(-1, *s) && side(1, *s))
+    };
+    // (A third: every other piece of a checkered bar is white on white.)
+    (b.x0..=b.x1).filter(stands_out).count() * 3 < (b.x1 - b.x0 + 1) as usize
+}
+
+/// Whether `b` is a side of the frame of a drawing or graph: a line runs up from it near both ends,
+/// or down, as far as no end stroke of a bar does. (Its length would include the ticks at the corners.)
+fn is_frame(img: &RenderedPage, b: &Bar) -> bool {
+    let dark = |x: u32, y: i64| {
+        let i = ((y as u32 * img.width + x) * 4) as usize;
+        (img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10 < 150
+    };
+    let (len, tall) = (b.x1 - b.x0 + 1, 30 * PX_PER_PT as i64);
+    // (A line, light beside it: a dark picture is dark there too.)
+    let line = |x: u32, y: i64| dark(x, y) && [x.checked_sub(6), x.checked_add(6)].into_iter().flatten().any(|o| o < img.width && !dark(o, y));
+    let runs = |x: u32, step: i64| {
+        let y = |k: i64| if step < 0 { b.y0 as i64 - k } else { b.y1 as i64 + k };
+        let (first, last) = (y(1).min(y(tall)), y(1).max(y(tall)));
+        first >= 0 && last < img.height as i64 && (first..=last).all(|y| dark(x, y)) && (first..=last).filter(|y| line(x, *y)).count() as i64 * 10 >= tall * 8
+    };
+    let near = len / 20 + 1;
+    [-1, 1].iter().any(|s| (b.x0..=b.x0 + near).any(|x| runs(x, *s)) && (b.x1 - near.min(b.x1)..=b.x1).any(|x| runs(x, *s)))
 }
 
 /// Whether `b`, a stroke in the label's box or just off it, is the ground between or under the letters
@@ -443,6 +766,85 @@ fn sits_at(l: &[f64; 4], b: &Bar) -> bool {
     at_end || l[2].min(x1) - l[0].max(x0) >= 0.5 * lw.min(len)
 }
 
+/// The whole of a checkered bar of which `b` is one field: black and white by turns, all equally long.
+fn checkered(img: &RenderedPage, b: &Bar) -> Bar {
+    let (y, len) = ((b.y0 + b.y1) / 2, b.x1 - b.x0 + 1);
+    let lum = |x: u32| {
+        let i = ((y * img.width + x) * 4) as usize;
+        (img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10
+    };
+    if b.y1 - b.y0 < 2 || lum((b.x0 + b.x1) / 2).abs_diff(128) < 60 {
+        return *b;
+    }
+    let light = lum((b.x0 + b.x1) / 2) > 128;
+    // From an end of the field on, as long as every next one is as long as this (and the ink changes).
+    let far = |from: u32, step: i64| {
+        let (mut end, mut fields) = (from as i64, 0u32);
+        loop {
+            let at = |k: i64| u32::try_from(end + step * k).ok().filter(|x| *x < img.width).map(|x| lum(x) > 128);
+            let Some(ink) = at(3) else { break };
+            let run = (3..=len as i64 * 6 / 5 + 8).take_while(|k| at(*k) == Some(ink)).last().unwrap_or(3);
+            if (ink == light) == (fields % 2 == 1) && (run - len as i64).abs() <= (len as i64 / 10).max(2) {
+                end += step * run;
+                fields += 1;
+            } else {
+                break;
+            }
+        }
+        (end as u32, fields)
+    };
+    let ((x0, left), (x1, right)) = (far(b.x0, -1), far(b.x1, 1));
+    if left.max(right) >= 2 || light && left + right >= 2 { Bar { x0, x1, ..*b } } else { *b }
+}
+
+/// Whether a label `l` belongs to the row of dots `d`: under or over its right half (the other
+/// numbers of the data bar, "WD14.3mm", are farther left), or beside it on the same line.
+fn at_dots(l: &[f64; 4], d: &Bar) -> bool {
+    let (x0, x1, h) = (d.x0 as f64, d.x1 as f64, l[3] - l[1]);
+    let mid = (l[0] + l[2]) / 2.0;
+    mid > (x0 + x1) / 2.0 && l[0] < x1 + 3.0 * h || l[2] <= x0 && x0 - l[2] < 3.0 * h && (d.y0 as f64) < l[3] && d.y1 as f64 > l[1]
+}
+
+/// Whether `b` is only the dark picture seen as a thin strip along the white box around a label
+/// and its bar `o`: that one is clearly thicker and longer.
+fn beside_box(l: &[f64; 4], b: &Bar, o: &Bar) -> bool {
+    let (tb, to) = (b.y1 - b.y0 + 1, o.y1 - o.y0 + 1);
+    let out = |b: &Bar| (b.y0 as f64 - l[3]).max(l[1] - b.y1 as f64);
+    let (lb, lo) = (b.x1 - b.x0, o.x1 - o.x0);
+    tb <= 4 && (to >= 2 * tb && lo > lb || to > tb && lo >= 2 * lb) && out(b) > -0.25 * (l[3] - l[1]) && out(o) < 0.5 * (l[3] - l[1])
+}
+
+/// Of a light and a dark line that touch, whether `a` is the bar: that is in the colour of the
+/// letters, which fill less of the label's box than their ground does.
+/// (The dark strip between white letters and their white bar is no bar.)
+fn in_label_ink(img: &RenderedPage, l: &[f64; 4], a: &Bar, b: &Bar) -> Option<bool> {
+    let lum = |x: u32, y: u32| {
+        let i = ((y * img.width + x) * 4) as usize;
+        ((img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10) as u8
+    };
+    let ink = |b: &Bar| lum((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+    let (ia, ib) = (ink(a), ink(b));
+    let gap = b.y0.saturating_sub(a.y1).max(a.y0.saturating_sub(b.y1));
+    if ia.abs_diff(ib) < 80 || gap > 6 || a.x0.max(b.x0) >= a.x1.min(b.x1) {
+        return None;
+    }
+    // A bar has one tone from end to end, a piece of the picture under the letters mostly not.
+    let uneven = |b: &Bar| {
+        let (y, end) = ((b.y0 + b.y1) / 2, (b.x1 - b.x0) / 10);
+        let tones = (b.x0 + end..=b.x1 - end).map(|x| lum(x, y));
+        tones.clone().max().unwrap_or(0) - tones.min().unwrap_or(0)
+    };
+    let (ua, ub) = (uneven(a), uneven(b));
+    if ua.min(ub) <= 12 && ua.max(ub) >= 30 {
+        return Some(ua < ub);
+    }
+    let (xs, ys) = (l[0].max(0.0) as u32..(l[2].max(0.0) as u32).min(img.width), l[1].max(0.0) as u32..(l[3].max(0.0) as u32).min(img.height));
+    // (The box may hold the bar itself.)
+    let ys = ys.filter(|y| [a, b].iter().all(|k| y + 1 < k.y0 || *y > k.y1 + 1));
+    let share = |i: u8, o: u8| ys.clone().flat_map(|y| xs.clone().map(move |x| (x, y))).filter(|&(x, y)| lum(x, y).abs_diff(i) < lum(x, y).abs_diff(o)).count();
+    Some(share(ia, ib) < share(ib, ia))
+}
+
 /// Of two lines near the same label, whether `a` is rather its bar than `b`: the edge of the box
 /// around a label and its bar, or of the panel, reaches past the bar at both ends; else the nearer.
 fn rather(l: &[f64; 4], a: &Bar, b: &Bar) -> bool {
@@ -476,7 +878,7 @@ fn reading_order<T>(items: &mut [T], at: impl Fn(&T) -> (f64, f64), row: f64) {
 
 /// Finds scale bars on `page`. Labels come from the page's text, and — when
 /// `tesseract` is given — from text burned into the page's images.
-// ponytail: horizontal bars only (vertical ones are rare); segmented (checkered) bars are not joined.
+// ponytail: horizontal bars only (vertical ones are rare).
 pub fn find_scale_bars(doc: &Document, snapshot: &RenderSnapshot, page: u32, tesseract: Option<&Path>) -> Result<Vec<ScaleBar>> {
     find_scale_bars_watched(doc, snapshot, page, tesseract, &std::sync::atomic::AtomicBool::new(false), &crate::library::Progress::default())
 }
@@ -518,9 +920,12 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
             !inside_label && t[0] < zone[2] && t[2] > zone[0] && t[1] < zone[3] && t[3] > zone[1]
         })
     });
+    let mut words: Vec<[f64; 4]> = Vec::new();
     if let Some(t) = tesseract {
         for r in &regions {
-            labels.extend(ocr_labels(&img, *r, t, 1, None, false, false).into_iter().map(|l| Label { zoom: 0, ..l }));
+            let (found, others) = ocr_area(&img, *r, t, 1, None, false, false);
+            labels.extend(found.into_iter().map(|l| Label { zoom: 0, ..l }));
+            words.extend(others);
         }
     }
     let whole = [0.0, 0.0, w, h];
@@ -540,6 +945,23 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
             add(l, b, &mut found);
         }
     }
+    // (Only pictures have labels worth this search: it is for data bars.)
+    let mut squares: Vec<(Bar, f64)> = Vec::new();
+    let dotted: Vec<([f64; 4], Bar)> = if tesseract.is_some() {
+        regions
+            .iter()
+            .flat_map(|r| {
+                let win = [r[0].max(0.0) as u32, r[1].max(0.0) as u32, (r[2] as u32).min(img.width), (r[3] as u32).min(img.height)];
+                let mut bars = dotted_in(&img, win);
+                let more: Vec<(Bar, f64)> = squares_in(&img, win).into_iter().filter(|(m, _)| !bars.iter().any(|b| b.x0.abs_diff(m.x0) <= 6 && b.y0.abs_diff(m.y0) <= 14)).collect();
+                bars.extend(more.iter().map(|m| m.0));
+                squares.extend(more);
+                bars.into_iter().map(|b| (*r, b))
+            })
+            .collect()
+    } else {
+        vec![]
+    };
     // Read a small, enlarged crop around each bar found through the whole image (whole
     // figures misread digits: "50" came out as "90") and around other bar-like strokes
     // whose label was not read at all. Only these enlarged readings give the value.
@@ -547,13 +969,19 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
         // Each crop is read on its own, so all crops of the page are collected first and read
         // on several threads (a figure page took a minute with one Tesseract run after another).
         let mut jobs: Vec<([f64; 4], Bar, Option<[f64; 4]>)> = Vec::new();
+        jobs.extend(dotted.iter().map(|(r, b)| (*r, *b, None)));
         for r in &regions {
             let win = [r[0].max(0.0) as u32, r[1].max(0.0) as u32, (r[2] as u32).min(img.width), (r[3] as u32).min(img.height)];
-            let mut cands = bars_in(&img, win, 12, 24, ((r[2] - r[0]) * 0.5) as u32);
+            // (On the scan of a whole page of text a longer stroke is the rule under a heading.)
+            let text = words.iter().filter(|w| w[0] >= r[0] && w[2] <= r[2] && w[1] >= r[1] && w[3] <= r[3]).count() >= 150;
+            let mut cands = bars_in(&img, win, 12, 24, ((r[2] - r[0]) * if text { 0.25 } else { 0.5 }) as u32);
             cands.retain(|b| !text_boxes.iter().any(|t| (b.x0 as f64) < t[2] && (b.x1 as f64) > t[0] && (b.y0 as f64) < t[3] && (b.y1 as f64) > t[1]));
             cands.retain(|b| !found.iter().any(|(_, o)| same(o, b)));
-            // ponytail: at most 12 crops per image (each is two Tesseract runs); figures with many line-like strokes may keep a bar unread.
-            cands.sort_by_key(|b| std::cmp::Reverse(b.x1 - b.x0));
+            // Nor a stroke of a letter, in a word that was read.
+            cands.retain(|b| !words.iter().any(|w| b.x0 as f64 >= w[0] && b.x1 as f64 <= w[2] && b.y0 as f64 >= w[1] && b.y1 as f64 <= w[3]));
+            // ponytail: at most 12 crops per image (each is two Tesseract runs), and 8 more of thick strokes; figures with many line-like strokes may keep a bar unread.
+            // Thick strokes first: the thin ones are mostly scratches.
+            cands.sort_by_key(|b| std::cmp::Reverse((b.y1 - b.y0 >= 3, b.x1 - b.x0)));
             // Bars located through the whole image come with their label's box: read just that spot.
             let mut located: Vec<(Bar, Option<[f64; 4]>)> = Vec::new();
             for (l, b) in &found {
@@ -567,11 +995,26 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
                     }
                 }
             }
-            jobs.extend(located.into_iter().chain(cands.into_iter().map(|b| (b, None))).take(12).map(|(b, l)| (*r, b, l)));
+            jobs.extend(located.into_iter().chain(cands.into_iter().map(|b| (b, None))).take(20).enumerate().filter(|(n, (b, l))| *n < 12 || l.is_some() || b.y1 - b.y0 >= 3).map(|(_, j)| j).map(|(b, l)| (*r, b, l)));
         }
         let read = |&(r, b, label): &([f64; 4], Bar, Option<[f64; 4]>)| -> Vec<(Label, Bar)> {
-            // (A box that holds the bar too does not tell the label's height.)
-            let label = label.filter(|lb: &[f64; 4]| !(b.y0 as f64 >= lb[1] && b.y1 as f64 <= lb[3] && b.x0 as f64 >= lb[0] - 1.0 && b.x1 as f64 <= lb[2] + 1.0));
+            if let Some((_, dot)) = squares.iter().find(|(s, _)| same(s, &b)) {
+                let read = label_of_squares(&img, &b, *dot, t);
+                if read.len() >= 2 {
+                    return read.into_iter().map(|l| (l, b)).collect();
+                }
+            }
+            // (A box that holds the bar too does not tell the label's height: a bar narrower than the
+            // label cuts the letters off above or below it, else nothing is known.)
+            let label = label.and_then(|lb: [f64; 4]| {
+                let (y0, y1) = (b.y0 as f64, b.y1 as f64);
+                if !(y0 >= lb[1] && y1 <= lb[3] && b.x0 as f64 >= lb[0] - 1.0 && b.x1 as f64 <= lb[2] + 1.0) {
+                    return Some(lb);
+                }
+                let (above, below) = (y0 - lb[1], lb[3] - y1);
+                let part = if below > above { [lb[0], y1 + 2.0, lb[2], lb[3]] } else { [lb[0], lb[1], lb[2], y0 - 2.0] };
+                ((b.x1 - b.x0) as f64 * 1.5 < lb[2] - lb[0] && part[3] - part[1] >= 12.0 && above.min(below) * 2.0 < above.max(below)).then_some(part)
+            });
             let mut found: Vec<(Label, Bar)> = Vec::new();
             {
                 let crop = match label {
@@ -580,7 +1023,9 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
                         [lb[0].min(b.x0 as f64) - pad, lb[1].min(b.y0 as f64) - pad, lb[2].max(b.x1 as f64) + pad, lb[3].max(b.y1 as f64) + pad]
                     }
                     None => {
-                        let pad = ((b.x1 - b.x0) as f64 * 0.6).max(30.0);
+                        // (A short bar as thick as this has a label much longer than itself.)
+                        let thick = if b.y1 - b.y0 >= 6 { 12.0 * (b.y1 - b.y0) as f64 } else { 0.0 };
+                        let pad = ((b.x1 - b.x0) as f64 * 0.6).max(30.0).max(thick.min(140.0));
                         // (A label of 12 points over a short bar.)
                         let tall = pad.max(12.0 * PX_PER_PT as f64);
                         [b.x0 as f64 - pad, b.y0 as f64 - tall, b.x1 as f64 + pad, b.y1 as f64 + tall]
@@ -635,14 +1080,20 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
                 });
                 let Some(lb) = label else { return found };
                 let z = (40.0 / (lb[3] - lb[1]).max(1.0)).round().clamp(1.0, 4.0) as u32;
+                let row_of_dots = dotted.iter().any(|(_, d)| same(d, &b));
                 let near = |l: &Label, lh: f64| {
+                    if row_of_dots && !at_dots(&l.bbox, &b) {
+                        return false;
+                    }
                     let gap_y = (l.bbox[1] - b.y1 as f64).max(b.y0 as f64 - l.bbox[3]).max(0.0);
                     let gap_x = (l.bbox[0] - b.x1 as f64).max(b.x0 as f64 - l.bbox[2]).max(0.0);
                     // (On the label's own line, as in a microscope's data bar, it may be farther.)
                     gap_y < 3.0 * lh && gap_x < if gap_y == 0.0 { 8.0 * lh } else { 3.0 * lh } && {
                         // (A short bar set at the middle of a long "50 micron".)
                         let middle = ((l.bbox[0] + l.bbox[2]) / 2.0 - (b.x0 + b.x1) as f64 / 2.0).abs() < lh;
-                        (b.x1 - b.x0) as f64 >= if middle { 0.3 } else { 0.5 } * (l.bbox[2] - l.bbox[0])
+                        // (Or a short thick one that starts where its label does.)
+                        let flush = (l.bbox[0] - b.x0 as f64).abs() < 0.3 * lh && b.y1 - b.y0 >= 4;
+                        (b.x1 - b.x0) as f64 >= if middle || flush { 0.3 } else { 0.5 } * (l.bbox[2] - l.bbox[0])
                     }
                 };
                 // Thickened strokes only when the plain readings did not agree twice (dot-matrix fonts).
@@ -693,8 +1144,10 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
                 if !settled && (point || found.iter().all(|(l, _)| Some(l.value) == number)) {
                     let pad = 0.6 * (lb[3] - lb[1]);
                     let alone = [(lb[0] - pad).max(r[0]), (lb[1] - pad).max(r[1]), (lb[2] + pad).min(r[2]), (lb[3] + pad).min(r[3])];
-                    let plain: Vec<Label> = [1, 2].into_iter().flat_map(|zoom| ocr_labels(&img, alone, t, zoom, None, false, false)).collect();
-                    if plain.len() >= 3 && plain.iter().all(|l| same(l, &plain[0]) && near(l, (l.bbox[3] - l.bbox[1]).max(6.0))) && number.is_none_or(|n| n == plain[0].value) {
+                    let plain: Vec<Label> = [1, 2, 3].into_iter().flat_map(|zoom| ocr_labels(&img, alone, t, zoom, None, false, false)).collect();
+                    // (Two are enough where they say the same as those before.)
+                    let enough = plain.len() >= 3 || plain.len() == 2 && !found.is_empty() && found.iter().all(|(l, _)| same(l, &plain[0]));
+                    if enough && plain.iter().all(|l| same(l, &plain[0]) && near(l, (l.bbox[3] - l.bbox[1]).max(6.0))) && number.is_none_or(|n| n == plain[0].value) {
                         found = plain.into_iter().map(|l| (l, b)).collect();
                     }
                 }
@@ -716,19 +1169,51 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
                 });
             }
         });
-        found.extend(done.into_inner().unwrap().into_iter().flatten());
+        let mut done = done.into_inner().unwrap();
+        // A label read for its row of squares: what was made of it for a stroke nearby does not count.
+        let own: Vec<(usize, [f64; 4])> = (0..done.len()).filter(|i| done[*i].len() >= 2 && squares.iter().any(|(s, _)| same(s, &jobs[*i].1))).map(|i| (i, done[i][0].0.bbox)).collect();
+        for (i, v) in done.iter_mut().enumerate() {
+            v.retain(|(l, _)| {
+                let (x, y) = ((l.bbox[0] + l.bbox[2]) / 2.0, (l.bbox[1] + l.bbox[3]) / 2.0);
+                !own.iter().any(|(j, o)| i != *j && x > o[0] && x < o[2] && y > o[1] && y < o[3])
+            });
+        }
+        found.extend(done.into_iter().flatten());
     }
     found.retain(|(l, _)| !l.from_image || l.zoom > 0);
     // A label well read beside a stroke that is not its bar: its own is looked for.
     for (l, b) in &mut found {
-        if l.from_image && is_ground(&img, &l.bbox, b) {
+        if l.from_image && (is_edge(&img, b) || is_ground(&img, &l.bbox, b)) {
             *b = bar_for(&img, l, region_of(l), &text_boxes).unwrap_or(*b);
         }
+    }
+    for (l, b) in found.iter_mut().filter(|(l, b)| l.from_image && b.y1 - b.y0 < 4) {
+        let r = region_of(l);
+        let (lw, lh) = (l.bbox[2] - l.bbox[0], l.bbox[3] - l.bbox[1]);
+        let at = |v: f64, k: usize| v.max(r[k]).min(r[k + 2]) as u32;
+        let win = [at(l.bbox[0] - 3.0 * lw, 0), at(l.bbox[1] - lh, 1), at(l.bbox[2] + 3.0 * lw, 0), at(l.bbox[3] + lh, 1)];
+        if let Some(o) = bars_in(&img, win, (0.5 * lw) as u32, lh as u32, (6.0 * lw) as u32).into_iter().find(|o| beside_box(&l.bbox, b, o) && sits_at(&l.bbox, o) && !is_edge(&img, o) && !is_ground(&img, &l.bbox, o)) {
+            *b = o;
+        }
+    }
+    // A label with a row of dots beside it belongs to the dots, not to the picture's edge above.
+    for (l, b) in found.iter_mut().filter(|(l, _)| l.from_image) {
+        let lh = l.bbox[3] - l.bbox[1];
+        if let Some((_, d)) = dotted.iter().find(|(_, d)| (l.bbox[1] - d.y1 as f64).max(d.y0 as f64 - l.bbox[3]) < 3.0 * lh && at_dots(&l.bbox, d)) {
+            *b = *d;
+        }
+    }
+    for (_, b) in &mut found {
+        *b = checkered(&img, b);
     }
     // "100 m" burned into a picture, on a page that speaks of µm or of microscopes, is "100 µm" with the µ lost.
     let page_text = crate::text::page_text(doc, page);
     let micro = ["µm", "μm", "micrograph", "microscop", "BSE", "SEM ", "TEM "].iter().any(|w| page_text.contains(w));
-    found.retain(|(l, b)| !l.from_image || ((l.unit != "m" || !micro) && sits_at(&l.bbox, b) && !is_ground(&img, &l.bbox, b)));
+    // (Between the dots of a dotted scale there is only ground.)
+    let dots = |b: &Bar| dotted.iter().any(|(_, d)| (d.x0, d.x1, d.y0) == (b.x0, b.x1, b.y0));
+    found.retain(|(l, b)| if dots(b) { at_dots(&l.bbox, b) } else { sits_at(&l.bbox, b) && !is_edge(&img, b) && !(l.from_image && is_ground(&img, &l.bbox, b)) } && !(l.from_image && l.unit == "m" && micro));
+    // Many times as long as its label it is the axis of a graph ("4 cm⁻¹" over it) or the edge of a panel.
+    found.retain(|(l, b)| !l.from_image || (b.x1 - b.x0) as f64 <= 9.0 * (l.bbox[2] - l.bbox[0]));
     // Under 6.5 points it is a stroke of a letter in small print.
     found.retain(|(l, b)| !l.from_image || (b.x1 - b.x0) as f32 >= 6.5 * PX_PER_PT);
     // Image readings at the same spot that disagree ("710 µm" here, "410 µm" there) cancel out.
@@ -737,6 +1222,17 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
         let iy = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
         ix * iy > 0.3 * ((a[2] - a[0]) * (a[3] - a[1])).min((b[2] - b[0]) * (b[3] - b[1]))
     };
+    // (But one reading made for another stroke beside it does not stand against four or more that agree.)
+    let alone: Vec<bool> = found
+        .iter()
+        .map(|(l, b)| {
+            let here: Vec<&(Label, Bar)> = found.iter().filter(|(m, _)| m.from_image && overlap(&l.bbox, &m.bbox)).collect();
+            let others: Vec<_> = here.iter().filter(|(m, _)| (m.value, &m.unit) != (l.value, &l.unit)).collect();
+            l.from_image && here.len() == others.len() + 1 && others.len() >= 4 && others.iter().filter(|(_, c)| !same(c, b)).count() >= 4 && others.iter().all(|(m, _)| (m.value, &m.unit) == (others[0].0.value, &others[0].0.unit))
+        })
+        .collect();
+    let mut alone = alone.into_iter();
+    found.retain(|_| !alone.next().unwrap_or(false));
     let conflicted: Vec<bool> = found
         .iter()
         .map(|(l, _)| l.from_image && found.iter().any(|(m, _)| m.from_image && overlap(&l.bbox, &m.bbox) && (m.value, &m.unit) != (l.value, &l.unit)))
@@ -757,7 +1253,8 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
             let votes = |j: usize| group.iter().filter(|&&k| key(k) == key(j)).count();
             let first = *group.first()?;
             // Every reading must agree: one misread ("710 µm" next to "410 µm") rejects the bar.
-            (votes(first) >= 2 && votes(first) == group.len()).then_some(first)
+            let least = if rare_value(found[first].0.value) { 4 } else { 2 };
+            (votes(first) >= least && votes(first) == group.len()).then_some(first)
         });
         // A short stroke with two or more like it straight above or below is an axis tick
         // of a graph, not a scale bar. (Ticks are thin: panels in a column have equal bars too.)
@@ -776,12 +1273,12 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
             // Three pixels out (past the anti-aliased edge), within two rows (a curve slopes).
             let ys = b.y0.saturating_sub(2)..=(b.y1 + 2).min(img.height - 1);
             // Ink just past the end, but clear a few rows above and below: a thin line goes on.
-            let on = |x: u32, y: u32| (lum(x, y) - ink).abs() < 45;
+            let on = |x: u32, y: u32| if ink < 128 { lum(x, y) < ink + 60 } else { lum(x, y) > ink - 45 };
             let clear = |x: u32| b.y0 >= 6 && b.y1 + 6 < img.height && !on(x, b.y0 - 6) && !on(x, b.y1 + 6);
             let past = |x: u32| ys.clone().any(|y| on(x, y)) && clear(x);
             b.x0 >= 3 && past(b.x0 - 3) && b.x1 + 3 < img.width && past(b.x1 + 3)
         };
-        let pick = pick.filter(|&j| !found[j].0.from_image || !(tick(&found[j].1) || continues(&found[j].1)));
+        let pick = pick.filter(|&j| dotted.iter().any(|(_, d)| same(d, &found[j].1)) || !(found[j].0.from_image && tick(&found[j].1) || continues(&found[j].1)));
         if let Some(j) = pick {
             // A label read from an image is shown as read correctly ("1Bprn" was 10 µm).
             let l = &found[j].0;
@@ -790,6 +1287,7 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
         }
     }
     // A label belongs to one bar.
+    let rather = |l: &[f64; 4], a: &Bar, b: &Bar| in_label_ink(&img, l, a, b).unwrap_or_else(|| rather(l, a, b));
     let spare: Vec<bool> = chosen
         .iter()
         .enumerate()
@@ -848,6 +1346,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn eleven_dots_are_a_scale() {
+        let (w, h) = (600u32, 200u32);
+        // A light picture over a dark data bar; dots 5 px wide, 30 px apart, tilted a little.
+        let page = |dots: u32, wide: u32| {
+            let mut rgba = vec![255u8; (w * h * 4) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let dot = (0..dots).any(|k| x.abs_diff(150 + 30 * k) <= 2 && y.abs_diff(150 - k * 3 / 10) <= 2);
+                    let v = if x >= wide { 255 } else if y < 120 || dot { 230 } else { 20 };
+                    rgba[((y * w + x) * 4) as usize..][..3].fill(v);
+                }
+            }
+            RenderedPage { width: w, height: h, rgba, scale: PX_PER_PT }
+        };
+        let b = dotted_in(&page(11, w), [0, 0, w, h]);
+        assert_eq!(b.len(), 1, "{b:?}");
+        assert_eq!((b[0].x0, b[0].x1 + 1), (150, 450), "from the first dot to the last");
+        assert!(dotted_in(&page(13, w), [0, 0, w, h]).is_empty(), "a dotted line is none");
+        // The last dot cut off with the picture's edge.
+        let b = dotted_in(&page(10, 440), [0, 0, w, h]);
+        assert!(b.len() == 1 && b[0].x0 == 150 && (b[0].x1 + 1).abs_diff(450) <= 1, "{b:?}");
+        assert!(dotted_in(&page(10, w), [0, 0, w, h]).is_empty(), "ten alone are none");
+    }
+
+    #[test]
+    fn eleven_squares_on_a_micrograph_are_a_scale() {
+        // Hollow light squares with a dark outline, over light and dark grains; one is lost in a grain.
+        let (w, h) = (600u32, 200u32);
+        let page = |dots: u32| {
+            let mut rgba = vec![255u8; (w * h * 4) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let at = (0..dots).filter(|k| *k != 4).map(|k| x.abs_diff(150 + 30 * k).max(y.abs_diff(150))).min().unwrap();
+                    let v = match at {
+                        0 | 3 | 4 => 30,
+                        1 | 2 => 240,
+                        _ if (x / 40 + y / 25) % 2 == 0 => 220,
+                        _ => 90,
+                    };
+                    rgba[((y * w + x) * 4) as usize..][..3].fill(v);
+                }
+            }
+            RenderedPage { width: w, height: h, rgba, scale: PX_PER_PT }
+        };
+        let b = squares_in(&page(11), [0, 0, w, h]);
+        assert_eq!(b.len(), 1, "{b:?}");
+        assert_eq!((b[0].0.x0, b[0].0.x1 + 1), (150, 450));
+        assert!(squares_in(&page(13), [0, 0, w, h]).is_empty(), "a dotted line is none");
+    }
+
+    #[test]
     fn bars_are_listed_in_the_order_of_the_panels() {
         // Panels a b / c d whose bars are not quite level.
         let mut v = vec![('c', 10.0, 300.0), ('b', 200.0, 98.0), ('d', 200.0, 296.0), ('a', 10.0, 100.0)];
@@ -898,6 +1447,129 @@ mod tests {
     }
 
     #[test]
+    fn a_thick_bar_ends_where_its_own_shade_does() {
+        // White on light grey ground up to the picture's edge, a dark picture above and light grains touching it below.
+        let (w, h) = (400u32, 200u32);
+        let page = |bar: u8, ground: u8, grain: u8, far: u8| {
+            let mut rgba = vec![far; (w * h * 4) as usize];
+            for (y, x) in (90..130).flat_map(|y| (0..w).map(move |x| (y, x))) {
+                let inside = (100..300).contains(&x);
+                let v = match y {
+                    100..=115 if inside => bar,
+                    100..=115 if (300..330).contains(&x) => ground,
+                    // The blurred row under it runs on into a grain.
+                    116 if (60..300).contains(&x) => grain,
+                    _ => continue,
+                };
+                rgba[((y * w + x) * 4) as usize..][..3].fill(v);
+            }
+            RenderedPage { width: w, height: h, rgba, scale: PX_PER_PT }
+        };
+        for img in [page(255, 195, 180, 120), page(20, 75, 85, 200)] {
+            let b = bars_in(&img, [0, 0, w, h], 40, 24, 390);
+            assert_eq!(b.iter().filter(|b| b.y1 > b.y0 + 5).map(|b| (b.x0, b.x1)).collect::<Vec<_>>(), [(100, 299)], "{b:?}");
+        }
+    }
+
+    #[test]
+    fn the_fields_of_a_checkered_bar_are_one_bar() {
+        let (w, h) = (400u32, 40u32);
+        // Black, white, black, ... from 100 on, each `field` long, with a thin frame.
+        let page = |field: u32, n: u32| {
+            let mut rgba = vec![255u8; (w * h * 4) as usize];
+            for (y, x) in (15..25).flat_map(|y| (100..100 + field * n).map(move |x| (y, x))) {
+                if (x - 100) / field % 2 == 0 || y == 15 || y == 24 || x == 99 + field * n {
+                    rgba[((y * w + x) * 4) as usize..][..3].fill(20);
+                }
+            }
+            RenderedPage { width: w, height: h, rgba, scale: PX_PER_PT }
+        };
+        let at = |x0, x1| Bar { x0, x1, y0: 16, y1: 23 };
+        let ends = |b: Bar| (b.x0, b.x1);
+        assert_eq!(ends(checkered(&page(40, 5), &at(180, 219))), (100, 299), "from the middle");
+        assert_eq!(ends(checkered(&page(40, 5), &at(100, 139))), (100, 299), "from an end");
+        assert!(ends(checkered(&page(40, 4), &at(100, 139))).1 >= 257, "a white field at the end, closed by the frame");
+        assert_eq!(ends(checkered(&page(90, 1), &at(100, 189))), (100, 189), "a plain bar");
+    }
+
+    #[test]
+    fn a_label_belongs_to_the_dots_over_it() {
+        let dots = Bar { x0: 768, x1: 1158, y0: 2765, y1: 2770 };
+        assert!(at_dots(&[1056.0, 2779.0, 1133.0, 2802.0], &dots), "it ends a little before the last dot");
+        assert!(!at_dots(&[790.0, 2779.0, 860.0, 2802.0], &dots), "the working distance beside it");
+        assert!(!at_dots(&[1700.0, 2760.0, 1770.0, 2785.0], &dots), "the label of the next panel");
+    }
+
+    #[test]
+    fn a_bar_in_a_white_box_on_a_dark_picture() {
+        // An SEM picture (gray 86) on a white page, a white box in it with the bar; the picture
+        // goes on as a strip of 5 px under the box.
+        let (width, height) = (300u32, 160u32);
+        let mut rgba = vec![255u8; (width * height * 4) as usize];
+        for y in 0..height {
+            for x in 0..width {
+                let (pic, boxed) = (x < 280 && y < 120, (100..260).contains(&x) && (50..115).contains(&y));
+                let v = if boxed && (120..240).contains(&x) && (56..62).contains(&y) { 26 } else if pic && !boxed { 86 } else { 255 };
+                rgba[((y * width + x) * 4) as usize..][..3].fill(v);
+            }
+        }
+        let page = RenderedPage { width, height, rgba, scale: PX_PER_PT };
+        let found = bars_in(&page, [40, 20, 300, 160], 40, 40, 400);
+        assert!(found.iter().any(|b| (b.x0, b.x1) == (120, 239)), "{found:?}");
+        // Under the label: the strip gives way to the bar, a bar of its own does not.
+        let label = [140.0, 70.0, 220.0, 112.0];
+        let bar = |x0, x1, y0, y1| Bar { x0, x1, y0, y1 };
+        let real = bar(120, 239, 56, 61);
+        assert!(beside_box(&label, &bar(190, 250, 115, 117), &real), "the strip");
+        let of = |x0, x1, y0, y1| is_edge(&page, &bar(x0, x1, y0, y1));
+        assert!(!of(120, 239, 56, 61) && of(0, 90, 117, 119) && of(0, 90, 20, 22), "edges");
+        assert!(!beside_box(&label, &real, &bar(190, 250, 115, 117)) && !beside_box(&label, &bar(120, 239, 115, 117), &bar(150, 200, 56, 61)), "a bar");
+    }
+
+    #[test]
+    fn the_side_of_a_drawing_is_no_bar() {
+        // A line with one running up (or not) from each end, on a white page or a dark picture.
+        let (width, height) = (300u32, 300u32);
+        let page = |ground: u8, up: u32| {
+            let mut rgba = vec![ground; (width * height * 4) as usize];
+            for (x, y) in (50..250).flat_map(|x| [(x, 200), (x, 201)]).chain((200 - up..200).flat_map(|y| [(51, y), (52, y), (247, y), (248, y)])) {
+                rgba[((y * width + x) * 4) as usize..][..3].fill(0);
+            }
+            RenderedPage { width, height, rgba, scale: PX_PER_PT }
+        };
+        let b = Bar { x0: 50, x1: 249, y0: 200, y1: 201 };
+        let tall = 30 * PX_PER_PT as u32 + 10;
+        assert!(is_frame(&page(255, tall), &b), "a frame");
+        assert!(!is_frame(&page(255, 12), &b) && !is_frame(&page(255, 0), &b), "end strokes; a plain bar");
+        assert!(!is_frame(&page(40, 0), &b), "a dark picture");
+    }
+
+    #[test]
+    fn a_bar_has_the_colour_of_its_letters() {
+        // White letters and a white bar on a dark ground: the dark strip between them is a "bar" too.
+        let (w, h) = (200u32, 80u32);
+        let mut rgba = vec![60u8; (w * h * 4) as usize];
+        let mut fill = |x0: u32, x1: u32, y0: u32, y1: u32| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = ((y * w + x) * 4) as usize;
+                    rgba[i..i + 4].copy_from_slice(&[255; 4]);
+                }
+            }
+        };
+        for k in 0..6 {
+            fill(42 + k * 18, 47 + k * 18, 20, 36);
+        }
+        fill(40, 160, 42, 50);
+        let img = RenderedPage { width: w, height: h, rgba, scale: PX_PER_PT };
+        let (label, strip, bar) = ([40.0, 18.0, 150.0, 37.0], Bar { x0: 90, x1: 158, y0: 38, y1: 41 }, Bar { x0: 40, x1: 159, y0: 42, y1: 49 });
+        assert_eq!(in_label_ink(&img, &label, &bar, &strip), Some(true));
+        assert_eq!(in_label_ink(&img, &label, &strip, &bar), Some(false));
+        assert_eq!(in_label_ink(&img, &[40.0, 18.0, 160.0, 51.0], &bar, &strip), Some(true));
+        assert_eq!(in_label_ink(&img, &label, &bar, &Bar { y0: 70, y1: 72, ..strip }), None);
+    }
+
+    #[test]
     fn the_ground_of_a_label_is_no_bar() {
         // Dark letters on white: a stroke of the letters' colour is a bar, one of the ground's is not.
         let (width, height) = (120u32, 60u32);
@@ -931,6 +1603,8 @@ mod tests {
         assert_eq!(parse_ocr_length("5A"), None);
         assert_eq!(parse_ocr_length("7100 um"), None);
         assert_eq!(parse_ocr_length("90 um"), None);
+        assert_eq!(parse_ocr_length("350 um"), Some((350.0, "µm".into())));
+        assert_eq!(parse_ocr_length("05 nm"), None, "\"25 nm\" misread");
         assert_eq!(parse_ocr_length("60 um"), Some((60.0, "µm".into())));
         assert_eq!(parse_ocr_length("250 um"), Some((250.0, "µm".into())));
         assert_eq!(parse_ocr_length("0.5 mm"), Some((0.5, "mm".into())));

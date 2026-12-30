@@ -35,7 +35,7 @@ impl Paper {
     pub fn from_file(path: &Path) -> Result<Paper> {
         let doc = lopdf::Document::load(path)?;
         let n = doc.get_pages().len() as u32;
-        Ok(Paper { path: path.to_path_buf(), pages: (1..=n).map(|p| crate::text::page_text(&doc, p)).collect() })
+        Ok(Paper { path: path.to_path_buf(), pages: crate::text::by_page(1..=n, |p| crate::text::page_text(&doc, p)) })
     }
 }
 

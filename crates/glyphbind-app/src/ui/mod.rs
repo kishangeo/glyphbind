@@ -48,7 +48,7 @@ pub fn touch() -> bool {
     if crate::demo::touch() {
         return true;
     }
-    cfg!(target_os = "android")
+    cfg!(mobile)
 }
 
 #[cfg(test)]
@@ -62,7 +62,7 @@ thread_local! {
 /// The request is taken out of the frame's output. Otherwise egui-winit asks Android for the
 /// keyboard too: it hides it at each touch of a field and shows it for a view that takes no text,
 /// so on a quick phone the keyboard was gone as soon as it came.
-#[cfg_attr(not(any(test, feature = "demo", target_os = "android")), allow(dead_code))]
+#[cfg_attr(not(any(test, feature = "demo", mobile)), allow(dead_code))]
 pub fn keyboard_wanted(ctx: &Context, was: bool) -> (bool, bool) {
     let ime = ctx.output_mut(|o| o.ime.take());
     // (The request's own rectangle holds the text only, not the whole field.)

@@ -290,27 +290,64 @@ pub fn map_at(doc: &Document, page: u32, x: f64, y: f64) -> Option<GeoMap> {
     page_maps(doc, page).into_iter().find(|m| m.contains(x, y))
 }
 
-const EARTH_R: f64 = 6_371_008.8;
+/// The WGS 84 ellipsoid: equatorial radius (m) and flattening.
+const EARTH_A: f64 = 6_378_137.0;
+const EARTH_F: f64 = 1.0 / 298.257_223_563;
 
-/// Great-circle distance in metres (haversine, mean Earth radius).
-pub fn geodesic_distance(a: (f64, f64), b: (f64, f64)) -> f64 {
-    let (p1, p2) = (a.0.to_radians(), b.0.to_radians());
-    let (dp, dl) = ((b.0 - a.0).to_radians(), (b.1 - a.1).to_radians());
-    let h = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
-    2.0 * EARTH_R * h.sqrt().asin()
+/// Distance in metres on the WGS 84 ellipsoid (Vincenty's inverse formula, good to a
+/// millimetre; the Earth taken as a sphere is off by up to 0.5 %).
+pub fn geodesic_distance(p: (f64, f64), q: (f64, f64)) -> f64 {
+    let (a, f) = (EARTH_A, EARTH_F);
+    let b = a * (1.0 - f);
+    let l = (q.1 - p.1).to_radians();
+    let ((s1, c1), (s2, c2)) = (((1.0 - f) * p.0.to_radians().tan()).atan().sin_cos(), ((1.0 - f) * q.0.to_radians().tan()).atan().sin_cos());
+    let mut lam = l;
+    for _ in 0..200 {
+        let (sl, cl) = lam.sin_cos();
+        let sin = ((c2 * sl).powi(2) + (c1 * s2 - s1 * c2 * cl).powi(2)).sqrt();
+        if sin == 0.0 {
+            return 0.0;
+        }
+        let cos = s1 * s2 + c1 * c2 * cl;
+        let sigma = sin.atan2(cos);
+        let sin_al = c1 * c2 * sl / sin;
+        let cos2 = 1.0 - sin_al * sin_al;
+        let mid = if cos2 > 1e-12 { cos - 2.0 * s1 * s2 / cos2 } else { 0.0 };
+        let c = f / 16.0 * cos2 * (4.0 + f * (4.0 - 3.0 * cos2));
+        let next = l + (1.0 - c) * f * sin_al * (sigma + c * sin * (mid + c * cos * (2.0 * mid * mid - 1.0)));
+        if (next - lam).abs() < 1e-12 {
+            let u2 = cos2 * (a * a - b * b) / (b * b);
+            let big_a = 1.0 + u2 / 16384.0 * (4096.0 + u2 * (u2 * (320.0 - 175.0 * u2) - 768.0));
+            let big_b = u2 / 1024.0 * (256.0 + u2 * (u2 * (74.0 - 47.0 * u2) - 128.0));
+            let d = big_b * sin * (mid + big_b / 4.0 * (cos * (2.0 * mid * mid - 1.0) - big_b / 6.0 * mid * (4.0 * sin * sin - 3.0) * (4.0 * mid * mid - 3.0)));
+            return b * big_a * (sigma - d);
+        }
+        lam = next;
+    }
+    // Points almost opposite each other on the globe, where the formula does not settle.
+    let (p1, p2) = (p.0.to_radians(), q.0.to_radians());
+    let h = ((p2 - p1) / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (l / 2.0).sin().powi(2);
+    2.0 * 6_371_008.8 * h.sqrt().min(1.0).asin()
 }
 
-/// Area in square metres of a polygon of (lat, lon) points (on the sphere).
+/// Area in square metres of a polygon of (lat, lon) points on the WGS 84 ellipsoid (on the
+/// sphere of the same area).
 pub fn geodesic_area(pts: &[(f64, f64)]) -> f64 {
     if pts.len() < 3 {
         return 0.0;
     }
+    let e2 = EARTH_F * (2.0 - EARTH_F);
+    let e = e2.sqrt();
+    let q = |s: f64| (1.0 - e2) * (s / (1.0 - e2 * s * s) + (e * s).atanh() / e);
+    let pole = q(1.0);
+    // The sine of each point's latitude on that sphere.
+    let sin = |lat: f64| q(lat.to_radians().sin()) / pole;
     let mut s = 0.0;
     for i in 0..pts.len() {
         let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-        s += (b.1 - a.1).to_radians() * (2.0 + a.0.to_radians().sin() + b.0.to_radians().sin());
+        s += (b.1 - a.1).to_radians() * (2.0 + sin(a.0) + sin(b.0));
     }
-    (s * EARTH_R * EARTH_R / 2.0).abs()
+    (s * EARTH_A * EARTH_A * pole / 2.0 / 2.0).abs()
 }
 
 /// "23.4567° N, 79.1234° E".
@@ -318,46 +355,79 @@ pub fn format_lat_lon(lat: f64, lon: f64) -> String {
     format!("{:.5}° {}, {:.5}° {}", lat.abs(), if lat >= 0.0 { 'N' } else { 'S' }, lon.abs(), if lon >= 0.0 { 'E' } else { 'W' })
 }
 
-/// Reads "23.45, 79.12", "23.45 N 79.12 E" or "23°27'N 79°7'E" as (lat, lon).
+/// Reads "23.45, 79.12", "23.45 N 79.12 E", "S 23.45 W 79.12" or "23°27'N 79°7'E" (also with
+/// the longitude first, when N, S, E and W tell) as (lat, lon).
 pub fn parse_lat_lon(s: &str) -> Option<(f64, f64)> {
-    let up = s.to_uppercase();
-    let mut vals = Vec::new();
-    let mut cur: Vec<f64> = Vec::new();
-    let mut num = String::new();
-    let flush = |num: &mut String, cur: &mut Vec<f64>| {
+    let mut up = s.to_uppercase().replace(['\u{2212}', '\u{2013}'], "-");
+    let lon_first = matches!((up.find("LON"), up.find("LAT")), (Some(o), Some(a)) if o < a);
+    for word in ["LATITUDE", "LONGITUDE", "LAT", "LONG", "LON", "DEGREES", "DEG", "AND"] {
+        up = up.replace(word, ";");
+    }
+    // Each coordinate: degrees, minutes, seconds, and its letter.
+    let mut vals: Vec<(f64, Option<char>)> = Vec::new();
+    let (mut cur, mut num, mut before, mut marked): (Vec<f64>, String, Option<char>, bool) = (Vec::new(), String::new(), None, false);
+    fn flush(num: &mut String, cur: &mut Vec<f64>) -> Option<()> {
         if !num.is_empty() {
-            if let Ok(v) = num.parse() {
-                cur.push(v);
-            }
-            num.clear();
+            cur.push(std::mem::take(num).parse().ok()?);
         }
-    };
-    let finish = |cur: &mut Vec<f64>, vals: &mut Vec<f64>, sign: f64| {
-        if !cur.is_empty() {
-            let v = cur[0].abs() + cur.get(1).unwrap_or(&0.0) / 60.0 + cur.get(2).unwrap_or(&0.0) / 3600.0;
-            vals.push(if cur[0] < 0.0 { -v } else { v } * sign);
-            cur.clear();
+        Some(())
+    }
+    fn finish(cur: &mut Vec<f64>, vals: &mut Vec<(f64, Option<char>)>, letter: Option<char>) -> Option<()> {
+        if cur.is_empty() {
+            return Some(());
         }
-    };
+        let (m, s) = (*cur.get(1).unwrap_or(&0.0), *cur.get(2).unwrap_or(&0.0));
+        if cur.len() > 3 || !(0.0..60.0).contains(&m) || !(0.0..60.0).contains(&s) {
+            return None;
+        }
+        let v = (cur[0].abs() + m / 60.0 + s / 3600.0) * if cur[0].is_sign_negative() { -1.0 } else { 1.0 };
+        vals.push((if matches!(letter, Some('S' | 'W')) { -v } else { v }, letter));
+        cur.clear();
+        Some(())
+    }
+    let mut last = ' ';
     for c in up.chars() {
+        // (A dash inside "23-27-12 N" is no minus.)
+        let starts = !last.is_ascii_digit();
+        last = c;
         match c {
             '0'..='9' | '.' => num.push(c),
-            '-' if num.is_empty() && cur.is_empty() => num.push(c),
-            '°' | '\'' | '"' | ' ' | '′' | '″' => flush(&mut num, &mut cur),
+            '-' if num.is_empty() && starts => num.push(c),
+            '°' | 'º' | '˚' | '\'' | '"' | '′' | '″' | '’' | '”' => {
+                marked = true;
+                flush(&mut num, &mut cur)?;
+            }
             ',' | ';' => {
-                flush(&mut num, &mut cur);
-                finish(&mut cur, &mut vals, 1.0);
+                flush(&mut num, &mut cur)?;
+                if !cur.is_empty() {
+                    finish(&mut cur, &mut vals, before.take())?;
+                }
             }
             'N' | 'E' | 'S' | 'W' => {
-                flush(&mut num, &mut cur);
-                finish(&mut cur, &mut vals, if c == 'S' || c == 'W' { -1.0 } else { 1.0 });
+                flush(&mut num, &mut cur)?;
+                if cur.is_empty() {
+                    before = Some(c);
+                } else if before.is_some() {
+                    finish(&mut cur, &mut vals, before.replace(c))?;
+                } else {
+                    finish(&mut cur, &mut vals, Some(c))?;
+                }
             }
-            _ => {}
+            _ => flush(&mut num, &mut cur)?,
         }
     }
-    flush(&mut num, &mut cur);
-    finish(&mut cur, &mut vals, 1.0);
-    (vals.len() == 2 && vals[0].abs() <= 90.0 && vals[1].abs() <= 180.0).then(|| (vals[0], vals[1]))
+    flush(&mut num, &mut cur)?;
+    // "23.45 79.12": two numbers, not degrees and minutes.
+    if vals.is_empty() && cur.len() == 2 && !marked && before.is_none() {
+        vals = cur.drain(..).map(|v| (v, None)).collect();
+    }
+    finish(&mut cur, &mut vals, before)?;
+    let [mut a, mut b] = vals[..] else { return None };
+    if lon_first || matches!(a.1, Some('E' | 'W')) || matches!(b.1, Some('N' | 'S')) {
+        std::mem::swap(&mut a, &mut b);
+    }
+    let fits = !matches!(a.1, Some('E' | 'W')) && !matches!(b.1, Some('N' | 'S'));
+    (fits && a.0.abs() <= 90.0 && b.0.abs() <= 180.0).then_some((a.0, b.0))
 }
 
 /// Geo-registers an area of a page from its corners' coordinates (top-left, top-right,
@@ -419,7 +489,15 @@ mod tests {
         assert!((back.0 - 21.27).abs() < 1e-6 && (back.1 - 78.58).abs() < 1e-6);
         assert!(map_at(&doc, 1, 50.0, 50.0).is_none());
         // One degree of latitude is about 111.2 km.
-        assert!((geodesic_distance((21.0, 78.0), (22.0, 78.0)) - 111_195.0).abs() < 50.0);
+        // Against PROJ's geodesics on WGS 84.
+        for (a, b, want) in [((22.3, 87.3), (28.6, 77.2), 1_231_584.033), ((0.0, 0.0), (0.0, 1.0), 111_319.491), ((0.0, 0.0), (1.0, 0.0), 110_574.389), ((-33.86, 151.21), (51.5, -0.12), 16_988_534.460), ((10.0, 20.0), (10.001, 20.002), 245.595)] {
+            let d = geodesic_distance(a, b);
+            assert!((d - want).abs() < 0.002, "{a:?} {b:?}: {d}");
+        }
+        assert_eq!(geodesic_distance((10.0, 20.0), (10.0, 20.0)), 0.0);
+        assert!((geodesic_distance((0.0, 0.0), (0.3, 179.9)) / 1.997e7 - 1.0).abs() < 0.01, "almost opposite");
+        let a = geodesic_area(&[(60.0, 10.0), (60.0, 10.1), (60.1, 10.1), (60.1, 10.0)]);
+        assert!((a / 62_074_670.4 - 1.0).abs() < 2e-4, "{a}");
         let a = geodesic_area(&[(22.0, 78.0), (22.0, 79.0), (21.0, 79.0), (21.0, 78.0)]);
         assert!((a / 1e6 - 11_530.0).abs() < 100.0, "{}", a / 1e6);
         assert_eq!(format_lat_lon(21.27, -78.5), "21.27000° N, 78.50000° W");
@@ -427,7 +505,10 @@ mod tests {
         let p = parse_lat_lon("21°16'12\"N 78°34'48\"E").unwrap();
         assert!((p.0 - 21.27).abs() < 1e-9 && (p.1 - 78.58).abs() < 1e-9);
         assert_eq!(parse_lat_lon("12 S, 45 W"), Some((-12.0, -45.0)));
-        assert_eq!(parse_lat_lon("hello"), None);
+        for t in ["S 12.5, W 45", "S12.5 W45", "\u{2212}12.5, \u{2212}45", "12°30'S 45°W", "45 W, 12.5 S", "lat -12.5 lon -45", "-12.5 -45"] {
+            assert_eq!(parse_lat_lon(t), Some((-12.5, -45.0)), "{t}");
+        }
+        assert_eq!((parse_lat_lon("hello"), parse_lat_lon("12 N, 45 N"), parse_lat_lon("12°75'N 45°E"), parse_lat_lon("12")), (None, None, None, None));
     }
 
     #[test]

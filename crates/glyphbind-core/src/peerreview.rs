@@ -162,6 +162,24 @@ fn label(r: &Reference) -> String {
     }
 }
 
+/// Whether the text (small letters, on one line) cites the paper of `author` and `year`: the name
+/// and, within a few words, the year. One the list prints without a letter may have it in the text.
+fn cites(texts: &[String], author: &str, year: &str) -> bool {
+    static PENDING: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    // Cited before it was out: "Porter & White (in press)", "Reid et al. submitted".
+    let pending = PENDING.get_or_init(|| regex::Regex::new(r"^(?: et al\.?|(?: and| &) [^\s;()]+)?,? \(?(?:in press|submitted|in review|in revision)\b").unwrap());
+    let name = regex::Regex::new(&format!(r"(?:^|\PL){}\b", regex::escape(author).replace(' ', " ?")));
+    name.is_ok_and(|name| {
+        texts.iter().any(|t| {
+            name.find_iter(t).any(|m| {
+                let after = &t[m.end()..];
+                let end = after.char_indices().nth(68).map_or(after.len(), |(i, _)| i);
+                pending.is_match(after) || crate::citations::cited_year(&after[..end], year).is_some()
+            })
+        })
+    })
+}
+
 /// Checks the reference list. Without the internet: references never cited in the text.
 /// With `online`, every DOI in the list is also looked up on Crossref (only the DOI is
 /// sent): DOIs it does not know, and retracted or withdrawn papers.
@@ -171,8 +189,8 @@ pub fn check_references(doc: &Document, online: bool) -> crate::error::Result<Ve
         return Err(no_list(doc));
     }
     let mut cited = vec![false; refs.entries.len()];
-    for p in 1..=doc.get_pages().len() as u32 {
-        for s in page_citations(doc, p, &refs) {
+    for spots in crate::text::by_page(1..=doc.get_pages().len() as u32, |p| page_citations(doc, p, &refs)) {
+        for s in spots {
             for i in s.refs {
                 if let Some(c) = cited.get_mut(i) {
                     *c = true;
@@ -185,20 +203,23 @@ pub fn check_references(doc: &Document, online: bool) -> crate::error::Result<Ve
     // year anywhere in the text before the list counts as a citation.
     if !refs.numbered {
         let (hp, _) = refs.start.unwrap_or((u32::MAX, 0.0));
-        let mut text: String = (1..hp.min(doc.get_pages().len() as u32 + 1)).map(|p| crate::text::page_text(doc, p)).collect::<Vec<_>>().join(" ");
+        let mut text: String = crate::text::by_page(1..hp.min(doc.get_pages().len() as u32 + 1), |p| crate::text::page_text(doc, p)).join(" ");
         if let Some(t) = (hp <= doc.get_pages().len() as u32).then(|| crate::text::page_text(doc, hp)) {
             let cut = t.to_lowercase().rfind("references").unwrap_or(t.len());
             text.push(' ');
             text.push_str(&t[..cut]);
         }
         let text = crate::citations::plain(&text.split_whitespace().collect::<Vec<_>>().join(" "));
+        // A name divided at a line's end: "Holda- way", "Zicovich- Wilson".
+        // Without accents: "Trønnes" in the text is "Trönnes" in the list.
+        let text = crate::reference::to_ascii(&text);
+        let texts = [text.replace("- ", ""), text.replace("- ", "-"), text];
         for (r, c) in refs.entries.iter().zip(cited.iter_mut()) {
             if *c || r.author.chars().count() < 2 || r.year.is_empty() {
                 *c = true; // no name or no year to look for: not reported
                 continue;
             }
-            let pat = format!(r"(?:^|\PL){}\b.{{0,60}}?\b{}\b", regex::escape(&r.author).replace(' ', " ?"), regex::escape(&r.year));
-            *c = regex::Regex::new(&pat).is_ok_and(|re| re.is_match(&text));
+            *c = cites(&texts, &crate::reference::to_ascii(&r.author), &r.year);
         }
     }
     let mut out: Vec<RefIssue> = refs
@@ -227,119 +248,301 @@ pub fn check_references(doc: &Document, online: bool) -> crate::error::Result<Ve
 
 /// Checks a manuscript before submission, from its text (no internet):
 /// - figures and tables mentioned but without a caption, captioned but never mentioned, or
-///   first mentioned out of order (Figure 3 before Figure 2);
-/// - abbreviations used several times but never defined in brackets, e.g. "(EBSD)";
-/// - a unit written in more than one way (GPa and Gpa, µm and um, wt% and wt.%, °C and oC).
+///   mentioned out of order (Figure 3 before Figure 2);
+/// - abbreviations used several times but never explained, e.g. "(EBSD)";
+/// - a unit written in more than one way (GPa and Gpa, µm and um, wt% and wt.%).
+///
+/// Figures of other papers ("Fig. 3 of Smith et al.") and of a supplement are left alone, and so
+/// are capitals that are no abbreviations: headings, addresses, sample names, formulas.
 ///
 /// The last item is the word count of the text before the reference list.
 pub fn check_manuscript(doc: &Document) -> Vec<RefIssue> {
     let n = doc.get_pages().len() as u32;
-    let pages: Vec<String> = (1..=n).map(|p| crate::text::page_text(doc, p)).collect();
-    let refs_at = reference_list(doc).start.map_or(u32::MAX, |(p, _)| p);
+    let pages: Vec<(u32, Vec<crate::text::TextLine>)> = crate::text::by_page(1..=n, |p| {
+        let mut lines = crate::text::reading_lines(&crate::text::page_glyphs(doc, p).unwrap_or_default());
+        // A manuscript's line numbers are no part of its text: "148 Table 1".
+        let numbers = line_numbers(doc, p);
+        for l in lines.iter_mut().filter(|_| !numbers.is_empty()) {
+            let t = l.text.trim_start();
+            let k = t.bytes().take_while(u8::is_ascii_digit).count();
+            if t[..k].parse().is_ok_and(|n: u32| numbers.iter().any(|x| x.0 == n)) {
+                l.text = t[k..].trim_start().to_string();
+            }
+        }
+        lines.retain(|l| !l.text.is_empty());
+        (p, lines)
+    });
+    // Whether line `i` goes on with a sentence, also where the lines stand far apart.
+    let runs_on = |lines: &[crate::text::TextLine], i: usize| {
+        crate::figures::runs_on(lines, i) || i.checked_sub(1).map(|a| (&lines[a], &lines[i])).is_some_and(|(a, l)| {
+            (a.size - l.size).abs() < 0.3 && a.bbox[1] > l.bbox[1] && a.bbox[1] - l.bbox[1] < l.size * 3.0 && (a.bbox[0] - l.bbox[0]).abs() < l.size && a.text.split_whitespace().count() > 5 && a.text.trim_end().ends_with(|c: char| c.is_lowercase() || c == ',' || c == '(')
+        })
+    };
+    // (Not "… as shown in / Fig. 6. Additional spectra", which only looks like a caption.)
+    let carried = |f: &crate::figures::Figure| pages.iter().filter(|p| p.0 == f.page).any(|(_, lines)| (0..lines.len()).any(|i| runs_on(lines, i) && lines[i].text.trim().starts_with(&f.label) && f.caption.starts_with(lines[i].text.trim())));
+    let figures: Vec<crate::figures::Figure> = crate::figures::find_figures(doc).into_iter().filter(|f| !carried(f)).collect();
+    let (heads, feet) = (crate::figures::running_heads(&pages), crate::figures::running_feet(&pages));
+    let refs = reference_list(doc);
+    // The text, line by line, without running heads; whether it stands before the reference list
+    // and whether it is part of a caption.
+    let mut text: Vec<(u32, &str, bool, bool)> = Vec::new();
+    let mut table_captions: Vec<(String, u32)> = Vec::new();
+    let mut weak: Vec<(String, u32)> = Vec::new(); // "Fig. 3." at the start of a line
+    let start = regex::Regex::new(r"^(?i:fig(?:ure)?|table)\.?\s*\d+\s*(?:[.:|]|$|\p{Lu})").unwrap();
+    let small = regex::Regex::new(r"^(?:Fig(?:ure)?|FIG(?:URE)?|Table|TABLE)\.?\s*\d+\s+(\p{Ll}\w*)").unwrap();
+    let mut before = true;
+    for (page, lines) in &pages {
+        let mut in_caption = false;
+        for (i, l) in lines.iter().enumerate() {
+            if refs.start.is_some_and(|(p, y)| *page > p || *page == p && (l.bbox[3] - y).abs() < 2.0 && l.text.len() < 60) {
+                before = false;
+            }
+            let t = l.text.trim().trim_start_matches(|c: char| "◂▸◀◄▶►▲▼".contains(c));
+            // ("Table 1." and "Table 1. Continued" at the top of two pages are no running head.)
+            if !start.is_match(t) && (heads.get(page).is_some_and(|h| l.bbox[1] >= h - 1.0) || feet.get(page).is_some_and(|f| l.bbox[3] <= f + 1.0)) {
+                continue;
+            }
+            if let Some(label) = crate::tables::caption_label(t).filter(|_| !runs_on(lines, i)) {
+                // (A second "Table 2." is the end of a sentence.)
+                if !table_captions.iter().any(|c| c.0 == label) {
+                    table_captions.push((label, *page));
+                    continue;
+                }
+            }
+            // ("Fig. 2 log fO2 of the runs" is a caption, "Fig. 2 shows" and "Fig. 2 and" are not.)
+            let title = small.captures(t).is_some_and(|c| !c[1].ends_with('s') && !["and", "or", "to", "in", "on", "at", "for", "we", "it", "can", "may", "also", "that", "show", "where", "which", "with", "of", "from"].contains(&&c[1]));
+            if (start.is_match(t) || title) && !runs_on(lines, i) {
+                weak.push((t.chars().take(16).collect(), *page));
+            }
+            let starts = crate::figures::caption_label(t).is_some() && !runs_on(lines, i);
+            in_caption = (starts || in_caption) && figures.iter().any(|f| f.page == *page && f.caption.contains(t.trim_end_matches('-')));
+            text.push((*page, t, before, in_caption));
+        }
+    }
     let mut out = Vec::new();
     let issue = |what: String, problem: &str, page: u32| RefIssue { what, problem: problem.into(), page };
 
-    // Figures and tables.
-    // "Figure 2.", "Fig.1." (no space, as Elsevier prints it), "Table 3:", or "Table 1" alone on
-    // its line with the title below it.
-    let caption = regex::Regex::new(r"(?im)^\s*(fig(?:ure)?|table)\.?\s*(\d+)\s*(?:[.:|]|$)").unwrap();
-    let mention = regex::Regex::new(r"(?i)\b(fig(?:ure)?s?|tables?)\.?\s+(\d+)").unwrap();
+    // Figures and tables. A number may have a chapter's: (15, 6) is "Figure 15.6", (3, 0) "Figure 3".
+    type Number = (u32, u32);
+    let re = |r: &str| regex::Regex::new(r).unwrap();
+    let mention = re(r"(?i)\b(fig(?:ure)?|table)(s?)\.?\s*(\d{1,3})(?:\.(\d{1,2})(?:\b|[a-z]\b))?");
+    let first = re(r"^\D*(\d{1,3})(?:[.–-](\d{1,2})\b)?");
+    let lettered = re(r"(?i)^(?:supp|ext|app)|^\D*\b(?:[A-Z]{1,2}-?|[A-Z]\.)\d");
+    let number = |label: &str| -> Option<Number> { first.captures(label).filter(|_| !lettered.is_match(label)).and_then(|c| Some((c[1].parse().ok()?, c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(0)))) };
+    let panels = re(r"^\s*\(?[a-zA-Z](?:\s?[,–—-]\s?[a-zA-Z]\b)*\)?(?:[^\w]|$)");
+    let next = re(r"^\s*(,\s*and|,|and|&|to|[–—-])\s*(?:(?i:figs?|figures?|tables?)\.?\s*)?(\d{1,3})(?:\.(\d{1,2}))?\b");
+    let theirs = re(r"(?i)(?:\b(?:their|his|her|supplementary|mentary|suppl?\.|supporting|extended data|appendix)|\b(?:1[89]|20)\d\d[a-z]?\)?[,:]?(?: see| their| in)?|\bet al\.[,:]?)\s*$");
+    let of_others = re(r"^(?:\s*(?:,|and|–|-)\s*\d{1,3}\b)*[a-zA-Z]?[a-z,()\s–-]{0,8}\b(?:of|in|from|by)\s+(?:the\s+)?(?:\p{Lu}\. ?){0,3}(?:(?i:refs?\b|reference|suppl|support|append|electronic|online)|\[|\p{Lu}[\p{L}’'-]+(?:,? et al|,? and \p{Lu}|,? & \p{Lu}|,? \(?(?:1[89]|20)\d\d))");
+    let therein = re(r"^[a-z,()\s–-]{0,8}\b(?:therein|(?:in|of) (?:that|their|his|her) )");
+    let goes_on = re(r"(?i)^[.:]?\s*[(\[]?cont(?:inued|['’]?d|\.)");
+    let shown = |k: &str, (a, b): Number| if b == 0 { format!("{k} {a}") } else { format!("{k} {a}.{b}") };
+    // Lines run on: "(Fig." and "3)" on the next one.
+    let mut flow = String::new();
+    let mut places: Vec<(usize, u32, bool, bool)> = Vec::new();
+    for (page, t, before, caption) in &text {
+        places.push((flow.len(), *page, *before, *caption));
+        flow.push_str(t);
+        flow.push(' ');
+    }
+    let place = |at: usize| places[places.partition_point(|p| p.0 <= at) - 1];
+    let near = |from: usize, len: isize| -> &str {
+        let mut to = if len < 0 { from.saturating_sub(len.unsigned_abs()) } else { (from + len as usize).min(flow.len()) };
+        while !flow.is_char_boundary(to) {
+            to += 1;
+        }
+        if len < 0 { &flow[to..from] } else { &flow[from..to] }
+    };
     for kind in ["Figure", "Table"] {
         let is = |w: &str| w.to_lowercase().starts_with(if kind == "Figure" { "fig" } else { "tab" });
-        let mut captions: Vec<(u32, u32)> = Vec::new(); // (number, page)
-        let mut mentions: Vec<(u32, u32)> = Vec::new(); // in reading order
-        for (i, t) in pages.iter().enumerate() {
-            let page = i as u32 + 1;
-            let cap_spans: Vec<std::ops::Range<usize>> = caption.captures_iter(t).filter(|c| is(&c[1])).map(|c| {
-                if let Ok(num) = c[2].parse() {
-                    captions.push((num, page));
-                }
-                c.get(0).unwrap().range()
-            }).collect();
-            if page >= refs_at {
+        let mut captions: Vec<(Number, u32)> = Vec::new();
+        let labels: Vec<(String, u32)> = if kind == "Figure" { figures.iter().map(|f| (f.label.clone(), f.page)).collect() } else { table_captions.clone() };
+        for (label, page) in labels {
+            if let Some(num) = number(&label).filter(|num| !captions.iter().any(|c| c.0 == *num)) {
+                captions.push((num, page));
+            }
+        }
+        for (t, page) in weak.iter().filter(|(t, _)| kind == "Figure" && is(t)) {
+            if let Some(num) = number(t).filter(|num| !captions.iter().any(|c| c.0 == *num)) {
+                captions.push((num, *page));
+            }
+        }
+        let captioned = |num: &Number| captions.iter().any(|(c, _)| c == num);
+        // Every mention, with its page and whether it stands in the text itself; and the numbers
+        // that may be another paper's or a supplement's.
+        let mut mentions: Vec<(Number, u32, bool)> = Vec::new();
+        let mut others: Vec<Number> = Vec::new();
+        for c in mention.captures_iter(&flow).filter(|c| is(&c[1])) {
+            let (all, (_, page, before, caption)) = (c.get(0).unwrap(), place(c.get(0).unwrap().start()));
+            let before = before && !caption;
+            let Ok(a) = c[3].parse::<u32>() else { continue };
+            let num: Number = (a, c.get(4).and_then(|m| m.as_str().parse().ok()).unwrap_or(0));
+            // ("Fig. 3.5 GPa" is no chapter.)
+            let num = if num.1 > 0 && !captioned(&num) && captioned(&(a, 0)) { (a, 0) } else { num };
+            let mut rest = near(all.end(), 90);
+            // ("Table 3. (continued)" at the top of its next page, "Table 2018" where two columns met.)
+            if goes_on.is_match(rest) || rest.starts_with(|c: char| c.is_ascii_digit()) {
                 continue;
             }
-            for c in mention.captures_iter(t).filter(|c| is(&c[1])) {
-                if cap_spans.iter().any(|s| s.contains(&c.get(0).unwrap().start())) {
-                    continue; // the caption's own label
+            let other = theirs.is_match(near(all.start(), -30)) || of_others.is_match(rest) || therein.is_match(rest);
+            // (A caption's own label: "Fig. 3. Raman spectra".)
+            if caption && start.is_match(near(all.start(), 40)) && captions.iter().any(|c| *c == (num, page)) && flow[..all.start()].ends_with(' ') && places.iter().any(|p| p.0 == all.start()) {
+                continue;
+            }
+            if other {
+                others.push(num);
+                continue;
+            }
+            mentions.push((num, page, before));
+            let mut last = num;
+            loop {
+                if let Some(p) = panels.find(rest) {
+                    let end = p.as_str().trim_end_matches(|c: char| !c.is_alphabetic() && c != ')').len();
+                    rest = &rest[end..];
                 }
-                if let Ok(num) = c[2].parse() {
-                    mentions.push((num, page));
+                let Some(m) = next.captures(rest) else { break };
+                let Ok(b) = m[2].parse::<u32>() else { break };
+                let num: Number = (b, m.get(3).and_then(|x| x.as_str().parse().ok()).unwrap_or(0));
+                // ("Fig. 3, 20 grains")
+                if !captioned(&num) || &m[1] == "," && c[2].is_empty() && !m[0].to_lowercase().contains(['f', 't']) {
+                    break;
                 }
+                if matches!(&m[1], "–" | "—" | "-" | "to") && num.1 == 0 && last.1 == 0 && last.0 < num.0 && num.0 - last.0 < 40 {
+                    mentions.extend((last.0 + 1..num.0).map(|k| ((k, 0), page, before)));
+                }
+                mentions.push((num, page, before));
+                last = num;
+                rest = &rest[m[0].len()..];
             }
         }
-        let mut seen: Vec<u32> = Vec::new();
-        for (num, page) in &mentions {
-            if !seen.contains(num) {
-                if let Some(max) = seen.iter().max() {
-                    if *num < *max {
-                        out.push(issue(format!("{kind} {num}"), &format!("first mentioned after {kind} {max}"), *page));
-                    }
-                }
-                seen.push(*num);
+        // Out of order: the one that comes too early is named, not all those it passed over. (Where
+        // the caption of another figure names one first, that counts as its first mention.)
+        let mut seen: Vec<Number> = Vec::new();
+        let mut passed: Vec<Number> = Vec::new();
+        for (num, page, before) in &mentions {
+            if !captioned(num) || seen.contains(num) {
+                continue;
+            }
+            seen.push(*num);
+            let mut later: Vec<Number> = mentions.iter().filter(|(m, _, b)| *b && m < num && captioned(m) && !seen.contains(m) && !passed.contains(m)).map(|m| m.0).collect();
+            later.sort();
+            later.dedup();
+            if let (true, Some(first)) = (*before, later.first()) {
+                let more = later.len() - 1;
+                out.push(issue(shown(kind, *num), &format!("mentioned before {}{}", shown(kind, *first), if more > 0 { format!(" and {more} more") } else { String::new() }), *page));
+                passed.extend(later);
             }
         }
-        for (num, page) in &mentions {
-            if !captions.iter().any(|(c, _)| c == num) && !out.iter().any(|i: &RefIssue| i.what == format!("{kind} {num}") && i.problem.contains("caption")) {
-                out.push(issue(format!("{kind} {num}"), "mentioned but has no caption", *page));
+        let at_a_start = |num: &Number| others.contains(num) || weak.iter().any(|(t, _)| is(t) && number(t) == Some(*num));
+        let mut without: Vec<(Number, u32)> = Vec::new();
+        for (num, page, before) in &mentions {
+            if *before && num.0 > 0 && !captioned(num) && !at_a_start(num) && !without.iter().any(|w| w.0 == *num) {
+                without.push((*num, *page));
             }
+        }
+        // Not one caption: the figures are in another file, or their captions are pictures.
+        if captions.is_empty() && without.len() > 1 {
+            out.push(issue(format!("{kind}s"), &format!("{} are mentioned, but this file has no captions for them", without.len()), without[0].1));
+        } else {
+            out.extend(without.iter().map(|(num, page)| issue(shown(kind, *num), "mentioned but has no caption", *page)));
         }
         for (num, page) in &captions {
-            if !mentions.iter().any(|(m, _)| m == num) {
-                out.push(issue(format!("{kind} {num}"), "never mentioned in the text", *page));
+            if !mentions.iter().any(|(m, _, _)| m == num) && !others.contains(num) {
+                out.push(issue(shown(kind, *num), "never mentioned in the text", *page));
             }
         }
     }
 
-    // Abbreviations: two or more capitals (digits allowed), used at least twice, never in brackets.
-    let body: String = pages.iter().take((refs_at.min(n + 1) as usize).saturating_sub(1).max(1)).cloned().collect::<Vec<_>>().join("\n");
-    let abbr = regex::Regex::new(r"\b([A-Z][A-Z0-9]{1,6}s?)\b").unwrap();
-    let mut counts: std::collections::BTreeMap<String, (usize, u32)> = Default::default();
-    for (i, t) in pages.iter().enumerate().take((refs_at.min(n + 1) as usize).saturating_sub(1).max(1)) {
-        for c in abbr.captures_iter(t) {
-            let a = c[1].trim_end_matches('s').to_string();
-            if a.chars().filter(|c| c.is_ascii_uppercase()).count() >= 2 {
-                let e = counts.entry(a).or_insert((0, i as u32 + 1));
-                e.0 += 1;
-            }
+    let words_of = |t: &str| t.split_whitespace().filter(|w| w.len() > 1 && w.chars().all(|c| c.is_lowercase() || ",.;:)-".contains(c))).count();
+    let end_matter = re(r"(?i)^[\d. ]*(?:acknowledge?ments?|funding|author contributions?|credit author|data availab|declaration|conflicts? of interest|competing interests?|appendix|supplementary)\b");
+    let address = re(r"(?i)universit|institut|departe?ment|laborator|@|https?:|www\.|\bdoi\b|orcid|©|copyright|licen[sc]e|received|corresponding author|editor");
+    // Abbreviations: three or more capitals, used in sentences, whose meaning is nowhere given.
+    let abbr = re(r"\b[A-Z]{2,7}(?:-[A-Z]{2,7})*s?\b");
+    let whole: String = pages.iter().flat_map(|(_, l)| l).fold(String::new(), |mut s, l| {
+        if s.ends_with('-') {
+            s.pop();
+        } else {
+            s.push(' ');
         }
-    }
-    const KNOWN: &[&str] = &["DOI", "USA", "UK", "EU", "PDF", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "DNA", "RNA", "NASA", "CO2", "H2O", "AM", "PM", "SI", "ISBN", "ISSN", "URL", "PhD", "UTC", "GMT", "MS"];
-    for (a, (count, page)) in counts {
-        let roman = a.chars().all(|c| "IVXLC".contains(c));
-        // Oxides and other formulas of one-letter elements (K2O, P2O5) are not abbreviations.
-        let formula = a.chars().any(|c| c.is_ascii_digit()) && a.chars().filter(|c| c.is_alphabetic()).all(|c| "BCFHIKNOPSUVWY".contains(c));
-        if count < 2 || roman || formula || KNOWN.contains(&a.as_str()) || a.chars().all(|c| c.is_ascii_digit()) {
+        s.push_str(l.text.trim());
+        s
+    });
+    let mut counts: std::collections::BTreeMap<String, (usize, u32)> = Default::default();
+    // "the MELTS model", "the HEAT program": names.
+    let program = re(r"\b([A-Z]{2,7}) (?:(?:thermodynamic|computer|numerical) )?(?:models?|programs?|codes?|software|packages?|database|project|mission|spacecraft|expedition|cruise)\b");
+    let mut named: Vec<String> = Vec::new();
+    let half = n / 2;
+    for (page, t, _, _) in text.iter().filter(|t| !t.3).take_while(|(p, t, before, _)| *before && !(*p > half && end_matter.is_match(t))) {
+        for m in program.captures_iter(t) {
+            named.push(m[1].to_string());
+        }
+        if words_of(t) < 3 || address.is_match(t) {
             continue;
         }
-        let defined = body.contains(&format!("({a})")) || body.contains(&format!("({a}s)")) || body.contains(&format!("({a};")) || body.contains(&format!("({a},"));
-        if !defined {
-            out.push(issue(a, "abbreviation used but never defined in brackets", page));
+        for m in abbr.find_iter(t) {
+            // "KLB-1", "NWA 7034", "13-ID-D", "DR25": names of samples and places.
+            let (l, r) = (&t[..m.start()], &t[m.end()..]);
+            let digit = |s: Option<char>| s.is_some_and(|c| c.is_ascii_digit());
+            let r1 = r.strip_prefix([' ', '-', '–', '/', '_']).unwrap_or(r);
+            if digit(r1.chars().next()) || r.starts_with(['-', '&', '.', '_']) && r1.starts_with(|c: char| c.is_alphanumeric()) || l.ends_with(['-', '.', '&', '/', '_', '+']) || l.ends_with("R/V ") || l.ends_with("RV ") {
+                continue;
+            }
+            let a = m.as_str().trim_end_matches('s');
+            if a.len() >= 3 {
+                counts.entry(a.to_string()).or_insert((0, *page)).0 += 1;
+            }
         }
     }
+    // What every reader knows, companies and institutions, and words that are only shouted.
+    const KNOWN: &[&str] = &[
+        "DOI", "USA", "PDF", "DNA", "RNA", "NASA", "ESA", "JAXA", "ISRO", "CNSA", "ISBN", "ISSN", "URL", "UTC", "GMT", "NIST", "JEOL", "FEI", "TESCAN", "ZEISS", "ISO", "ASTM", "IEEE", "IUPAC", "IUGS", "IMA", "USGS", "NSF", "CNRS", "CSIRO", "USNM", "AMNH", "ANSMET", "NIPR", "ESRF", "APS", "CIF", "PDB", "ICDD", "ICSD", "JCPDS", "PDF",
+        "SEM", "TEM", "STEM", "XRD", "XRF", "EDS", "EDX", "EDXS", "BSE", "ICP", "ICP-MS", "ICP-OES", "NMR", "GPS", "GIS", "RGB", "CCD", "CMOS", "CPU", "GPU", "RAM", "LED", "HIV", "PCR", "ANOVA", "PTFE", "PVC", "AND", "THE", "NOT", "FOR", "WITH", "FROM",
+        "EDAX", "INCA", "MELTS", "GEOROC", "PETDB", "CAMECA", "JXA", "RRUFF", "JANAF", "QUILF", "GSECARS", "NWA", "ALH", "EET", "MIL", "LAP", "QUE", "DAG", "SAU", "TAP", "PET", "LIF", "KREEP", "XYZ", "DREE", "MATLAB", "CASINO", "VESTA", "GSAS", "AZTEC", "PYTHON", "SHELX", "CHNOPS",
+    ];
+    let brackets = re(r"[(\[]([^()\[\]]{2,160})[)\]]");
+    let inside: Vec<&str> = brackets.captures_iter(&whole).map(|c| c.get(1).unwrap().as_str().trim()).collect();
+    let explained = |a: &str| {
+        let e = regex::escape(a);
+        // "(EBSD)", "(LA-ICP-MS)", "(EBSD; Oxford)", "(mid-ocean ridge basalt, MORB)", "(hereafter MORB)".
+        let named = re(&format!(r"^(?:[^a-z]*\b)?{e}s?(?:[^a-z]*$|\s?[;,:=/])|(?:[,;=:]|\b(?:hereafter|abbreviated|termed|called|or|i\.e\.,?|as))\s*[“\x22']?{e}s?[”\x22']?$"));
+        // "MORB = mid-…", "MORB: mid-…", "MORB (mid-ocean ridge basalt)", "MORB, mid-ocean ridge basalt".
+        let first = a.chars().next().unwrap_or('X').to_lowercase();
+        // The words themselves: "mid-ocean ridge basalt".
+        let small = r"(?:(?:of|the|and|in|for|to|by|on|with|a|de|du|la)[\s-]+){0,2}";
+        let words = a.chars().filter(|c| c.is_alphabetic()).map(|c| format!(r"{c}\w*")).collect::<Vec<_>>().join(&format!(r"[\s/-]+{small}"));
+        inside.iter().any(|b| named.is_match(b)) || re(&format!(r"\b{e}s?\s?(?:=|:|\(|,|–|—)\s?(?:{first}|{})\p{{Ll}}*[\s-]\p{{L}}", first.to_string().to_uppercase())).is_match(&whole) || re(&format!(r"\b{e}s?\s?[=≡]")).is_match(&whole) || re(&format!(r"(?i)\b{words}")).is_match(&whole)
+    };
+    for (a, (count, page)) in counts {
+        let roman = a.chars().all(|c| "IVXLC".contains(c));
+        // Groups of iron meteorites: IIAB, IVA.
+        let iron = re(r"^(?:I{1,3}|IV)[A-G]{1,2}$").is_match(&a);
+        // Formulas of one-letter elements (KCN, HCN) and systems of oxides (CMAS, NCFASH); ENE.
+        let formula = a.chars().all(|c| "NSEW-".contains(c)) || a.len() >= 4 && a.chars().all(|c| "KNCFMASHOT".contains(c)) || a.len() <= 4 && a.chars().all(|c| "BCFHIKNOPSUVWY".contains(c));
+        if count < 2 || roman || iron || formula || a.split('-').all(|p| p.len() < 3 || KNOWN.contains(&p) || a.contains('-') && explained(p)) || KNOWN.contains(&a.as_str()) || named.contains(&a) || explained(&a) {
+            continue;
+        }
+        out.push(issue(a, "abbreviation used but never explained", page));
+    }
 
-    // Units written in more than one way.
+    // Units written in more than one way (what looks different on the page: not "wt%" and "wt %").
     let units: &[(&str, &[&str])] = &[
         ("GPa", &[r"\d\s?GPa\b", r"\d\s?(?:Gpa|GPA|gpa)\b"]),
         ("µm", &[r"\d\s?[µμ]m\b", r"\d\s?um\b"]),
-        ("°C", &[r"\d\s?°C\b", r"\d\s?(?:oC|deg\.? ?C)\b"]),
-        ("wt%", &[r"\bwt%", r"\bwt\.\s?%", r"\bwt %"]),
-        ("cm−1", &[r"\d\s?cm[−-]1\b", r"\d\s?cm\^?-?1\b|\d\s?/cm\b"]),
+        ("°C", &[r"\d\s?°\s?C\b", r"\d\s?deg\.? ?C\b"]),
+        ("wt%", &[r"\bwt\s?%", r"\bwt\.\s?%"]),
+        ("cm−1", &[r"\d\s?cm\s?[−–-]1\b", r"\d\s?1/cm\b"]),
     ];
     for (name, forms) in units {
-        let found: Vec<(usize, u32)> = forms
-            .iter()
-            .enumerate()
-            .filter_map(|(fi, f)| {
-                let re = regex::Regex::new(f).ok()?;
-                pages.iter().position(|t| re.is_match(t)).map(|p| (fi, p as u32 + 1))
-            })
-            .collect();
-        if found.len() > 1 {
-            out.push(issue((*name).into(), &format!("written in {} different ways", found.len()), found[1].1));
+        // In sentences: the axes of figures and the heads of tables have their own style.
+        let found: Vec<(String, u32)> = forms.iter().filter_map(|f| {
+            let f = re(f);
+            text.iter().filter(|(_, t, before, _)| *before && words_of(t) > 2).find_map(|(p, t, _, _)| f.find(t).map(|m| (m.as_str().trim_start_matches(|c: char| c.is_ascii_digit() || c.is_whitespace()).to_string(), *p)))
+        }).collect();
+        if let [(a, _), (b, page)] = &found[..] {
+            out.push(issue((*name).into(), &format!("written as \u{201c}{a}\u{201d} and as \u{201c}{b}\u{201d}"), *page));
         }
     }
-    let words = body.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count();
+    let words = pages.iter().take_while(|(p, _)| refs.start.is_none_or(|(r, _)| *p <= r)).count();
+    let words: usize = text.iter().filter(|(p, _, before, _)| *before && *p as usize <= words).map(|(_, t, _, _)| t.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count()).sum();
     out.push(issue("Length".into(), &format!("about {words} words before the reference list"), 1));
     out
 }
@@ -632,6 +835,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn citations_in_the_text_are_found() {
+        let t = ["(dyar et al. 1993a, b; el goresy et al. 1974a) porter & white (in press), reid et al. (submitted), ma et al. in press".to_string()];
+        for (a, y) in [("dyar", "1993a"), ("dyar", "1993b"), ("el goresy", "1974"), ("porter", "2009"), ("reid", "2010"), ("ma", "2015")] {
+            assert!(cites(&t, a, y), "{a} {y}");
+        }
+        for (a, y) in [("dyar", "1993c"), ("goresy", "1984"), ("olsen", "1999")] {
+            assert!(!cites(&t, a, y), "{a} {y}");
+        }
+        assert_eq!(crate::reference::to_ascii("trønnes"), crate::reference::to_ascii("trönnes"));
+    }
+
+    #[test]
     fn thanks_among_the_references() {
         assert!(is_thanks("30. We thank Y. Tatsumi, T. Tsuchiya and D. Yuen for discussions."));
         assert!(is_thanks("[41] This work was supported by JSPS."));
@@ -753,17 +968,38 @@ mod tests {
         crate::stamp::add_text_block(&mut doc, 1, 0.05, 0.05, &lines.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &crate::stamp::TextStyle { size: 9.0, ..Default::default() }, 12.0).unwrap();
         let found: Vec<String> = check_manuscript(&doc).into_iter().map(|i| format!("{}: {}", i.what, i.problem)).collect();
         let has = |s: &str| found.iter().any(|f| f.starts_with(s));
-        assert!(has("Figure 1: first mentioned after Figure 2"), "{found:?}");
+        assert!(has("Figure 2: mentioned before Figure 1"), "{found:?}");
         assert!(has("Table 3: mentioned but has no caption"), "{found:?}");
         assert!(has("Figure 4: never mentioned"), "{found:?}");
         assert!(has("EBSD: abbreviation"), "{found:?}");
-        assert!(has("XRD: abbreviation"), "{found:?}");
-        assert!(has("GPa: written in 2"), "{found:?}");
-        assert!(has("µm: written in 2"), "{found:?}");
+        assert!(!has("XRD:"), "every reader knows XRD: {found:?}");
+        assert!(has("GPa: written as “GPa” and as “Gpa”"), "{found:?}");
+        assert!(has("µm: written as"), "{found:?}");
         assert!(has("Length:"), "{found:?}");
         assert!(!has("Figure 2: never"), "{found:?}");
         assert!(!has("Figure 5:"), "Fig.5. is a caption: {found:?}");
         assert!(!has("Table 6:"), "Table 6 alone on its line is a caption: {found:?}");
         assert!(!has("K2O:"), "an oxide, not an abbreviation: {found:?}");
+        // What published papers have and no reader takes for a mistake: other papers' figures, a
+        // supplement's, "Figs. 1 and 2", meanings given in words, systems, samples, "wt %".
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        let lines = [
+            "Veins (Smith et al., 2009; Fig. 1) resemble Fig. 7 of Jones et al. (2012) and Figure 9 of Z. Liu et al. (2017); fig. 12 therein.",
+            "More spectra are in Supplementary Fig. 8 and in Figs. 2a, b and 3, and the minerals are listed in Tables 1 and 2.",
+            "We used mid-ocean ridge basalt as a glass; MORB is common, and MORB melts at 5 GPa in the CMAS system, CMAS.",
+            "Samples NWA 7034 and KLB-1 and KLB-1 were heated at 13-IDD and 13-IDD with the MELTS model, and MELTS is good.",
+            "Raman spectroscopy with EBSD (electron backscatter diffraction) and EBSD maps gave 3 wt% and then 4 wt % of it.",
+            "Figure 1. The vein.",
+            "Figure 2. The grain.",
+            "Figure 3. The rim.",
+            "Table 1. Compositions.",
+            "Table 2. Raman bands.",
+            "Table 1. (continued)",
+            "The profile runs NNW-SSE and again NNW-SSE; Fig. 3.5b of the third chapter and the list in Table 2018 stay unread.",
+            "Figure 3.5. The profile.",
+        ];
+        crate::stamp::add_text_block(&mut doc, 1, 0.05, 0.05, &lines.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &crate::stamp::TextStyle { size: 8.0, ..Default::default() }, 20.0).unwrap();
+        let found: Vec<String> = check_manuscript(&doc).into_iter().map(|i| format!("{}: {}", i.what, i.problem)).collect();
+        assert_eq!(found.len(), 1, "only the length: {found:?}");
     }
 }

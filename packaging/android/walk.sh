@@ -98,5 +98,7 @@ adb shell am start -n "$PKG/.MainActivity"; sleep 6; shot back-in-the-app
 # Android destroys the activity (here: another navigation bar): the app must not hang.
 adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton; sleep 25
 adb shell am start -n "$PKG/.MainActivity"; sleep 8; shot after-destroyed
+# The file read last is on the start page; it is fetched again from where it came.
+at 77 728 8; shot recent-opened
 if adb logcat -d | grep "ANR in $PKG"; then echo "Glyphbind hung" | tee -a "$OUT/problems.txt"; exit 1; fi
 adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural; sleep 8

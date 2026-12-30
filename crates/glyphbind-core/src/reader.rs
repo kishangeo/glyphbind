@@ -71,7 +71,7 @@ fn err(e: impl std::fmt::Display) -> GlyphbindError {
 fn models(pages: bool) -> Result<&'static Models> {
     type Loaded = OnceLock<std::result::Result<Models, String>>;
     static LABELS: Loaded = OnceLock::new();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if pages {
         static PAGES: Loaded = OnceLock::new();
         return load(&PAGES, include_bytes!("../assets/ocr/rec-large.onnx"), include_str!("../assets/ocr/characters-large.txt"));

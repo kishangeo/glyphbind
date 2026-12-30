@@ -25,21 +25,46 @@ fn gray_from(values: &[f64]) -> f64 {
     }
 }
 
-/// Number of components of every named colour space in the document's resources.
-fn named_spaces(doc: &Document) -> HashMap<Vec<u8>, usize> {
-    let mut out = HashMap::new();
-    for obj in doc.objects.values() {
-        let Ok(d) = obj.as_dict().or_else(|_| obj.as_stream().map(|s| &s.dict)) else { continue };
-        // A resources dictionary itself, or one inline in a page / form.
-        let holders = [Some(d), d.get(b"Resources").ok().and_then(|r| deref(doc, r).as_dict().ok())];
-        for cs in holders.into_iter().flatten().filter_map(|h| h.get(b"ColorSpace").ok().and_then(|o| deref(doc, o).as_dict().ok())) {
-        for (name, v) in cs.iter() {
-            let n = space_components(doc, v); // Indexed, Separation, DeviceN, Pattern: 0, left alone
-            out.insert(name.clone(), n);
-        }
+/// What the named colour spaces mean to each page, form and pattern: "Cs6" on one page may be
+/// quite another space on the next.
+struct Spaces<T> {
+    by: HashMap<ObjectId, HashMap<Vec<u8>, T>>,
+    /// For streams without resources of their own, which take those of their page.
+    any: HashMap<Vec<u8>, T>,
+}
+
+impl<T> Spaces<T> {
+    fn get(&self, owner: ObjectId, name: &[u8]) -> Option<&T> {
+        match self.by.get(&owner) {
+            Some(own) => own.get(name),
+            None => self.any.get(name),
         }
     }
-    out
+}
+
+fn spaces_with<T: Clone>(doc: &Document, read: impl Fn(&Object) -> Option<T>) -> Spaces<T> {
+    let named = |res: &Object| -> HashMap<Vec<u8>, T> {
+        let cs = deref(doc, res).as_dict().ok().and_then(|r| r.get(b"ColorSpace").ok()).and_then(|o| deref(doc, o).as_dict().ok());
+        cs.map(|cs| cs.iter().filter_map(|(name, v)| Some((name.clone(), read(v)?))).collect()).unwrap_or_default()
+    };
+    let mut by: HashMap<ObjectId, HashMap<Vec<u8>, T>> = HashMap::new();
+    for (id, obj) in &doc.objects {
+        if let Some(res) = obj.as_stream().ok().and_then(|s| s.dict.get(b"Resources").ok()) {
+            by.insert(*id, named(res));
+        }
+    }
+    for (_, id) in doc.get_pages() {
+        if let Some(res) = crate::inspect::inherited_attr(doc, id, b"Resources") {
+            by.insert(id, named(res));
+        }
+    }
+    let any = by.values().flatten().map(|(k, v)| (k.clone(), v.clone())).collect();
+    Spaces { by, any }
+}
+
+/// Number of components of every named colour space; Indexed, Separation, DeviceN, Pattern: 0, left alone.
+fn named_spaces(doc: &Document) -> Spaces<usize> {
+    spaces_with(doc, |v| Some(space_components(doc, v)))
 }
 
 /// What colours are converted into.
@@ -53,17 +78,32 @@ struct To<'a> {
 }
 
 /// Rewrites colour operators in one content stream into the target space.
-fn map_ops(ops: Vec<Operation>, spaces: &HashMap<Vec<u8>, usize>, to: &To) -> (Vec<Operation>, bool) {
+fn map_ops(ops: Vec<Operation>, owner: ObjectId, spaces: &Spaces<usize>, to: &To) -> (Vec<Operation>, bool) {
     let mut changed = false;
-    // Components of the current fill / stroke colour space (0 = leave its colours alone).
+    // Components of the current fill / stroke colour space (0 = leave its colours alone), saved by q / Q.
     let (mut fill_n, mut stroke_n) = (1usize, 1usize);
+    let mut stack = Vec::new();
     let vals_of = |v: Vec<f64>| v.into_iter().map(|x| Object::Real(x.clamp(0.0, 1.0) as f32)).collect::<Vec<_>>();
     let conv = |n: usize, vals: &[f64]| (to.from.contains(&n) && vals.len() == n).then(|| vals_of((to.conv)(vals)));
     let out = ops
         .into_iter()
         .map(|op| {
             let vals: Vec<f64> = op.operands.iter().map(num).collect();
+            // These choose the colour space as well: "0 1 1 0 k" may be followed by "0 0.5 0.4 0 sc".
+            match op.operator.as_str() {
+                "g" => fill_n = 1,
+                "rg" => fill_n = 3,
+                "k" => fill_n = 4,
+                "G" => stroke_n = 1,
+                "RG" => stroke_n = 3,
+                "K" => stroke_n = 4,
+                "q" => stack.push((fill_n, stroke_n)),
+                "Q" => (fill_n, stroke_n) = stack.pop().unwrap_or((fill_n, stroke_n)),
+                _ => {}
+            }
             let new = match op.operator.as_str() {
+                "g" => conv(1, &vals).map(|v| Operation::new(to.fill, v)),
+                "G" => conv(1, &vals).map(|v| Operation::new(to.stroke, v)),
                 "rg" => conv(3, &vals).map(|v| Operation::new(to.fill, v)),
                 "k" => conv(4, &vals).map(|v| Operation::new(to.fill, v)),
                 "RG" => conv(3, &vals).map(|v| Operation::new(to.stroke, v)),
@@ -74,7 +114,7 @@ fn map_ops(ops: Vec<Operation>, spaces: &HashMap<Vec<u8>, usize>, to: &To) -> (V
                         b"DeviceRGB" => 3,
                         b"DeviceCMYK" => 4,
                         b"DeviceGray" => 1,
-                        other => spaces.get(other).copied().unwrap_or(0),
+                        other => spaces.get(owner, other).copied().unwrap_or(0),
                     };
                     if op.operator == "cs" {
                         fill_n = n;
@@ -145,8 +185,8 @@ fn inline_image(img: &Stream, to: &To) -> Option<Stream> {
     Some(Stream::new(dict, pixels))
 }
 
-fn gray_ops(ops: Vec<Operation>, spaces: &HashMap<Vec<u8>, usize>) -> (Vec<Operation>, bool) {
-    map_ops(ops, spaces, &To { space: b"DeviceGray", fill: "g", stroke: "G", from: &[3, 4], conv: &|v| vec![gray_from(v)] })
+fn gray_ops(ops: Vec<Operation>, owner: ObjectId, spaces: &Spaces<usize>) -> (Vec<Operation>, bool) {
+    map_ops(ops, owner, spaces, &To { space: b"DeviceGray", fill: "g", stroke: "G", from: &[3, 4], conv: &|v| vec![gray_from(v)] })
 }
 
 #[derive(Debug, Clone, Default)]
@@ -264,28 +304,44 @@ fn convert_shadings(doc: &mut Document, space: &[u8], from: &[usize], conv: &dyn
     count
 }
 
-/// Every content stream: each page's /Contents, every form XObject (incl. appearances) and tiling pattern.
-pub(crate) fn rewrite_streams(doc: &mut Document, f: impl Fn(Vec<Operation>) -> (Vec<Operation>, bool)) -> Result<usize> {
-    let mut streams: HashSet<ObjectId> = HashSet::new();
+/// Every content stream: each page's /Contents, every form XObject (incl. appearances) and tiling
+/// pattern. `f` also gets the id of the page, form or pattern, whose resources the names are from.
+pub(crate) fn rewrite_streams(doc: &mut Document, f: impl Fn(ObjectId, Vec<Operation>) -> (Vec<Operation>, bool)) -> Result<usize> {
+    let mut streams: HashMap<ObjectId, ObjectId> = HashMap::new();
+    let mut n = 0;
     for (_, pid) in doc.get_pages() {
-        streams.extend(doc.get_page_contents(pid));
+        match doc.get_page_contents(pid)[..] {
+            [] => {}
+            [one] => {
+                streams.insert(one, pid);
+            }
+            // A page in several streams is one text: they may be cut anywhere, inside an array of
+            // letters too (that line was lost), and the graphics state goes on from one to the next.
+            _ => {
+                let Ok(content) = crate::content::decode(&doc.get_page_content(pid)) else { continue };
+                let (ops, changed) = f(pid, content.operations);
+                if changed {
+                    crate::text::set_page_content(doc, pid, ops)?;
+                    n += 1;
+                }
+            }
+        }
     }
     for (id, obj) in &doc.objects {
         if let Ok(s) = obj.as_stream() {
             // Form XObjects (incl. annotation appearances) and tiling-pattern cells.
             if s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Form".as_slice()) || s.dict.get(b"PatternType").and_then(Object::as_i64).ok() == Some(1) {
-                streams.insert(*id);
+                streams.insert(*id, *id);
             }
         }
     }
-    let mut streams: Vec<ObjectId> = streams.into_iter().collect();
+    let mut streams: Vec<(ObjectId, ObjectId)> = streams.into_iter().collect();
     streams.sort();
-    let mut n = 0;
-    for id in streams {
+    for (id, owner) in streams {
         let Ok(s) = doc.get_object(id).and_then(Object::as_stream) else { continue };
         let data = if s.dict.has(b"Filter") { s.decompressed_content().unwrap_or_else(|_| s.content.clone()) } else { s.content.clone() };
         let Ok(content) = crate::content::decode(&data) else { continue };
-        let (ops, changed) = f(content.operations);
+        let (ops, changed) = f(owner, content.operations);
         if !changed {
             continue;
         }
@@ -310,17 +366,37 @@ fn image_ids(doc: &Document) -> Vec<ObjectId> {
 
 /// Converts the whole document to grayscale: colour operators in page content,
 /// form XObjects and annotation appearances, and colour images.
-// ponytail: Separation/DeviceN (spot) colours and mesh gradients are kept; palette, inline images and axial/radial gradients are converted.
+// ponytail: mesh gradients, and images and gradients in spot colours, keep theirs.
 pub fn convert_to_grayscale(doc: &mut Document) -> Result<GrayReport> {
+    spots_to_process(doc)?;
     let spaces = named_spaces(doc);
     let gradients = convert_shadings(doc, b"DeviceGray", &[3, 4], &|v| vec![gray_from(v)]);
-    let mut report = GrayReport { streams: rewrite_streams(doc, |ops| gray_ops(ops, &spaces))?, images: 0, gradients };
+    let mut report = GrayReport { streams: rewrite_streams(doc, |owner, ops| gray_ops(ops, owner, &spaces))?, images: 0, gradients };
     for id in image_ids(doc) {
         if crate::media::grayscale_image(doc, id)? {
             report.images += 1;
         }
     }
     Ok(report)
+}
+
+/// The colours of all text, line art and gradients put through `change`, as RGB.
+// ponytail: a colour space chosen without a colour after it starts at black, not at white.
+pub(crate) fn change_art(doc: &mut Document, change: impl Fn([f64; 3]) -> [f64; 3]) -> Result<usize> {
+    spots_to_process(doc)?;
+    let spaces = named_spaces(doc);
+    let f = |v: &[f64]| -> Vec<f64> {
+        change(match v {
+            [r, g, b] => [*r, *g, *b],
+            [c, m, y, k] => [c, m, y].map(|x| (1.0 - x) * (1.0 - k)),
+            _ => [v.first().copied().unwrap_or(0.0); 3],
+        })
+        .to_vec()
+    };
+    let from = [1, 3, 4];
+    convert_shadings(doc, b"DeviceRGB", &from, &f);
+    let to = To { space: b"DeviceRGB", fill: "rg", stroke: "RG", from: &from, conv: &f };
+    rewrite_streams(doc, |owner, ops| map_ops(ops, owner, &spaces, &to))
 }
 
 /// sRGB -> press CMYK through an ICC output profile (e.g. Coated FOGRA39), relative colorimetric.
@@ -348,7 +424,7 @@ pub fn convert_to_cmyk(doc: &mut Document, icc: &[u8]) -> Result<GrayReport> {
     let f = |v: &[f64]| conv([v[0], v[1], v[2]].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8)).iter().map(|c| *c as f64 / 255.0).collect();
     let to = To { space: b"DeviceCMYK", fill: "k", stroke: "K", from: &[3], conv: &f };
     let gradients = convert_shadings(doc, b"DeviceCMYK", &[3], &f);
-    let mut report = GrayReport { streams: rewrite_streams(doc, |ops| map_ops(ops, &spaces, &to))?, images: 0, gradients };
+    let mut report = GrayReport { streams: rewrite_streams(doc, |owner, ops| map_ops(ops, owner, &spaces, &to))?, images: 0, gradients };
     for id in image_ids(doc) {
         if crate::media::cmyk_image(doc, id, &conv)? {
             report.images += 1;
@@ -446,46 +522,22 @@ struct SpotSpace {
 }
 
 /// Separation / DeviceN spaces by resource name, whose alternate is a device space.
-// ponytail: one name → one definition across the document (as `named_spaces`); two
-// different spots under the same resource name on different pages would collide.
-fn spot_spaces(doc: &Document) -> HashMap<Vec<u8>, SpotSpace> {
-    let mut out = HashMap::new();
-    for obj in doc.objects.values() {
-        let Ok(d) = obj.as_dict().or_else(|_| obj.as_stream().map(|s| &s.dict)) else { continue };
-        let holders = [Some(d), d.get(b"Resources").ok().and_then(|r| deref(doc, r).as_dict().ok())];
-        for cs in holders.into_iter().flatten().filter_map(|h| h.get(b"ColorSpace").ok().and_then(|o| deref(doc, o).as_dict().ok())) {
-            for (name, v) in cs.iter() {
-                let Ok(a) = deref(doc, v).as_array() else { continue };
-                let kind = a.first().and_then(|o| o.as_name().ok());
-                let inputs = match kind {
-                    Some(b"Separation") => 1,
-                    Some(b"DeviceN") => a.get(1).and_then(|o| deref(doc, o).as_array().ok()).map_or(0, |l| l.len()),
-                    _ => continue,
-                };
-                let alt_obj = a.get(2).map(|o| deref(doc, o));
-                let alt = match alt_obj {
-                    Some(Object::Name(n)) => n.as_slice(),
-                    Some(Object::Array(x)) if x.first().and_then(|o| o.as_name().ok()) == Some(b"ICCBased".as_slice()) => match alt_obj.map(|o| space_components(doc, o)) {
-                        Some(1) => b"DeviceGray".as_slice(),
-                        Some(3) => b"DeviceRGB",
-                        Some(4) => b"DeviceCMYK",
-                        _ => continue,
-                    },
-                    _ => continue,
-                };
-                let alt = match alt {
-                    b"DeviceCMYK" => "k",
-                    b"DeviceRGB" => "rg",
-                    b"DeviceGray" => "g",
-                    _ => continue,
-                };
-                if let Some(tint) = a.get(3) {
-                    out.insert(name.clone(), SpotSpace { inputs, alt, tint: deref(doc, tint).clone() });
-                }
-            }
-        }
-    }
-    out
+fn spot_spaces(doc: &Document) -> Spaces<SpotSpace> {
+    spaces_with(doc, |v| {
+        let a = deref(doc, v).as_array().ok()?;
+        let inputs = match a.first()?.as_name().ok()? {
+            b"Separation" => 1,
+            b"DeviceN" => deref(doc, a.get(1)?).as_array().ok()?.len(),
+            _ => return None,
+        };
+        let alt = match space_components(doc, a.get(2)?) {
+            1 => "g",
+            3 => "rg",
+            4 => "k",
+            _ => return None,
+        };
+        Some(SpotSpace { inputs, alt, tint: deref(doc, a.get(3)?).clone() })
+    })
 }
 
 /// What converting spot colours did.
@@ -502,12 +554,12 @@ pub struct SpotReport {
 pub fn spots_to_process(doc: &mut Document) -> Result<SpotReport> {
     let spaces = spot_spaces(doc);
     let inks = spot_inks(doc).into_iter().map(|i| i.name).collect();
-    if spaces.is_empty() {
+    if spaces.any.is_empty() {
         return Ok(SpotReport { streams: 0, inks });
     }
     let snapshot = doc.clone();
     let reals = |v: Vec<f64>| v.into_iter().map(|x| Object::Real(x.clamp(0.0, 1.0) as f32)).collect::<Vec<_>>();
-    let streams = rewrite_streams(doc, |ops| {
+    let streams = rewrite_streams(doc, |owner, ops| {
         let mut changed = false;
         // Current fill / stroke spot (None = some other space), saved by q / Q.
         let (mut fill, mut stroke): (Option<SpotSpace>, Option<SpotSpace>) = (None, None);
@@ -523,7 +575,7 @@ pub fn spots_to_process(doc: &mut Document) -> Result<SpotReport> {
                     }
                 }
                 "cs" | "CS" => {
-                    let spot = op.operands.first().and_then(|o| o.as_name().ok()).and_then(|n| spaces.get(n)).cloned();
+                    let spot = op.operands.first().and_then(|o| o.as_name().ok()).and_then(|n| spaces.get(owner, n)).cloned();
                     if let Some(sp) = &spot {
                         // Setting a spot space selects full tint (1.0 for every colorant).
                         if let Some(v) = crate::function::eval(&snapshot, &sp.tint, &vec![1.0; sp.inputs]) {
@@ -737,12 +789,13 @@ mod tests {
             let space = Object::Array(vec![Object::Name(b"Indexed".to_vec()), Object::Name(b"DeviceRGB".to_vec()), 1.into(), Object::String(vec![255, 0, 0, 0, 255, 0], lopdf::StringFormat::Hexadecimal)]);
             doc.add_object(Stream::new(lopdf::dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => 2, "Height" => 1, "BitsPerComponent" => 8, "ColorSpace" => space }, vec![0, 1]))
         };
-        // Grayscale: pixels expanded through the palette.
+        // Grayscale: the palette becomes gray, the pixel indexes stay.
         let mut doc = crate::pages::blank_document(100.0, 100.0);
         let id = palette_image(&mut doc);
         assert_eq!(convert_to_grayscale(&mut doc).unwrap().images, 1);
         let s = doc.get_object(id).unwrap().as_stream().unwrap();
-        assert_eq!(s.dict.get(b"ColorSpace").unwrap().as_name().unwrap(), b"DeviceGray");
+        let cs = s.dict.get(b"ColorSpace").unwrap().as_array().unwrap();
+        assert_eq!((cs[1].as_name().unwrap(), cs[3].as_str().unwrap(), &s.content), (b"DeviceGray".as_slice(), [76u8, 149].as_slice(), &vec![0u8, 1]));
         // CMYK: the palette becomes CMYK, the pixel indexes stay.
         let Some((_, path)) = crate::standards::system_profiles().into_iter().next() else { return };
         let mut doc = crate::pages::blank_document(100.0, 100.0);
@@ -759,17 +812,40 @@ mod tests {
 
     #[test]
     fn cmyk_and_named_spaces() {
-        let spaces = HashMap::from([(b"CS0".to_vec(), 3usize)]);
+        let spaces = Spaces { by: HashMap::new(), any: HashMap::from([(b"CS0".to_vec(), 3usize)]) };
         let ops = vec![
             Operation::new("k", vec![0.into(), 0.into(), 0.into(), 1.into()]),
             Operation::new("cs", vec![Object::Name(b"CS0".to_vec())]),
             Operation::new("sc", vec![1.into(), 0.into(), 0.into()]),
         ];
-        let (out, changed) = gray_ops(ops, &spaces);
+        let (out, changed) = gray_ops(ops, (1, 0), &spaces);
         assert!(changed);
         assert_eq!(out[0].operator, "g");
         assert_eq!(num(&out[0].operands[0]), 0.0);
         assert_eq!(out[1].operands[0].as_name().unwrap(), b"DeviceGray");
         assert!((num(&out[2].operands[0]) - 0.299).abs() < 1e-6);
+    }
+
+    /// "k" chooses the colour space for the "sc" after it; Q brings the old one back; a page cut
+    /// into streams inside an array keeps its line; one name is two spaces on two pages.
+    #[test]
+    fn spaces_streams_and_pages_are_told_apart() {
+        let mut doc = crate::pages::blank_document(100.0, 100.0);
+        crate::pages::insert_blank_page(&mut doc, 1, 100.0, 100.0).unwrap();
+        let mut set = |page: u32, parts: &[&str], space: &str| {
+            let ids: Vec<Object> = parts.iter().map(|p| doc.add_object(Stream::new(lopdf::Dictionary::new(), p.as_bytes().to_vec())).into()).collect();
+            let pid = doc.get_pages()[&page];
+            let p = doc.get_dictionary_mut(pid).unwrap();
+            p.set("Contents", ids);
+            p.set("Resources", lopdf::dictionary! { "ColorSpace" => lopdf::dictionary! { "Cs1" => Object::Name(space.as_bytes().to_vec()) } });
+        };
+        set(1, &["0 1 1 0 k q 0 0 0 0 sc 0 g 0.5 sc Q 0 0 0 0.5 sc BT [(Ring) 5", "(woodite)] TJ ET 0 0 0 0.25 sc"], "DeviceRGB");
+        set(2, &["/Cs1 cs 0 0 0 0 sc"], "DeviceCMYK");
+        convert_to_grayscale(&mut doc).unwrap();
+        let ops = |page: u32| crate::content::decode(&doc.get_page_content(doc.get_pages()[&page])).unwrap().operations;
+        let sc = |page: u32| ops(page).iter().filter(|o| o.operator == "sc").map(|o| o.operands.iter().map(num).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!(sc(1), [vec![1.0], vec![0.5], vec![0.5], vec![0.75]]);
+        assert_eq!(sc(2), [vec![1.0]]);
+        assert_eq!(ops(1).iter().find(|o| o.operator == "TJ").unwrap().operands[0].as_array().unwrap().len(), 3);
     }
 }

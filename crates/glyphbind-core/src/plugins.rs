@@ -58,7 +58,7 @@ pub fn patterns(dir: &Path) -> (Vec<PluginPattern>, Vec<String>) {
 fn doc_json(doc: &Document) -> String {
     let n = doc.get_pages().len() as u32;
     let meta = crate::inspect::extract_metadata(doc);
-    let text: Vec<String> = (1..=n).map(|p| crate::text::page_text(doc, p)).collect();
+    let text: Vec<String> = crate::text::by_page(1..=n, |p| crate::text::page_text(doc, p));
     let fields: Vec<String> = crate::forms::list_fields(doc).into_iter().map(|f| f.name).collect();
     let fonts = crate::standards::unembedded_fonts(doc);
     serde_json::json!({

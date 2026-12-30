@@ -195,64 +195,289 @@ pub fn digitize_csv(x: &Axis, y: &Axis, points: &[(f64, f64)], names: (&str, &st
 }
 
 /// One grain or particle found on an image.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Particle {
     /// Area in image pixels and its centre (pixels).
     pub pixels: usize,
     pub centre: (f64, f64),
+    /// Its outline, closed, in pixels from the top left corner of the image.
+    pub outline: Vec<(f64, f64)>,
 }
 
 /// Counts grains in an RGBA image: pixels darker (or, with `bright`, lighter) than
 /// `threshold` (0–255 grey) joined 8-connected; specks under `min_pixels` and grains touching
-/// the edge (cut off, so their size is unknown) are left out.
-pub fn particles(rgba: &[u8], width: usize, height: usize, threshold: u8, bright: bool, min_pixels: usize) -> Vec<Particle> {
-    let on: Vec<bool> = rgba
-        .as_chunks::<4>().0.iter()
-        .map(|p| {
-            let g = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32) as u8;
-            if bright { g > threshold } else { g < threshold }
-        })
-        .collect();
-    particles_in_mask(&on, width, height, min_pixels)
+/// the edge (cut off, so their size is unknown) are left out. `split` parts touching grains.
+pub fn particles(rgba: &[u8], width: usize, height: usize, threshold: u8, bright: bool, min_pixels: usize, split: bool) -> Vec<Particle> {
+    let gray: Vec<u8> = rgba.as_chunks::<4>().0.iter().map(|p| (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).round() as u8).collect();
+    let mask = grain_mask(&gray, width, height, threshold, bright, min_pixels);
+    particles_of(&label_grains(&mask, width, height, split), width, height, min_pixels)
 }
 
-/// Grains in a mask (`true` = grain pixel, rows of `width`), as for [`particles`].
-pub fn particles_in_mask(on: &[bool], width: usize, height: usize, min_pixels: usize) -> Vec<Particle> {
-    let mut seen = vec![false; on.len()];
-    let mut out = Vec::new();
-    let mut stack = Vec::new();
-    for start in 0..on.len() {
-        if !on[start] || seen[start] {
-            continue;
-        }
-        seen[start] = true;
-        stack.push(start);
-        let (mut n, mut sx, mut sy, mut edge) = (0usize, 0f64, 0f64, false);
-        while let Some(i) = stack.pop() {
-            let (x, y) = (i % width, i / width);
-            n += 1;
-            sx += x as f64;
-            sy += y as f64;
-            edge |= x == 0 || y == 0 || x + 1 == width || y + 1 == height;
-            for dy in -1i64..=1 {
-                for dx in -1i64..=1 {
-                    let (nx, ny) = (x as i64 + dx, y as i64 + dy);
-                    if nx < 0 || ny < 0 || nx >= width as i64 || ny >= height as i64 {
-                        continue;
-                    }
-                    let j = ny as usize * width + nx as usize;
-                    if on[j] && !seen[j] {
-                        seen[j] = true;
-                        stack.push(j);
-                    }
-                }
+/// The grain pixels of a grey image: darker than `threshold` (or not darker, with `bright`).
+/// A noisy image is smoothed first (median of 3 × 3), and what is smaller than `min_pixels` is
+/// noise: specks between the grains are left out, holes in the grains filled.
+pub fn grain_mask(gray: &[u8], width: usize, height: usize, threshold: u8, bright: bool, min_pixels: usize) -> Vec<bool> {
+    let of = |g: &[u8]| -> Vec<bool> { g.iter().map(|v| (*v < threshold) != bright).collect() };
+    let mut mask = if noisy(gray, width, height, threshold) { of(&median3(gray, width, height)) } else { of(gray) };
+    for value in [true, false] {
+        for part in parts(&mask, width, height, value) {
+            // (What goes on beyond the edge may be larger.)
+            let cut = |i: &usize| i % width == 0 || i % width + 1 == width || *i < width || i / width + 1 == height;
+            if part.len() < min_pixels && !part.iter().any(cut) {
+                part.iter().for_each(|i| mask[*i] = !value);
             }
         }
-        if n >= min_pixels && !edge {
-            out.push(Particle { pixels: n, centre: (sx / n as f64, sy / n as f64) });
+    }
+    mask
+}
+
+/// Whether the noise (Immerkær's estimate) is more than a tenth of the difference between the
+/// grains and the rest, so that single pixels fall on the wrong side of the threshold.
+fn noisy(gray: &[u8], w: usize, h: usize, threshold: u8) -> bool {
+    if w < 3 || h < 3 {
+        return false;
+    }
+    let at = |x: usize, y: usize| gray[y * w + x] as i64;
+    let mut sum = 0i64;
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            sum += (at(x - 1, y - 1) + at(x + 1, y - 1) + at(x - 1, y + 1) + at(x + 1, y + 1) - 2 * (at(x, y - 1) + at(x - 1, y) + at(x + 1, y) + at(x, y + 1)) + 4 * at(x, y)).abs();
+        }
+    }
+    let sigma = (std::f64::consts::FRAC_PI_2).sqrt() * sum as f64 / (6.0 * (w - 2) as f64 * (h - 2) as f64);
+    let mean = |dark: bool| {
+        let (n, s) = gray.iter().filter(|v| (**v < threshold) == dark).fold((0u64, 0u64), |a, v| (a.0 + 1, a.1 + *v as u64));
+        s as f64 / n.max(1) as f64
+    };
+    sigma > 0.1 * (mean(false) - mean(true)).abs()
+}
+
+fn median3(gray: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = gray.to_vec();
+    for y in 0..h {
+        for x in 0..w {
+            let mut v = [0u8; 9];
+            let mut n = 0;
+            for yy in y.saturating_sub(1)..(y + 2).min(h) {
+                for xx in x.saturating_sub(1)..(x + 2).min(w) {
+                    v[n] = gray[yy * w + xx];
+                    n += 1;
+                }
+            }
+            v[..n].sort_unstable();
+            out[y * w + x] = v[n / 2];
         }
     }
     out
+}
+
+/// The connected parts of the pixels that are `value`: grains 8-connected, the rest between
+/// them 4-connected.
+fn parts(mask: &[bool], w: usize, h: usize, value: bool) -> Vec<Vec<usize>> {
+    let mut seen = vec![false; mask.len()];
+    let mut out = Vec::new();
+    for start in 0..mask.len() {
+        if mask[start] != value || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut part = vec![start];
+        let mut k = 0;
+        while k < part.len() {
+            around(part[k], w, h, |j, corner| {
+                if mask[j] == value && !seen[j] && (value || !corner) {
+                    seen[j] = true;
+                    part.push(j);
+                }
+            });
+            k += 1;
+        }
+        out.push(part);
+    }
+    out
+}
+
+/// The up to eight neighbours of pixel `i`, and whether each is a corner one.
+fn around(i: usize, w: usize, h: usize, mut f: impl FnMut(usize, bool)) {
+    let (x, y) = (i % w, i / w);
+    for yy in y.saturating_sub(1)..(y + 2).min(h) {
+        for xx in x.saturating_sub(1)..(x + 2).min(w) {
+            if (xx, yy) != (x, y) {
+                f(yy * w + xx, xx != x && yy != y);
+            }
+        }
+    }
+}
+
+/// The number of the grain each pixel belongs to (0: none), from a mask of grain pixels.
+///
+/// With `split`, grains that touch are parted at their necks (a watershed of the distance to
+/// the grain's border): where the neck is narrower than 0.7 of the smaller grain. A single grain
+/// that is oval, long or uneven has no such neck and stays whole.
+pub fn label_grains(mask: &[bool], w: usize, h: usize, split: bool) -> Vec<u32> {
+    let mut label = vec![0u32; mask.len()];
+    if !split {
+        for (k, part) in parts(mask, w, h, true).iter().enumerate() {
+            part.iter().for_each(|i| label[*i] = k as u32 + 1);
+        }
+        return label;
+    }
+    const NECK: f32 = 0.7;
+    let dist = depth_in_grain(mask, w, h);
+    let mut order: Vec<u32> = (0..mask.len() as u32).filter(|i| mask[*i as usize]).collect();
+    order.sort_by(|a, b| dist[*b as usize].total_cmp(&dist[*a as usize]).then(a.cmp(b)));
+    // From the middle of the grains outwards. `parent` and `peak` of each start; two that meet
+    // become one unless the place where they meet is a neck.
+    let (mut parent, mut peak): (Vec<u32>, Vec<f32>) = (vec![0], vec![0.0]);
+    fn root(parent: &mut [u32], mut a: u32) -> u32 {
+        while parent[a as usize] != a {
+            parent[a as usize] = parent[parent[a as usize] as usize];
+            a = parent[a as usize];
+        }
+        a
+    }
+    for i in order {
+        let d = dist[i as usize];
+        let mut best: Option<(f32, u32)> = None;
+        let mut near = [0u32; 8];
+        let mut n = 0;
+        around(i as usize, w, h, |j, _| {
+            if label[j] != 0 {
+                near[n] = label[j];
+                n += 1;
+                if best.is_none_or(|b| dist[j] > b.0) {
+                    best = Some((dist[j], label[j]));
+                }
+            }
+        });
+        let Some((_, mine)) = best else {
+            parent.push(parent.len() as u32);
+            peak.push(d);
+            label[i as usize] = parent.len() as u32 - 1;
+            continue;
+        };
+        label[i as usize] = mine;
+        for l in &near[..n] {
+            let (a, b) = (root(&mut parent, mine), root(&mut parent, *l));
+            let low = peak[a as usize].min(peak[b as usize]);
+            // (Bumps of a pixel or two on the border are no grains.)
+            if a != b && (d >= NECK * low || low < 2.5) {
+                let (a, b) = if peak[a as usize] >= peak[b as usize] { (a, b) } else { (b, a) };
+                parent[b as usize] = a;
+            }
+        }
+    }
+    // Numbered from the top of the image.
+    let mut number = vec![0u32; parent.len()];
+    let mut next = 0;
+    for l in label.iter_mut().filter(|l| **l != 0) {
+        let r = root(&mut parent, *l) as usize;
+        if number[r] == 0 {
+            next += 1;
+            number[r] = next;
+        }
+        *l = number[r];
+    }
+    label
+}
+
+/// Distance of each grain pixel to the nearest pixel that is none (exact; Felzenszwalb and
+/// Huttenlocher's method). Beyond the image's edge nothing is known, so it does not count.
+fn depth_in_grain(mask: &[bool], w: usize, h: usize) -> Vec<f32> {
+    const FAR: f64 = 1e12;
+    let line = |f: &[f64], out: &mut [f64], v: &mut Vec<usize>, z: &mut Vec<f64>| {
+        v.clear();
+        z.clear();
+        for q in 0..f.len() {
+            loop {
+                let Some(&p) = v.last() else {
+                    v.push(q);
+                    z.push(f64::NEG_INFINITY);
+                    break;
+                };
+                let s = ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64)) / (2 * (q - p)) as f64;
+                if s <= *z.last().unwrap_or(&f64::NEG_INFINITY) {
+                    v.pop();
+                    z.pop();
+                } else {
+                    v.push(q);
+                    z.push(s);
+                    break;
+                }
+            }
+        }
+        let mut k = 0;
+        for (q, o) in out.iter_mut().enumerate() {
+            while k + 1 < v.len() && z[k + 1] < q as f64 {
+                k += 1;
+            }
+            *o = (q as f64 - v[k] as f64).powi(2) + f[v[k]];
+        }
+    };
+    let mut d: Vec<f64> = mask.iter().map(|m| if *m { FAR } else { 0.0 }).collect();
+    let (mut v, mut z) = (Vec::new(), Vec::new());
+    let (mut col, mut out) = (vec![0.0; h], vec![0.0; h]);
+    for x in 0..w {
+        for y in 0..h {
+            col[y] = d[y * w + x];
+        }
+        line(&col, &mut out, &mut v, &mut z);
+        for y in 0..h {
+            d[y * w + x] = out[y];
+        }
+    }
+    let mut out = vec![0.0; w];
+    for row in d.chunks_exact_mut(w.max(1)) {
+        line(row, &mut out, &mut v, &mut z);
+        row.copy_from_slice(&out);
+    }
+    d.iter().map(|v| v.sqrt() as f32).collect()
+}
+
+/// The outline of the part labelled like pixel `start`, the first of it in reading order: the
+/// middles of the pixel sides around it, smoothed so that its length is that of the grain and not
+/// of the steps between the pixels.
+fn outline(label: &[u32], width: usize, height: usize, start: usize) -> Vec<(f64, f64)> {
+    let inside = |x: i64, y: i64| x >= 0 && y >= 0 && x < width as i64 && y < height as i64 && label[y as usize * width + x as usize] == label[start];
+    let first = ((start % width) as i64, (start / width) as i64);
+    // From corner to corner with the grain on the right.
+    let ((mut x, mut y), mut d) = (first, (1i64, 0i64));
+    let mut sides = Vec::new();
+    loop {
+        sides.push((x as f64 + d.0 as f64 / 2.0, y as f64 + d.1 as f64 / 2.0));
+        (x, y) = (x + d.0, y + d.1);
+        // The two pixels ahead of this corner, left and right.
+        let ahead = |side: (i64, i64)| inside(x + (d.0 + side.0 - 1) / 2, y + (d.1 + side.1 - 1) / 2);
+        let (left, right) = ((d.1, -d.0), (-d.1, d.0));
+        if ahead(left) {
+            d = left;
+        } else if !ahead(right) {
+            d = right;
+        }
+        if ((x, y), d) == (first, (1, 0)) {
+            break;
+        }
+    }
+    let n = sides.len();
+    let mean = |i: usize| (0..5).map(|k| sides[(i + n + k - 2) % n]).fold((0.0, 0.0), |a, p| (a.0 + p.0 / 5.0, a.1 + p.1 / 5.0));
+    if n < 12 { sides } else { (0..n).map(mean).collect() }
+}
+
+/// The grains of [`label_grains`] with their sizes; those under `min_pixels` and those the edge
+/// cuts are left out.
+pub fn particles_of(label: &[u32], width: usize, height: usize, min_pixels: usize) -> Vec<Particle> {
+    let n = label.iter().max().map_or(0, |m| *m as usize);
+    let mut sum = vec![(0usize, 0f64, 0f64, false); n + 1];
+    let mut first = vec![0usize; n + 1];
+    for (i, l) in label.iter().enumerate().filter(|l| *l.1 != 0) {
+        let (x, y) = (i % width, i / width);
+        let s = &mut sum[*l as usize];
+        if s.0 == 0 {
+            first[*l as usize] = i;
+        }
+        *s = (s.0 + 1, s.1 + x as f64, s.2 + y as f64, s.3 || x == 0 || y == 0 || x + 1 == width || y + 1 == height);
+    }
+    sum.iter().zip(first).skip(1).filter(|(s, _)| s.0 >= min_pixels.max(1) && !s.3).map(|(s, i)| Particle { pixels: s.0, centre: (s.1 / s.0 as f64, s.2 / s.0 as f64), outline: outline(label, width, height, i) }).collect()
 }
 
 #[cfg(test)]
@@ -279,8 +504,46 @@ mod tests {
         for (x, y) in [(4, 4), (5, 4), (4, 5), (5, 5), (0, 8)] {
             img[(y * w + x) * 4..(y * w + x) * 4 + 3].fill(0);
         }
-        let p = particles(&img, w, h, 128, false, 1);
-        assert_eq!(p, vec![Particle { pixels: 4, centre: (4.5, 4.5) }]);
+        let p = particles(&img, w, h, 128, false, 1, true);
+        assert_eq!((p.len(), p[0].pixels, p[0].centre), (1, 4, (4.5, 4.5)));
+        assert_eq!(p[0].outline.len(), 8);
+        // Outlines go round the grain, and are as long as it is round.
+        for r in [6.0, 15.0, 40.0] {
+            let disc: Vec<u32> = (0..100 * 100).map(|i| (((i % 100) as f64 - 50.0).hypot((i / 100) as f64 - 50.0) <= r) as u32).collect();
+            let p = &particles_of(&disc, 100, 100, 1)[0];
+            let length = path_length(&p.outline, true) / (std::f64::consts::TAU * equivalent_diameter(p.pixels as f64) / 2.0);
+            assert!((length - 1.0).abs() < 0.03, "{r}: {length}");
+            assert!((polygon_area(&p.outline) / p.pixels as f64 - 1.0).abs() < 0.05);
+        }
+    }
+
+    #[test]
+    fn touching_grains_are_parted_and_single_ones_stay_whole() {
+        // Discs of radius 20 and 14 that overlap in a neck, a long oval, a speck, a hole.
+        let (w, h) = (200, 120);
+        let mut gray = vec![180u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let r = |cx: f64, cy: f64| (x as f64 - cx).hypot(y as f64 - cy);
+                let oval = ((x as f64 - 130.0) / 45.0).powi(2) + ((y as f64 - 60.0) / 12.0).powi(2) <= 1.0;
+                if r(40.0, 50.0) <= 20.0 || r(40.0, 80.0) <= 14.0 || oval || (x, y) == (190, 10) {
+                    gray[y * w + x] = 60;
+                }
+            }
+        }
+        gray[50 * w + 40] = 200;
+        let mask = grain_mask(&gray, w, h, 120, false, 20);
+        assert!(mask[50 * w + 40] && !mask[10 * w + 190], "the hole is filled, the speck left out");
+        let size = |split| particles_of(&label_grains(&mask, w, h, split), w, h, 20);
+        assert_eq!(size(false).len(), 2);
+        let p = size(true);
+        assert_eq!(p.len(), 3, "{p:?}");
+        assert_eq!(p.iter().map(|p| p.pixels).sum::<usize>(), mask.iter().filter(|m| **m).count(), "no pixel is lost");
+        let d = equivalent_diameter(p[0].pixels as f64);
+        assert!((d - 40.0).abs() < 1.5, "{d}");
+        // Lighter grains: a pixel at the threshold itself is one of them, never of neither.
+        let both = |t| [false, true].map(|b| grain_mask(&gray, w, h, t, b, 1).iter().filter(|m| **m).count()).iter().sum::<usize>();
+        assert_eq!((both(60), both(180)), (w * h, w * h));
     }
 
     #[test]

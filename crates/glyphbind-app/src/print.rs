@@ -44,8 +44,9 @@ mod win {
             let (dpi_x, dpi_y) = (GetDeviceCaps(hdc, LOGPIXELSX as i32).max(1) as f32, GetDeviceCaps(hdc, LOGPIXELSY as i32).max(1) as f32);
             let (area_w, area_h) = (GetDeviceCaps(hdc, HORZRES as i32) as f32, GetDeviceCaps(hdc, VERTRES as i32) as f32);
             let mut printed = 0;
+            let mut painter = snapshot.painter();
             for &page in pages {
-                let img = match snapshot.render_page(page, dpi_x.min(MAX_DPI) / 72.0) {
+                let img = match painter.page(page, dpi_x.min(MAX_DPI) / 72.0) {
                     Ok(i) => i,
                     Err(e) => {
                         AbortDoc(hdc);
@@ -145,14 +146,14 @@ pub fn print(doc: &lopdf::Document, current: u32, title: &str) -> Result<String,
         win::print_with_dialog(&snapshot, doc.get_pages().len() as u32, current, title)
     }
     // Android: the system's print screen.
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     {
         let _ = current;
         let path = std::env::temp_dir().join("glyphbind-print.pdf");
         doc.clone().save(&path).map_err(|e| e.to_string())?;
-        return if crate::android::print_file(&path, title) { Ok("Choose a printer in the print screen.".into()) } else { Err("The print service is not available".into()) };
+        return if crate::mobile::print_file(&path, title) { Ok("Choose a printer in the print screen.".into()) } else { Err("The print service is not available".into()) };
     }
-    #[cfg(not(any(windows, target_os = "android")))]
+    #[cfg(not(any(windows, mobile)))]
     {
         let _ = current;
         let path = std::env::temp_dir().join(format!("glyphbind-print-{}.pdf", std::process::id()));
@@ -167,7 +168,7 @@ pub fn print(doc: &lopdf::Document, current: u32, title: &str) -> Result<String,
 }
 
 /// `lp` arguments: a job title and the file (the default printer, all pages).
-#[cfg_attr(any(windows, target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(windows, mobile), allow(dead_code))]
 fn lp_args(title: &str, path: &std::path::Path) -> Vec<String> {
     vec!["-t".into(), title.replace(['\n', '\r'], " "), "--".into(), path.to_string_lossy().into_owned()]
 }

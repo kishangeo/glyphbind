@@ -458,7 +458,7 @@ fn glyph_text(glyphs: &[&Glyph]) -> String {
     let visible = crate::text::word_gap(glyphs);
     let raised = crate::text::raised_digits(glyphs);
     for (i, g) in glyphs.iter().enumerate() {
-        if i > 0 && g.starts_word(glyphs[i - 1], g.bbox[0] - glyphs[i - 1].bbox[2], visible) {
+        if i > 0 && g.starts_word(glyphs[i - 1], crate::text::gap_before(glyphs, i), visible) {
             out.push(' ');
         }
         if raised[i] { out.push_str(&crate::text::as_raised(&g.text)) } else { out.push_str(&g.text) }

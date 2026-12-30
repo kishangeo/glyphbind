@@ -21,7 +21,7 @@ jobs:
   linux:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: The LibreOffice extension
         run: |
           sudo apt-get update >/dev/null
@@ -47,7 +47,7 @@ jobs:
           soffice --version
       - name: Install and use it in a bare Ubuntu
         run: docker run --rm -v "$PWD:/w" -w /w ubuntu:24.04 sh packaging/linux/check.sh "$(ls ./dist/*.deb)" "$(ls ./dist/*.AppImage)" packaging/android/scan.pdf linux-shots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: linux-shots
@@ -56,7 +56,7 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/tesseract
@@ -66,7 +66,7 @@ jobs:
         run: sh packaging/macos/build-macos.sh
       - name: Install and use it
         run: sh packaging/macos/check.sh "$(ls dist/*.dmg)" packaging/android/scan.pdf mac-shots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: mac-shots

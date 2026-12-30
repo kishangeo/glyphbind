@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.6.0",
+    "softwareVersion": "0.7.0",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.6.0</a>
+        <a href="#new">New in 0.7.0</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.6.0, 27 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.7.0, 30 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -92,7 +92,7 @@
       <div><strong>Free and open source</strong><span>No subscription, no account, no telemetry. Citable, with a Zenodo DOI.</span></div>
       <div><strong>Private by design</strong><span>Online only when you ask. Offline mode, or the offline-only build, blocks every connection: safe for manuscripts under review.</span></div>
       <div><strong id="cli-count">100+ commands</strong><span>The same engine on the command line, for scripts, CI and watched folders.</span></div>
-      <div><strong>Desktop and Android</strong><span>Windows (x64 and ARM), macOS (Apple Silicon and Intel), Linux, and a first Android version.</span></div>
+      <div><strong>Desktop and Android</strong><span>Windows (x64 and ARM), macOS (Apple Silicon and Intel), Linux, and Android phones and tablets.</span></div>
     </section>
     <p class="wrap made-by">Made by <a href="https://kishangeo.github.io/">Kishan Tiwari</a>, a researcher at IIT Kharagpur working on meteorites, who reads and writes papers with it every day. Questions go straight to <a href="mailto:kishantiwari@iitkgp.ac.in">the author</a>.</p>
 
@@ -204,14 +204,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.6.0</h2>
-      <p class="section-lead reveal">Glyphbind works from Word, Excel, PowerPoint and LibreOffice, and links and combined files behave as they should.</p>
+      <h2 class="reveal">New in 0.7.0</h2>
+      <p class="section-lead reveal">Text, scale bars, grains and plots are read more accurately, and files open and export faster.</p>
       <ul class="news reveal">
-        <li><strong>Office tab and printer</strong><span>On Windows, make a PDF from a Glyphbind tab in Word, Excel and PowerPoint, or print to "Glyphbind PDF" from any program.</span></li>
-        <li><strong>LibreOffice menu</strong><span>An extension for Windows, macOS and Linux comes with the app. Add it from Help: Office and printing.</span></li>
-        <li><strong>Links you can click</strong><span>Web addresses and links inside a PDF open, and bookmarks go to the exact heading.</span></li>
-        <li><strong>Find, match by match</strong><span>Enter goes from one match to the next, each outlined in the middle of the view.</span></li>
-        <li><strong>Combined files stay whole</strong><span>Links, bookmarks, form fields, layers, attachments and page numbers of every file are kept.</span></li>
+        <li><strong>Three-column pages</strong><span>Papers from Science, Geology and GSA Bulletin are read column by column in copying, Find and every export.</span></li>
+        <li><strong>Scale bars and grains</strong><span>More scale bars are found, and grains that touch are parted, so mean sizes are no longer too large.</span></li>
+        <li><strong>Fewer false alarms</strong><span>Check the manuscript reports about 0.5 points on a published paper instead of 10.</span></li>
+        <li><strong>Faster</strong><span>Files open sooner, and Find and the exports take about half the time or less on journal papers.</span></li>
+        <li><strong>Phones and tablets</strong><span>Saving to Drive runs beside the app and is tried again, and your page is kept when the system closes the app.</span></li>
       </ul>
     </section>
 
@@ -539,7 +539,55 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.6.0 <span class="tag">Latest</span></h3><time datetime="2026-12-27">27 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.6.0">Downloads for 0.6.0</a></header>
+        <header><h3>0.7.0 <span class="tag">Latest</span></h3><time datetime="2026-12-30">30 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.7.0">Downloads for 0.7.0</a></header>
+        <ul>
+          <li>iPhone and iPad: a first test version (`Glyphbind-ios-unsigned.ipa`), with the pages, comments, measuring, editing, signing and text recognition of the Android app. Files open from and go back to Files and iCloud Drive; Share, Print, reading aloud and a hardware keyboard work the system's way. It is not in the App Store and not signed by Apple, so it must be signed with your own Apple account before an iPhone or iPad runs it. It has been tested in Apple's simulator, not yet on a real device.</li>
+          <li>Opening: a file opens faster (its DOI and title are looked up when they are needed, not before the first page shows), and on Windows the window opens in the middle of its screen at once instead of jumping there.</li>
+          <li>Check the manuscript reported many things that were no mistakes: figures of other papers, supplementary figures, captions it had not recognized, abbreviations explained in other words, headings, names of samples and instruments. On published papers it now reports about 0.5 points per paper instead of 10. A figure out of order is reported once, and a unit written in two ways with both spellings. Also on the command line: `glyphbind check-manuscript`.</li>
+          <li>Faster text: Find, Check references, the BibTeX list and the exports as text, HTML, RTF and Excel take about half the time or less on journal papers, and the Word export about a third less, with the same result. Several pages are read at once.</li>
+          <li>Faster pages: fonts are read once for a file, not for every page, when scrolling, printing, exporting pictures and comparing.</li>
+          <li>Android: what another app or the keyboard sends arrives at once.</li>
+          <li>Phones and tablets: a file opened from the recent list is fetched again first, so saving no longer undoes changes made to it elsewhere (on a computer, through Drive or iCloud). Documents from a cloud are fetched beside the app, which no longer stands still meanwhile, and one that breaks off half way no longer replaces the copy on the phone. Saving back to Drive or iCloud also runs beside the app and is tried again when it fails, even after the app was closed; a copy with changes that have not arrived is never replaced. Copies of files that are no longer in the recent list are removed after 30 days, unless they hold unsaved changes.</li>
+          <li>Phones and tablets: the page you were on is kept when the system closes the app in the background, and the start page shows the files read last right under *Open a PDF*.</li>
+          <li>Tablets held upright: the page panel makes way while a tool is open; the page had shrunk to a sliver between the two.</li>
+          <li>Grain sizes: grains that touch are parted at their necks, shown as dark lines in the preview (switch: "Part touching grains"). On test images with known grains the mean size is now right to about 1 %, where touching grains made it 20 to 40 % too large before. The noise of an image no longer counts as area or puts holes into grains, and 16-bit images that use only 12 bits are read at full depth.</li>
+          <li>Digitize a plot: the axes are read from the tick marks themselves, not from the middle of the numbers beside them, and labels such as 10⁴ and 10⁻² are understood. Open symbols keep the colour of their outline, so series no longer run together. Plots made with matplotlib keep the colours of their markers, and their minus signs, which are drawn as shapes, are read: an axis from −4 to 0 was read as 4 to 0. A point on the frame of the plot is no longer left out, axes in powers of ten are read, and a logarithmic axis is read against its long ticks, not the small ones between them. Where a journal draws the axis numbers as shapes, not text, they are read from the look of the page. A symbol whose fill and outline are drawn one after the other counts once, not twice. Circles, squares, diamonds, triangles, stars, "+" and "×" of the same colour are series of their own, and so are several lines of one colour; "+" and "×" were left out before. Numbers with thousands commas and numbers printed sideways are read, numbers that stand close together are no longer run together, and the box you drag snaps to the frame of the plot, so a loose drag gives the same axes as an exact one.</li>
+          <li>Scale bars: a strip of the picture showing under the white box of a label, the edge of a picture, or the frame of a map, is no longer taken for the bar; gray bars and bars with their label set into them ("—— 100 m ——") are found.</li>
+          <li>Count grains: every counted grain is outlined on the micrograph; the marks were drawn off the page before. Because of the same mistake, grain sizes stayed in millimetres of the page after *Find scale bar*; they are now in the unit of the bar. The perimeter is that of the outline, not of a circle of the same area.</li>
+          <li>Citations from Crossref: "Meteoritics &amp; Planetary Science" instead of "Meteoritics &amp;amp; Planetary Science"; papers without page numbers get their article number, and titles their subtitle. APA with more than 20 authors, groups as authors, proceedings in BibTeX and citation keys of names such as Şengör are right too.</li>
+          <li>Library search by value ("20-25 GPa") also finds "1,200 K", "22 ± 2 GPa", "18, 20 and 22 GPa" and "between 20 and 25 GPa"; "um" finds µm.</li>
+          <li>References: "Dyar et al. 1993a, b" (also "1993a,b", "1993a–c", "1993a and b") cites both papers, on the page and in the check of the reference list; a name divided at a line's end counts too. The line numbers of a manuscript no longer break its reference list into pieces. Most of the "never cited" reports in published papers came from this. "Trønnes" in the text is "Trönnes" in the list.</li>
+          <li>Scale bars: the scale of Hitachi microscopes, a row of eleven dots above its label, is read. The edge of the picture above it was taken for the bar, which made the scale several times too large.</li>
+          <li>Scale bars: "20 micron" over a short thick bar, and labels whose box holds the bar as well, are read; the frame of a drawing is no longer taken for a bar.</li>
+          <li>Scale bars: the dark strip between white letters and their white bar, the axis of a graph under a label such as "4 cm⁻¹", and the edge of a panel are no longer taken for a bar.</li>
+          <li>Text on pages of three columns (Science, Geology, GSA Bulletin, Current Science) is read column by column. Two of the three were read across, line by line, in copying, Find, Word and the other exports, and in the checks. The same is mended for the few lines of two-column text under a large figure or table, and for the narrow column beside the abstract (AGU journals, MDPI).</li>
+          <li>Scale bars: the bar of a label on a light grey ground was measured up to 13 % too long where its end met the white page; it now ends where its own shade does. A checkered bar is measured over all its fields, not one of them.</li>
+          <li>Tables: columns of numbers printed only a space apart ("10 28.29 12") are parted.</li>
+          <li>Word and the other exports, figure captions and notes: a hyphen that belongs to its word stays where a line ends at it ("major- and minor-element", "NWA-7034", "Fe-Ni"); it was dropped, or a space came after it.</li>
+          <li>Check the manuscript: "Table 3 (continued)" is no mention of the table, "Fig. 2.6b" is one of Figure 2.6, and compass directions such as NNW-SSE are no abbreviations.</li>
+          <li>Scale bars found that were missed before: the eleven small squares a Hitachi microscope writes over the picture itself, lengths such as 12, 15 and 350 µm, short thick bars under a long label, and small print such as "3000 nm".</li>
+          <li>Text: a superscript printed over a subscript is read one after the other, "+0.58−0.43" and "K₀T′", where the letters and digits of both were mixed before ("+–00..5483"). This also holds for Find, Word, Excel and the other exports.</li>
+          <li>Reference lists: papers downloaded from Science give their whole list (the added licence sheet was taken for it), and in manuscripts without hanging indents an entry whose authors fill more than a line stays one entry.</li>
+          <li>Excel export of a whole paper: tables keep their columns, sideways tables are read (each row was one cell before), and lines that nearly touch are no longer mixed letter by letter. "14,15" stays a list of references instead of becoming 1415, "0012" keeps its zeros, and 20.0 is shown as 20.0.</li>
+          <li>Redaction: a redacted phrase is also removed from the hidden texts of the file (alternative texts, bookmarks, title and properties), where other programs could still read it.</li>
+          <li>Find: "crystals" no longer matches "crystal structure", which redaction by phrase then removed as well.</li>
+          <li>Text: accented letters and signs that a font gives only by name (Å, ø, ł, ½, ∂, ∑) are read, and small capitals come out as printed ("Figure", not "FIgurE").</li>
+          <li>Maps: distances and areas are worked out on the WGS 84 ellipsoid (up to 0.5 % more exact), and coordinates such as "S 12.5, W 45" or "45 W, 12.5 S" are read right.</li>
+          <li>Straighten a photographed page: the page gets its true proportions, not those of its sides in the picture.</li>
+          <li>Convert to grayscale: lines of text on the first page of many journal papers were lost, shaded areas of plots turned black, and some CMYK pictures came out as negatives. All three are right now, and pictures with a palette and spot colours turn gray too. The same loss of lines is mended in CMYK conversion, removing pictures, hidden layers, hairlines and spot colours.</li>
+          <li>Invert colours: the text of most papers stayed black on the black page. High contrast colours: shaded tables, plots and captions were covered by blocks in the text colour; light shades now stay near the background.</li>
+          <li>Embedding fonts (also in PDF/A): in papers that rely on the standard fonts, "fi" and "fl" ran into the letters after them ("difficulty").</li>
+          <li>Saved files are smaller: their lists of objects are compressed. A paper with many comments or links could come out larger than it was, even from Optimize.</li>
+          <li>CMYK pictures (JPEG) keep their colours when they are saved as pictures, made smaller or redacted.</li>
+          <li>Installers downloaded for an update are deleted once they are installed (about 100 MB each).</li>
+          <li>Pictures printed in a single ink (black as a spot colour, common in some journals): making a file smaller, blacking out part of such a picture, or saving it as a file turned it into a negative or left it out. They now keep their look.</li>
+          <li>Turn sideways and upside-down pages: takes a second or two instead of up to a minute for papers with real text; only scans are still read page by page.</li>
+          <li>Find scale bar is faster on scanned pages of text, with the same bars found.</li>
+          <li>Black-and-white scans: a scanned page with a photo or a coloured figure on it keeps its colours; the figure had become black blobs.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.6.0</h3><time datetime="2026-12-27">27 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.6.0">Downloads for 0.6.0</a></header>
         <ul>
           <li>Links in a PDF can be clicked: a web or mail address opens in your browser or mail program, a link inside the file goes to its place, with a way back. Pointing at one shows where it leads. Until now links were kept in the file but did nothing on the page. Links to programs and files are never opened.</li>
           <li>Bookmarks and links go to the exact place they name, such as a heading or one entry of the reference list, not only to the top of its page.</li>
@@ -992,6 +1040,7 @@
           <p><strong>macOS:</strong> drag Glyphbind into Applications. The app is not yet signed with an Apple developer certificate, so macOS stops the first start: open it once, then choose Open Anyway under System Settings, Privacy &amp; Security (macOS 14 or older: right-click the app and choose Open).</p>
           <p><strong>Linux:</strong> <code>chmod +x</code> the AppImage and run it, or <code>sudo apt install ./glyphbind-linux-amd64.deb</code>.</p>
           <p><strong>Android:</strong> PDFs open through Android's own file picker, and Save writes back to where the file came from; new files go through Android's "save to" screen. No file permission is needed.</p>
+          <p><strong>iPhone and iPad:</strong> a <a data-asset="Glyphbind-ios-unsigned.ipa">test version</a>, not in the App Store and not signed by Apple. You must sign it with your own Apple account before it runs. It has been tested in Apple's simulator, not yet on a real device.</p>
         </div>
         <p class="small">Checksums in <a data-asset="SHA256SUMS.txt">SHA256SUMS.txt</a>. <a data-link="releases" href="#">All releases</a>. <a data-asset="Glyphbind-User-Manual.pdf">User manual (PDF)</a>.</p>
       </div>

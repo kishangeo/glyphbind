@@ -108,6 +108,18 @@ Developer ID, add `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_ID
 (`Developer ID Application: … (TEAMID)`), `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD`
 (an app-specific password). The .dmg is then signed, notarised and stapled.
 
+## iPhone and iPad
+
+The *ios* workflow builds the app on GitHub's Macs (Xcode 26), runs the tests on iOS and takes
+pictures in a simulated iPhone and iPad (`packaging/ios/steps`). On a Mac of your own:
+`packaging/ios/build.sh sim` or `packaging/ios/build.sh device`.
+
+- `Glyphbind-ios-unsigned.ipa` does not install as it is: every iPhone and iPad app must be signed.
+  TestFlight and the App Store need the Apple Developer Program (paid, yearly). With it, set
+  `IOS_IDENTITY` (the certificate's name) and `IOS_PROFILE` (the .mobileprovision file) and run
+  `build.sh device` again.
+- Keep to Xcode 26 for now: the window library does not support what later SDKs ask for (scenes).
+
 ## Android
 
 The `android` job builds `Glyphbind-android.apk` with cargo-apk on GitHub's Ubuntu machines

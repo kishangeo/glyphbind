@@ -381,6 +381,9 @@ fn grains_are_counted_in_a_dragged_area() {
     let n = h.app.measurements.len();
     assert!(n >= 10, "{n} grains · {:?}", h.app.status_message);
     assert!(h.app.measurements.iter().all(|m| m.area && m.size_pt > 0.0));
+    // Each is outlined where it stands, inside the box, so that its picture's scale holds for it.
+    let inside = |p: &(f64, f64)| (30.0..300.0).contains(&(p.0 * 595.0)) && (40.0..142.0).contains(&(p.1 * 842.0));
+    assert!(h.app.measurements.iter().all(|m| m.points.iter().all(inside)), "{:?}", h.app.measurements[0].points[0]);
 }
 
 #[test]
@@ -2083,7 +2086,7 @@ fn links_on_the_page_can_be_clicked() {
         opened
     };
     let opened = click_at(&mut h, 0.075);
-    if cfg!(target_os = "android") {
+    if cfg!(mobile) {
         // Handed to Android itself, which this test program is not connected to as the app is.
         assert!(h.app.status_message.starts_with('⚠'), "{}", h.app.status_message);
     } else {
@@ -3080,4 +3083,23 @@ fn the_name_on_comments_is_the_users_own() {
     h.frames(3);
     h.click_text("Leave out my name", None);
     assert_eq!(h.app.status_message, "by []");
+}
+
+/// An upright tablet: opening a tool leaves room for the page, and the page panel is back after it.
+#[test]
+fn a_tool_leaves_room_for_the_page_on_a_tablet() {
+    crate::ui::TOUCH_TEST.set(true);
+    let mut h = Harness::new();
+    h.screen = Vec2::new(834.0, 1194.0);
+    h.open_paper("t.pdf", &["One"]);
+    h.frames(4);
+    assert!(h.app.show_left);
+    h.app.tool = Tool::Measure;
+    h.frames(12);
+    let page = h.app.page_rect.unwrap().1;
+    assert!(page.width() > 280.0, "the page is {} wide", page.width());
+    h.app.tool = Tool::View;
+    h.frames(4);
+    assert!(h.app.show_left);
+    crate::ui::TOUCH_TEST.set(false);
 }

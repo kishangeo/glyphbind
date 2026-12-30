@@ -42,14 +42,34 @@ pub fn remove_blank_pages(doc: &mut Document, max_ink: f64) -> Result<Vec<u32>> 
     Ok(blank)
 }
 
+/// Degrees a page must turn clockwise for its own text to read upright. None for a scan (the
+/// text layer over one can be wrong), and where the text runs several ways.
+fn turn_of_text(doc: &Document, page: u32) -> Option<i64> {
+    let glyphs = crate::text::page_glyphs(doc, page).ok()?;
+    let mut ways = [0usize; 4];
+    for g in glyphs.iter().filter(|g| !g.invisible && g.text.chars().any(char::is_alphabetic)) {
+        ways[((g.dir.1.atan2(g.dir.0).to_degrees() / 90.0).round() as i64).rem_euclid(4) as usize] += 1;
+    }
+    let most = (0..4).max_by_key(|i| ways[*i])?;
+    if ways[most] < 200 || ways[most] * 10 < ways.iter().sum::<usize>() * 8 {
+        return None;
+    }
+    Some((most as i64 * 90 - crate::inspect::page_rotation(doc, *doc.get_pages().get(&page)?)).rem_euclid(360))
+}
+
 /// Turns pages whose text runs sideways or upside down so it reads upright. Returns (page, degrees
 /// turned) for each page changed.
 pub fn auto_rotate(doc: &mut Document) -> Result<Vec<(u32, i64)>> {
     let snap = RenderSnapshot::from_document(doc)?;
+    let mut painter = snap.painter();
     let mut done = Vec::new();
     for p in 1..=doc.get_pages().len() as u32 {
-        let img = snap.render_page(p, 300.0 / 72.0)?;
-        if let Some(r) = crate::reader::orientation(&crate::reader::Picture::from_page(&img))?.filter(|r| *r != 0) {
+        // (Reading a picture of the page takes a second or two.)
+        let turn = match turn_of_text(doc, p) {
+            Some(r) => Some(r),
+            None => crate::reader::orientation(&crate::reader::Picture::from_page(&painter.page(p, 300.0 / 72.0)?))?,
+        };
+        if let Some(r) = turn.filter(|r| *r != 0) {
             crate::pages::rotate_page(doc, p, r)?;
             done.push((p, r));
         }
@@ -62,9 +82,10 @@ pub fn auto_rotate(doc: &mut Document) -> Result<Vec<(u32, i64)>> {
 pub fn separator_pages(doc: &Document, marker: &str, blank: bool) -> Result<Vec<u32>> {
     let snap = RenderSnapshot::from_document(doc)?;
     let marker = marker.to_lowercase();
+    let mut painter = snap.painter();
     let mut out = Vec::new();
     for p in 1..=doc.get_pages().len() as u32 {
-        let img = snap.render_page(p, 150.0 / 72.0)?;
+        let img = painter.page(p, 150.0 / 72.0)?;
         let luma: Vec<u8> = img.rgba.as_chunks::<4>().0.iter().map(|px| ((px[0] as u32 * 299 + px[1] as u32 * 587 + px[2] as u32 * 114) / 1000) as u8).collect();
         let qr = rxing::helpers::detect_in_luma(luma, img.width, img.height, Some(rxing::BarcodeFormat::QR_CODE)).ok().is_some_and(|r| r.getText().to_lowercase().contains(&marker));
         if qr || (blank && crate::text::page_text(doc, p).trim().is_empty() && ink_share(&snap, p)? <= 0.002) {
@@ -253,7 +274,14 @@ mod tests {
         let lines: Vec<String> = (0..40).map(|i| format!("Line {i}: the olivine to ringwoodite transformation in shocked chondrites is a pressure indicator.")).collect();
         crate::stamp::add_text_block(&mut doc, 1, 0.08, 0.05, &lines, &crate::stamp::TextStyle { size: 10.0, ..Default::default() }, 18.0).unwrap();
         crate::pages::rotate_page(&mut doc, 1, turn).unwrap();
-        let r = auto_rotate(&mut doc).unwrap();
-        assert_eq!(r, if turn == 0 { vec![] } else { vec![(1, 360 - turn)] });
+        // As a scan, and by its own text.
+        let png = RenderSnapshot::from_document(&doc).unwrap().render_page(1, 200.0 / 72.0).unwrap().to_png().unwrap();
+        let mut scan = crate::media::images_to_pdf(&[png]).unwrap();
+        assert_eq!(turn_of_text(&scan, 1), None);
+        assert_eq!(turn_of_text(&doc, 1), Some((360 - turn) % 360));
+        for d in [&mut scan, &mut doc] {
+            let r = auto_rotate(d).unwrap();
+            assert_eq!(r, if turn == 0 { vec![] } else { vec![(1, 360 - turn)] });
+        }
     }
 }

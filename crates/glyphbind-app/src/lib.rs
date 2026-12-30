@@ -7,8 +7,11 @@ mod demo;
 mod dialog;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "android")]
-pub mod android;
+#[cfg(mobile)]
+pub mod mobile;
+#[cfg(any(test, target_os = "ios"))]
+#[path = "mobile/keys.rs"]
+mod usb_keys;
 mod manual;
 mod openwith;
 mod print;
@@ -32,21 +35,24 @@ pub(crate) fn startup_mark(what: &str) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let start = *START.get_or_init(std::time::Instant::now);
     // (Always on Android, where it goes to the system log: the emulator check waits for "frame 0 end".)
-    if *ON.get_or_init(|| cfg!(target_os = "android") || std::env::var_os("GLYPHBIND_STARTUP_LOG").is_some()) {
+    if *ON.get_or_init(|| cfg!(mobile) || std::env::var_os("GLYPHBIND_STARTUP_LOG").is_some()) {
         eprintln!("{:7.1} ms  {what}", start.elapsed().as_secs_f64() * 1000.0);
     }
 }
 
 impl eframe::App for GlyphbindApp {
-    /// Android: what the on-screen keyboard typed.
-    #[cfg(target_os = "android")]
+    /// Phones: what the keyboard typed, and what the system covers.
+    #[cfg(mobile)]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        raw.events.extend(android::typed());
+        #[cfg(feature = "demo")]
+        demo::play(ctx, raw);
+        raw.events.extend(mobile::typed());
+        raw.focused &= !mobile::away();
         raw.safe_area_insets = Some(egui::SafeAreaInsets(system_bar_gaps(ctx)));
     }
 
     /// The steps of a film (see demo.rs).
-    #[cfg(all(feature = "demo", not(target_os = "android")))]
+    #[cfg(all(feature = "demo", not(mobile)))]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         demo::play(ctx, raw);
         if demo::touch() {
@@ -99,6 +105,49 @@ fn fit_window(monitor: egui::Vec2, outer: egui::Rect) -> Option<WindowFit> {
         return Some(WindowFit::MoveTo(egui::pos2(outer.left().min(free.x - outer.width()), outer.top().min(free.y - outer.height()))));
     }
     None
+}
+
+/// Where the new window goes, chosen before it is made: moving it once it shows can be seen. In the middle of the main screen, maximised if that is too small.
+/// (Started from another screen: Windows places it there, and `fit_window` looks after it.)
+#[cfg(windows)]
+fn place_window(window: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, MONITORINFOF_PRIMARY};
+    let (mut at, mut dpi) = (POINT { x: 0, y: 0 }, (0u32, 0u32));
+    // SAFETY: plain calls that fill the structures given to them.
+    let info = unsafe {
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        GetCursorPos(&mut at);
+        let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(monitor, &mut info) == 0 || info.dwFlags & MONITORINFOF_PRIMARY == 0 || GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi.0, &mut dpi.1) != 0 {
+            return window;
+        }
+        info
+    };
+    let points = |v: i32| v as f32 * 96.0 / dpi.0.max(96) as f32;
+    let free = egui::Rect::from_min_max(egui::pos2(points(info.rcWork.left), points(info.rcWork.top)), egui::pos2(points(info.rcWork.right), points(info.rcWork.bottom)));
+    match middle_of(free, window.inner_size.unwrap_or_default()) {
+        Some(p) => window.with_position(p),
+        None => window.with_maximized(true),
+    }
+}
+
+/// The place of a window with this inner size in the middle of `free`; None when it does not fit.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn middle_of(free: egui::Rect, inner: egui::Vec2) -> Option<egui::Pos2> {
+    // (The frame and the title bar are 16 x 39.)
+    let room = free.size() - inner - egui::vec2(16.0, 39.0);
+    (room.x >= 0.0 && room.y >= 0.0).then(|| free.min + (room / 2.0).floor())
+}
+
+#[test]
+fn a_new_window_opens_in_the_middle_of_its_screen() {
+    let free = |w, h| egui::Rect::from_min_size(egui::pos2(0.0, 48.0), egui::vec2(w, h));
+    assert_eq!(middle_of(free(1920.0, 1032.0), egui::vec2(1360.0, 860.0)), Some(egui::pos2(272.0, 114.0)));
+    assert_eq!(middle_of(free(1536.0, 816.0), egui::vec2(1360.0, 860.0)), None);
 }
 
 #[test]
@@ -203,7 +252,7 @@ impl GlyphbindApp {
         if self.palette.is_none() {
             ui::shortcuts(ctx, self);
         }
-        // Android draws the app under the status bar, the navigation bar / taskbar, the camera's
+        // Phones draw the app under the status bar, the navigation bar / taskbar, the camera's
         // hole and the on-screen keyboard: keep the app between them. (Windows and menus keep out
         // of there by themselves.)
         let gaps = ctx.input(|i| i.safe_area_insets()).0;
@@ -241,34 +290,53 @@ impl GlyphbindApp {
         ui::more::latex_window(ctx, self);
         // The Back button or gesture closes what is open; with nothing open it leaves the app.
         if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) && ui::touch() && !ui::back(ctx, self) {
-            #[cfg(target_os = "android")]
-            android::leave();
+            #[cfg(mobile)]
+            mobile::leave();
         }
         #[cfg(target_os = "linux")]
         if dialog::missing() {
             self.status_message = "⚠ No file window could be shown: install zenity or xdg-desktop-portal with your package manager.".into();
         }
-        #[cfg(target_os = "android")]
-        android::tick(ctx, self);
-        #[cfg(all(feature = "demo", not(target_os = "android")))]
+        #[cfg(mobile)]
+        mobile::tick(ctx, self);
+        #[cfg(all(feature = "demo", not(mobile)))]
         if demo::touch() {
             demo::keyboard(ctx);
         }
     }
 }
 
+/// Phones: the app's own folder `dir` holds the settings (glyphbind keeps them under
+/// $HOME/.config), documents and temporary files, and a crash on the app's `thread` leaves its
+/// reason there for the next start, which shows it.
+pub fn use_storage(dir: &std::path::Path, thread: &'static str) {
+    let tmp = dir.join("tmp");
+    let _ = std::fs::create_dir_all(&tmp);
+    std::env::set_var("HOME", dir);
+    std::env::set_var("TMPDIR", tmp);
+    let note = dir.join("last-crash.txt");
+    std::env::set_var("GLYPHBIND_CRASH_NOTE", &note);
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if std::thread::current().name().is_none_or(|n| n == thread) {
+            let _ = std::fs::write(&note, format!("{info}"));
+        }
+        before(info);
+    }));
+}
+
 /// Where the system's own bars cover the window, in pixels from the left, top, right and bottom
-/// (Android): set by the Android app from the window's content rectangle.
+/// (phones): set by the Android and iOS programs.
 pub type SystemBarsFn = dyn Fn() -> Option<[f32; 4]> + Send + Sync;
 static SYSTEM_BARS: std::sync::OnceLock<Box<SystemBarsFn>> = std::sync::OnceLock::new();
 
-/// Tells the app how to find the system bars' size (called once, by the Android app).
+/// Tells the app how to find the system bars' size (called once, at the start).
 pub fn set_system_bars(f: Box<SystemBarsFn>) {
     let _ = SYSTEM_BARS.set(f);
 }
 
 /// The gaps to leave at the edges, in points.
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn system_bar_gaps(ctx: &egui::Context) -> egui::epaint::MarginF32 {
     let ppp = ctx.pixels_per_point();
     let [left, top, right, bottom] = match SYSTEM_BARS.get().and_then(|f| f()) {
@@ -327,6 +395,8 @@ pub fn desktop_main() -> eframe::Result<()> {
             .with_drag_and_drop(true)
             .with_title("Glyphbind")
             .with_icon(std::sync::Arc::new(theme::window_icon())),
+        #[cfg(windows)]
+        window_builder: Some(Box::new(place_window)),
         ..Default::default()
     };
     startup_mark("window options ready");

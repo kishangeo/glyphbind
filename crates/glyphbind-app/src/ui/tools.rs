@@ -1109,13 +1109,19 @@ fn peer_review(ui: &mut Ui, app: &mut GlyphbindApp) {
             check(&c[1], app, true);
         }
     });
-    if wide(ui, "📝 Check the manuscript").on_hover_text("Figures and tables without captions, never mentioned or out of order; abbreviations never defined; units written in two ways; word count (no internet)").clicked() {
+    if wide(ui, "📝 Check the manuscript").on_hover_text("Figures and tables without captions, never mentioned or out of order; abbreviations never explained; units written in two ways; word count (no internet)").clicked() {
         if let Some(doc) = app.session.as_ref().map(|s| s.document.clone()) {
             app.ms_issues = None;
             app.spawn_job(ui.ctx(), "Checking the manuscript", move || JobResult::Manuscript(peerreview::check_manuscript(&doc)));
         }
     }
     if let Some(issues) = app.ms_issues.clone() {
+        // (The last one is the word count.)
+        match issues.len() {
+            0 | 1 => ui.label("✔ Nothing to correct found in the manuscript."),
+            2 => ui.label("1 point to look at:"),
+            n => ui.label(format!("{} points to look at:", n - 1)),
+        };
         for i in issues {
             if ui.link(format!("p. {} · {}: {}", i.page, i.what, i.problem)).clicked() {
                 app.select_page(i.page);
@@ -1798,7 +1804,7 @@ fn optimize(ui: &mut Ui, app: &mut GlyphbindApp) {
             ))
         });
     }
-    if wide(ui, "⬛ Black-and-white scans (CCITT G4)").on_hover_text("Scanned text pages become black and white with fax (CCITT Group 4) compression, often 5–10× smaller. Photos and small pictures are left alone.").clicked() {
+    if wide(ui, "⬛ Black-and-white scans (CCITT G4)").on_hover_text("Scanned text pages become black and white with fax (CCITT Group 4) compression, often 5–10× smaller. Pages with a photo or a coloured figure, and small pictures, are left alone.").clicked() {
         app.edit(|d| {
             let r = glyphbind_core::media::monochrome_images(d, true)?;
             Ok(if r.images == 0 { "No scanned text pages to convert".to_string() } else { format!("{} scan(s) to black and white: {} → {}", r.images, human_size(r.bytes_before), human_size(r.bytes_after)) })
@@ -1882,7 +1888,7 @@ fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     section(ui, "Reading notes");
     hint(ui, app, "Your highlights with the text they mark, plus notes, text boxes and replies, page by page.");
     // (Not on Android: apps there cannot keep writing into a folder of their choice.)
-    if !cfg!(target_os = "android") {
+    if !cfg!(mobile) {
         ui.horizontal_wrapped(|ui| {
             let mut on = app.settings.notes_folder.is_some();
             if ui.checkbox(&mut on, "Keep notes in a folder").on_hover_text("Each time you save a PDF, its highlights and notes are written to <folder>/<file name>.md (for Obsidian, Logseq or any notes folder)").changed() {
@@ -2041,9 +2047,10 @@ fn export_pptx(ctx: &Context, app: &mut GlyphbindApp) {
     };
     let n = app.page_count();
     app.spawn_job(ctx, "Exporting slides", move || {
+        let mut painter = snapshot.painter();
         let pages: Result<Vec<_>, String> = (1..=n)
             .map(|p| {
-                let img = snapshot.render_page(p, 150.0 / 72.0).map_err(|e| e.to_string())?;
+                let img = painter.page(p, 150.0 / 72.0).map_err(|e| e.to_string())?;
                 Ok((img.to_png().map_err(|e| e.to_string())?, img.width, img.height))
             })
             .collect();
@@ -2160,8 +2167,13 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
                 pages.sort_unstable();
                 pages.dedup();
                 let (mut g, mut im, mut an) = (0, 0, 0);
+                let mut phrases: Vec<String> = Vec::new();
                 for p in pages {
                     let rects: Vec<[f64; 4]> = marks.iter().filter(|m| m.0 == p).map(|m| m.1).collect();
+                    let (seen, cropped) = glyphbind_core::text::glyphs_and_cropped(d, p)?;
+                    for g in [seen, cropped] {
+                        phrases.extend(rects.iter().map(|r| glyphbind_core::text::text_in_rect(&g, *r).into_iter().map(|l| l.text).collect::<Vec<_>>().join(" ")));
+                    }
                     log.push(glyphbind_core::review::RedactionEntry { page: p, areas: rects.len(), label: label.clone() });
                     let r = glyphbind_core::text::redact(d, p, &rects, Some(fill))?;
                     glyphbind_core::stamp::label_areas(d, p, &rects, &label, fill)?;
@@ -2169,7 +2181,13 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
                     im += r.images;
                     an += r.annotations;
                 }
-                Ok(format!("Redacted {g} character(s), {im} image(s), {an} comment(s). Save to make it permanent."))
+                let (hidden, noted) = glyphbind_core::hidden::forget(d, &phrases);
+                let more = if hidden > 0 { format!(" Also taken out of {hidden} bookmark(s), alternative text(s) or properties.") } else { String::new() };
+                let left = match noted {
+                    0 => String::new(),
+                    n => format!(" ⚠ {n} comment(s) still contain it."),
+                };
+                Ok(format!("Redacted {g} character(s), {im} image(s), {an} comment(s).{more}{left} Save to make it permanent."))
             });
             app.redaction_log.extend(log);
         }
@@ -2217,8 +2235,9 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                 // ponytail: at most 200 pages, at 1 px per point, to bound memory.
                 let pages = n.min(other.page_count() as u32).min(200);
                 let mut out = Vec::new();
+                let (mut before, mut after) = (snap.painter(), other.painter());
                 for p in 1..=pages {
-                    if let (Ok(a), Ok(b)) = (snap.render_page(p, 1.0), other.render_page(p, 1.0)) {
+                    if let (Ok(a), Ok(b)) = (before.page(p, 1.0), after.page(p, 1.0)) {
                         let (img, share) = glyphbind_core::pixels::visual_diff(&a, &b);
                         out.push((p, share, img));
                     }
@@ -2368,7 +2387,8 @@ fn ocr(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             Some(snapshot) => {
                 let n = app.page_count();
                 app.spawn_job(ctx, "Measuring skew", move || {
-                    JobResult::Deskew((1..=n).filter_map(|p| snapshot.render_page(p, 1.0).ok().map(|img| (p, glyphbind_core::pixels::detect_skew(&img, 5.0)))).collect())
+                    let mut painter = snapshot.painter();
+                    JobResult::Deskew((1..=n).filter_map(|p| painter.page(p, 1.0).ok().map(|img| (p, glyphbind_core::pixels::detect_skew(&img, 5.0)))).collect())
                 });
             }
             None => app.status_message = "Still preparing the document — try again in a moment.".into(),
@@ -2425,7 +2445,7 @@ fn ocr_languages(ui: &mut Ui, app: &mut GlyphbindApp) {
     egui::CollapsingHeader::new("Russian, Hindi, Arabic and other scripts").id_salt("ocr_languages").show(ui, |ui| {
         let langs = app.tesseract.get_or_insert_with(|| glyphbind_core::ocr::find_tesseract().map(|p| glyphbind_core::ocr::tesseract_languages(&p))).clone();
         let Some(langs) = langs else {
-            hint(ui, app, "The part that reads these is missing from this copy of Glyphbind. Install Glyphbind again.");
+            hint(ui, app, if cfg!(target_os = "ios") { "These need Glyphbind on a computer or an Android phone: iPhone and iPad allow no second program inside an app." } else { "The part that reads these is missing from this copy of Glyphbind. Install Glyphbind again." });
             return;
         };
         let extra = |l: &str| !BUILT_IN_LANGUAGES.contains(&l);
@@ -2455,6 +2475,7 @@ fn reference_section(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     use glyphbind_core::reference;
     let open = asked(app, "reference");
     let r = egui::CollapsingHeader::new(RichText::new("Reference (DOI)").strong()).default_open(true).open(open).show(ui, |ui| {
+        app.read_reference();
         crate::ui::row(ui, |ui| {
             ui.label("DOI");
             ui.add(egui::TextEdit::singleline(&mut app.ref_doi).hint_text("10.xxxx/…").desired_width(170.0));
@@ -2763,8 +2784,9 @@ fn grains_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             ui.label("Smallest");
             ui.add(egui::DragValue::new(&mut app.grain_min).range(1..=100_000).suffix(" px"));
         });
+        ui.checkbox(&mut app.grain_split, "Part touching grains").on_hover_text("Grains that touch are parted at their necks; otherwise they count as one");
         click_tool_button(ui, app, ClickTool::Grains, "🔬 Drag over the micrograph");
-        if !cfg!(target_os = "android") && ui.button("📁 Grain sizes of a folder…").on_hover_text("Every micrograph in a folder, with the scale from the microscope's metadata or scale bar").clicked() {
+        if !cfg!(mobile) && ui.button("📁 Grain sizes of a folder…").on_hover_text("Every micrograph in a folder, with the scale from the microscope's metadata or scale bar").clicked() {
             app.grain_batch.open = true;
         }
     });
@@ -2789,6 +2811,7 @@ pub fn clicked_axes(app: &GlyphbindApp) -> Result<(glyphbind_core::measure::Axis
 
 /// Plot digitizer: four axis ticks, then data points, out as CSV.
 fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
+    use glyphbind_core::measure::fmt;
     let open = asked(app, "digitize");
     let r = egui::CollapsingHeader::new(RichText::new("📈 Digitize a plot").strong()).id_salt("digitize").open(open).show(ui, |ui| {
         hint(ui, app, "Vector plot (most recent papers): press Read all curves and drag around the data area; the axes are read from the tick numbers. Otherwise type the values of two x-axis ticks and two y-axis ticks, click those four ticks (x1, x2, y1, y2), then click the data points.");
@@ -2811,7 +2834,7 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             let axes = clicked.clone().ok().or(app.plot_axes);
             if clicked.is_err() {
                 if let Some((x, y)) = axes {
-                    ui.label(RichText::new(format!("Axes read from the plot: x {}–{}{}, y {}–{}{}", x.a.1, x.b.1, if x.log { " (log)" } else { "" }, y.a.1, y.b.1, if y.log { " (log)" } else { "" })).small());
+                    ui.label(RichText::new(format!("Axes read from the plot: x {} to {}{}, y {} to {}{}", fmt(x.a.1), fmt(x.b.1), if x.log { " (log)" } else { "" }, fmt(y.a.1), fmt(y.b.1), if y.log { " (log)" } else { "" })).small());
                 }
             }
             for s in &app.plot_series {
@@ -2824,7 +2847,7 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
             if let Some((x, y)) = axes {
                 let csv = glyphbind_core::plotdata::series_csv(&app.plot_series, &x, &y);
                 crate::ui::row(ui, |ui| {
-                    if ui.button("📋 Copy curves CSV").on_hover_text("series, x, y for every point of every curve").clicked() {
+                    if ui.button("📋 Copy curves").on_hover_text("As CSV: series, x, y for every point of every curve").clicked() {
                         ui.ctx().copy_text(csv.clone());
                         app.status_message = "Copied the curves as CSV".into();
                     }
@@ -2833,6 +2856,7 @@ fn digitizer_section(ui: &mut Ui, app: &mut GlyphbindApp) {
                     }
                     if ui.button("Clear").clicked() {
                         app.plot_series.clear();
+                        app.plot_reading = None;
                     }
                 });
             }
@@ -3776,8 +3800,9 @@ fn export_png(ctx: &Context, app: &mut GlyphbindApp) {
     let (stem, scale) = (actions::stem(app), app.export_dpi / 72.0);
     let snapshot = Arc::clone(&snapshot);
     app.spawn_job(ctx, "Exporting images", move || {
+        let mut painter = snapshot.painter();
         for p in &pages {
-            let result = snapshot.render_page(*p, scale).and_then(|img| img.to_png());
+            let result = painter.page(*p, scale).and_then(|img| img.to_png());
             match result {
                 Ok(png) => {
                     if let Err(e) = std::fs::write(dir.join(format!("{stem}_p{p:03}.png")), png) {

@@ -30,7 +30,7 @@ impl Figure {
 /// "Fig. 3", "Figure 12", "FIG. 2" at the start of a line.
 pub(crate) fn caption_label(line: &str) -> Option<String> {
     // (An arrow points to a figure on the page before.)
-    let t = line.trim_start_matches(|c: char| c.is_whitespace() || "◀◄▶►▲▼".contains(c));
+    let t = line.trim_start_matches(|c: char| c.is_whitespace() || "◂▸◀◄▶►▲▼".contains(c));
     // (… and a comma for the full stop: "Fig, 7. Measured".)
     let stop = t.replacen("ig,", "ig.", 1);
     let t = if t.starts_with("Fig,") { stop.as_str() } else { t };
@@ -319,7 +319,7 @@ fn overlaps_x(a: &[f64; 4], b: &[f64; 4]) -> bool {
 
 /// Whether line `i` goes on with the sentence of the line above it: "… as shown in / Fig. 6.
 /// Although this".
-fn runs_on(lines: &[TextLine], i: usize) -> bool {
+pub(crate) fn runs_on(lines: &[TextLine], i: usize) -> bool {
     let Some(above) = i.checked_sub(1).map(|a| &lines[a]) else { return false };
     let l = &lines[i];
     (above.size - l.size).abs() < 0.3 && (above.bbox[1] - l.bbox[3]).abs() < l.size * 0.9 && overlaps_x(&above.bbox, &l.bbox) && above.text.split_whitespace().count() > 3 && !above.text.trim_end().ends_with(['.', ':', '?', '!', ')', ']', '"', '”'])
@@ -375,7 +375,7 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
         let id = ids.get(&page).copied().unwrap_or_default();
         crate::inspect::page_box(doc, id, b"CropBox").or_else(|| crate::inspect::page_box(doc, id, b"MediaBox")).unwrap_or([0.0, 0.0, 612.0, 792.0])
     };
-    let mut pages: Vec<(u32, Vec<TextLine>)> = (1..=ids.len() as u32).filter_map(|p| Some((p, crate::text::lines_parted(&crate::text::page_glyphs(doc, p).ok()?, caption_inside, |t| caption_label(t).is_some())))).collect();
+    let mut pages: Vec<(u32, Vec<TextLine>)> = crate::text::by_page(1..=ids.len() as u32, |p| Some((p, crate::text::lines_parted(&crate::text::page_glyphs(doc, p).ok()?, caption_inside, |t| caption_label(t).is_some())))).into_iter().flatten().collect();
     // (The hidden text of some scans is stretched past the page.)
     for (page, lines) in &mut pages {
         let sheet = sheet_of(*page);
@@ -387,12 +387,13 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
     let captioned: std::collections::HashSet<String> = pages.iter().flat_map(|(_, lines)| (0..lines.len()).filter(|i| !runs_on(lines, *i)).filter_map(|i| caption_label(&lines[i].text))).map(|l| number(&l).trim_end_matches(char::is_lowercase).to_string()).collect();
     let heads = running_heads(&pages);
     let feet = running_feet(&pages);
+    let placed = crate::text::by_page(1..=ids.len() as u32, |p| -> Vec<[f64; 4]> { crate::text::picture_areas(&crate::text::page_images(doc, p).unwrap_or_default()).into_iter().filter(|b| b[2] - b[0] > 30.0 && b[3] - b[1] > 30.0).collect() });
+    let pictures = |p: u32| placed.get((p as usize).wrapping_sub(1)).cloned().unwrap_or_default();
     let mut pointing: Vec<(Figure, u32)> = Vec::new();
     for (page, lines) in &pages {
         let page = *page;
         let head = heads.get(&page).copied();
         let sheet = sheet_of(page);
-        let pictures = |p: u32| -> Vec<[f64; 4]> { crate::text::picture_areas(&crate::text::page_images(doc, p).unwrap_or_default()).into_iter().filter(|b| b[2] - b[0] > 30.0 && b[3] - b[1] > 30.0).collect() };
         let mut images = pictures(page);
         // (A journal's logo stands at the head or foot of the next pages too.)
         let tall = sheet[3] - sheet[1];
@@ -425,12 +426,7 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
                 if neck.is_none() && j - i >= 4 && l.bbox[2] - l.bbox[0] > 1.5 * (bbox[2] - bbox[0]) && (l.bbox[0] - bbox[0]).abs() < 4.0 {
                     neck = Some((bbox, l.bbox));
                 }
-                if text.ends_with('-') {
-                    text.pop();
-                } else {
-                    text.push(' ');
-                }
-                text.push_str(&l.text);
+                crate::text::join_line(&mut text, &l.text);
                 bbox = [bbox[0].min(l.bbox[0]), bbox[1].min(l.bbox[1]), bbox[2].max(l.bbox[2]), bbox[3].max(l.bbox[3])];
                 j += 1;
             }
@@ -636,8 +632,9 @@ pub fn render_figures<T: Send>(doc: &Document, snapshot: &RenderSnapshot, figs: 
     std::thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| {
+                let mut painter = snapshot.painter();
                 while let Some(page) = pages.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    let Ok(img) = snapshot.render_page(*page, dpi / 72.0) else { continue };
+                    let Ok(img) = painter.page(*page, dpi / 72.0) else { continue };
                     for (i, f) in figs.iter().enumerate().filter(|(_, f)| f.page == *page) {
                         let made = cut_out(doc, &img, f).map(|cut| make(f, cut));
                         done.lock().unwrap()[i] = made;

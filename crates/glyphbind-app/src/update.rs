@@ -11,7 +11,7 @@ use glyphbind_core::update::Release;
 
 use crate::state::{GlyphbindApp, JobResult};
 
-/// False for Microsoft Store copies (the Store updates them).
+/// False for Microsoft Store copies (the Store updates them), and on iPhone and iPad.
 pub fn offered() -> bool {
     cfg!(target_os = "android") || !crate::openwith::packaged()
 }
@@ -51,6 +51,38 @@ fn install(app: &mut GlyphbindApp, ctx: &Context, r: &Release) {
     });
 }
 
+/// Deletes the downloaded installers of this version and older ones: each is some 100 MB.
+/// (One still running stays until the next start.)
+pub fn tidy() {
+    tidy_in(&std::env::temp_dir().join("glyphbind-update"));
+}
+
+fn tidy_in(dir: &std::path::Path) {
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        // "<version>-<installer's name>", as `install` names them.
+        let done = f.file_name().to_str().and_then(|n| n.split_once('-')).is_some_and(|(v, _)| v.starts_with(|c: char| c.is_ascii_digit()) && !glyphbind_core::update::newer(v, env!("CARGO_PKG_VERSION")));
+        if done {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn old_installers_are_deleted() {
+    let dir = std::env::temp_dir().join(format!("glyphbind-tidy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = format!("{}-setup.exe", env!("CARGO_PKG_VERSION"));
+    for n in ["0.1.0-setup.exe", &now, "999.0.0-setup.exe", "notes.txt"] {
+        std::fs::write(dir.join(n), "x").unwrap();
+    }
+    tidy_in(&dir);
+    let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, ["999.0.0-setup.exe", "notes.txt"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The download finished: starts the installer.
 pub fn ready(app: &mut GlyphbindApp, r: Result<PathBuf, String>) {
     app.status_message = match r.and_then(run) {
@@ -67,7 +99,7 @@ fn run(path: PathBuf) -> Result<(), String> {
 
 #[cfg(target_os = "android")]
 fn run(path: PathBuf) -> Result<(), String> {
-    crate::android::install_apk(&path)
+    crate::mobile::install_apk(&path)
 }
 
 #[cfg(not(any(windows, target_os = "android")))]

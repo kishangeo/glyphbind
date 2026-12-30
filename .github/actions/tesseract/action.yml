@@ -11,7 +11,7 @@ runs:
   using: composite
   steps:
     - id: cache
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: dist/tesseract-${{ inputs.target }}
         key: tesseract-${{ inputs.target }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packaging/tesseract/*') }}

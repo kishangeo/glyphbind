@@ -32,6 +32,9 @@ pub fn run(app: &mut GlyphbindApp, ctx: &egui::Context, action: Pending) {
         Pending::Open => {
             crate::dialog::pick_file(app, pdf_dialog().add_filter("XPS documents", &["xps", "oxps"]), |app, path| app.open_path(path));
         }
+        #[cfg(mobile)]
+        Pending::OpenPath(path) => crate::mobile::reopen(app, path),
+        #[cfg(not(mobile))]
         Pending::OpenPath(path) => app.open_path(path),
         Pending::Merge => combine(app),
         Pending::New => {
@@ -167,6 +170,8 @@ fn save_to(app: &mut GlyphbindApp, path: PathBuf) -> bool {
             // Our own save, not a change by another program: the watcher starts afresh. (It read
             // the file in again a second later, and the undo steps were gone.)
             app.file_stamp = None;
+            #[cfg(mobile)]
+            crate::mobile::saved(&path);
             sync_notes(app, &path);
             true
         }
@@ -297,6 +302,23 @@ pub fn send_by_email(app: &mut GlyphbindApp, ctx: &egui::Context) {
     });
 }
 
+/// File → Share (iPhone, iPad): the document as it is now goes to the system's share sheet.
+#[cfg(target_os = "ios")]
+pub fn share(app: &mut GlyphbindApp) {
+    let Some(session) = &app.session else { return };
+    let name = session.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into());
+    let mut copy = glyphbind_core::DocumentSession::from_document(session.document.clone());
+    copy.protection = session.protection.clone();
+    let dir = std::env::temp_dir().join("share");
+    let path = dir.join(name);
+    let saved = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| copy.save_as(&path).map_err(|e| e.to_string()));
+    app.status_message = match saved {
+        Ok(()) if crate::mobile::share(&path) => "Choose where to send it.".into(),
+        Ok(()) => "⚠ Could not open the share sheet.".into(),
+        Err(e) => format!("⚠ {e}"),
+    };
+}
+
 /// Simple MAPI: a message with `path` attached, shown in the mail program's own window.
 /// Ok(false) when the user cancelled.
 #[cfg(windows)]
@@ -393,20 +415,20 @@ fn hide_console(cmd: &mut std::process::Command) {
 }
 
 /// Reading aloud in progress: a speech program, or Android's voice.
-pub struct Speech(#[cfg(not(target_os = "android"))] std::process::Child);
+pub struct Speech(#[cfg(not(mobile))] std::process::Child);
 
 impl Speech {
     pub fn stop(&mut self) {
-        #[cfg(target_os = "android")]
-        crate::android::stop_speaking();
-        #[cfg(not(target_os = "android"))]
+        #[cfg(mobile)]
+        crate::mobile::stop_speaking();
+        #[cfg(not(mobile))]
         let _ = self.0.kill();
     }
 
     pub fn done(&mut self) -> bool {
-        #[cfg(target_os = "android")]
-        return crate::android::speech_done();
-        #[cfg(not(target_os = "android"))]
+        #[cfg(mobile)]
+        return crate::mobile::speech_done();
+        #[cfg(not(mobile))]
         !matches!(self.0.try_wait(), Ok(None))
     }
 }
@@ -445,9 +467,9 @@ pub fn read_to_end(app: &mut GlyphbindApp) {
 
 /// Pauses or resumes reading aloud (the speech process is suspended).
 pub fn pause_speech(app: &mut GlyphbindApp) {
-    #[cfg(target_os = "android")]
+    #[cfg(mobile)]
     let _ = app; // Android's voices cannot be paused
-    #[cfg(all(unix, not(target_os = "android")))]
+    #[cfg(all(unix, not(mobile)))]
     {
         let Some(child) = &app.speech else { return };
         let sig = if app.speech_paused { "-CONT" } else { "-STOP" };
@@ -478,9 +500,9 @@ pub fn pause_speech(app: &mut GlyphbindApp) {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn speak(app: &mut GlyphbindApp, text: String, what: String) {
-    if crate::android::speak(&text) {
+    if crate::mobile::speak(&text) {
         app.speech = Some(Speech());
         app.status_message = what;
     } else {
@@ -488,7 +510,7 @@ fn speak(app: &mut GlyphbindApp, text: String, what: String) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(mobile))]
 fn speak(app: &mut GlyphbindApp, text: String, what: String) {
     app.speech_paused = false;
     use std::io::Write;
@@ -714,6 +736,18 @@ pub fn snapshot(app: &mut GlyphbindApp, ctx: &egui::Context, (page, from, to): (
     });
 }
 
+/// Reads the axes of a plot whose numbers are shapes or a picture, from its look (about a second).
+pub fn read_plot_axes(app: &mut GlyphbindApp, ctx: &egui::Context, plot: (u32, [f64; 4])) {
+    let Some(s) = &app.session else { return };
+    let (doc, snapshot, serial) = (s.document.clone(), app.render.clone(), app.doc_serial);
+    app.plot_reading = Some(plot);
+    app.spawn_job(ctx, "Reading the axis numbers", move || {
+        let snapshot = snapshot.or_else(|| glyphbind_core::render::RenderSnapshot::from_document(&doc).map(std::sync::Arc::new).ok());
+        let axes = snapshot.and_then(|s| glyphbind_core::plotdata::read_axes(&doc, &s, plot.0, plot.1, &glyphbind_core::ocr::label_reader()));
+        JobResult::PlotAxes(serial, plot, axes)
+    });
+}
+
 /// The equation in the dragged area as LaTeX, from the local AI (a model that reads pictures).
 pub fn equation_latex(app: &mut GlyphbindApp, ctx: &egui::Context, (page, from, to): (u32, (f64, f64), (f64, f64))) {
     let Some(ai) = crate::ui::more::local_ai(app) else {
@@ -854,22 +888,22 @@ mod unix_clip {
 }
 
 /// Opens a file, folder or web address with the system's own program for it: Explorer on
-/// Windows, `open` on macOS, `xdg-open` on Linux. (Android: not available.)
+/// Windows, `open` on macOS, `xdg-open` on Linux. (Phones: web addresses only.)
 pub fn open_external(target: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
     let cmd = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
         "open"
-    } else if cfg!(target_os = "android") {
-        // Addresses open in the app Android chooses; files cannot be handed to other apps.
-        #[cfg(target_os = "android")]
+    } else if cfg!(mobile) {
+        // Addresses open in the app the system chooses; files cannot be handed to other apps.
+        #[cfg(mobile)]
         {
             let t = target.as_ref().to_string_lossy();
             if t.contains("://") || t.starts_with("mailto:") {
-                return if crate::android::open_url(&t) { Ok(()) } else { Err(std::io::Error::other("No app can open this address")) };
+                return if crate::mobile::open_url(&t) { Ok(()) } else { Err(std::io::Error::other("No app can open this address")) };
             }
         }
-        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Opening files in other apps is not available on Android"));
+        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "Opening files in other apps is not available on phones"));
     } else {
         "xdg-open"
     };

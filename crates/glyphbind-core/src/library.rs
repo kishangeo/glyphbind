@@ -322,11 +322,7 @@ impl Library {
                 if let Some((lo, hi, re)) = &values {
                     let found: Vec<std::ops::Range<usize>> = re
                         .captures_iter(&e.text)
-                        .filter(|c| {
-                            let a: f64 = c[1].parse().unwrap_or(f64::NAN);
-                            let b: f64 = c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(a);
-                            a.min(b) <= *hi && a.max(b) >= *lo
-                        })
+                        .filter(|c| values_of(&c[1]).iter().any(|(a, b)| a <= hi && b >= lo))
                         .map(|c| c.get(1).unwrap().start()..c.get(0).unwrap().end())
                         .collect();
                     let m = found.first()?;
@@ -357,9 +353,9 @@ pub fn query_words(query: &str) -> String {
 /// "20-25 GPa", "20 – 25 GPa", "5 to 10 µm", "1200..1500 K" in a query: (from, to, unit) and
 /// the query without it.
 fn value_range(query: &str) -> (String, Option<(f64, f64, String)>) {
-    let re = regex::Regex::new(r"(-?\d+(?:\.\d+)?)\s*(?:-|–|—|to|\.\.)\s*(-?\d+(?:\.\d+)?)\s*([^\s\d\-–—.,;:]+)").unwrap();
+    let re = regex::Regex::new(r"(-?\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:-|–|—|to|\.\.)\s*(-?\d+(?:,\d{3})*(?:\.\d+)?)\s*([^\s\d\-–—.,;:]+)").unwrap();
     let Some(c) = re.captures(query) else { return (query.to_string(), None) };
-    let (a, b): (f64, f64) = (c[1].parse().unwrap_or(0.0), c[2].parse().unwrap_or(0.0));
+    let (a, b): (f64, f64) = (c[1].replace(',', "").parse().unwrap_or(0.0), c[2].replace(',', "").parse().unwrap_or(0.0));
     let m = c.get(0).unwrap();
     let rest = format!("{} {}", &query[..m.start()], &query[m.end()..]);
     (rest, Some((a.min(b), a.max(b), c[3].to_string())))
@@ -384,9 +380,40 @@ fn year_filter(query: &str) -> (String, Option<(u32, u32)>) {
     (rest, Some((a.min(b), a.max(b))))
 }
 
-/// A value written with `unit`: "22 GPa", "22.5GPa", or a range "20–25 GPa".
+/// Values written with `unit`: "22 GPa", "1,200 K", "22 ± 2 GPa", "20–25 GPa", "18, 20 and
+/// 22 GPa", "between 20 and 25 GPa".
 fn value_regex(unit: &str) -> regex::Regex {
-    regex::Regex::new(&format!(r"(?i)(?:^|[^\d.])(-?\d+(?:\.\d+)?)(?:\s*(?:-|–|—|to)\s*(-?\d+(?:\.\d+)?))?\s*{}(?:$|[^\p{{L}}])", regex::escape(unit))).unwrap()
+    let unit = match unit.to_lowercase().as_str() {
+        "um" | "µm" | "μm" | "micron" | "microns" => r"(?:[µμu]m|microns?)".to_string(),
+        "°c" | "ºc" | "degc" => r"[°º˚◦]\s*C".to_string(),
+        _ => regex::escape(unit),
+    };
+    const N: &str = r"[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?";
+    // (A digit right behind a capital belongs to a formula: "MgSiO3".)
+    regex::Regex::new(&format!(r"(?i)(?:^|(?-i:[^\d.,\p{{Lu}}])|[^\d][.,])((?:between\s+)?{N}(?:(?:\s*,\s*{N})*\s*,?\s*(?:and|or|&)\s*{N}|\s*(?:-|–|—|−|to|±|\+/-)\s*{N}(?:\s*±\s*{N})?)?)\s*{unit}(?:$|[^\p{{L}}])")).unwrap()
+}
+
+/// The values of one match of [`value_regex`], each as (from, to).
+fn values_of(found: &str) -> Vec<(f64, f64)> {
+    let re = regex::Regex::new(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?").unwrap();
+    let between = found.to_lowercase().starts_with("between");
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    let mut end = 0;
+    for m in re.find_iter(found) {
+        let gap = found[end..m.start()].to_lowercase();
+        let gap = gap.trim();
+        end = m.end();
+        let v: f64 = m.as_str().replace(',', "").parse().unwrap_or(f64::NAN);
+        // The dash is a minus at the start, after "and" or a comma, and when two stand together.
+        let minus = |g: &str| g.ends_with(['-', '−']) && (out.is_empty() || g.chars().filter(|c| "-−–—".contains(*c)).count() > 1 || g.starts_with(|c: char| c.is_alphabetic() || c == ',' || c == '&'));
+        let v = if minus(gap) { -v } else { v };
+        match out.last_mut() {
+            Some(_) if gap.starts_with('±') || gap.starts_with("+/") => {}
+            Some(l) if between || gap.starts_with(['-', '–', '—', '−']) || gap.starts_with("to") => *l = (l.0.min(v), l.1.max(v)),
+            _ => out.push((v, v)),
+        }
+    }
+    out
 }
 
 impl Entry {
@@ -667,6 +694,27 @@ mod tests {
         // Places are those of the text itself, whose letters take more bytes.
         let e = Entry { text: t.into(), lower: fold(t), ..Default::default() };
         assert!(t[e.text_at(e.lower.find("ørsted").unwrap())..].starts_with("Ørsted"));
+    }
+
+    #[test]
+    fn values_are_read_however_they_are_written() {
+        let read = |t: &str, unit: &str| -> Vec<(f64, f64)> { value_regex(unit).captures_iter(t).flat_map(|c| values_of(&c[1])).collect() };
+        for (t, unit, want) in [
+            ("held at 22 GPa for", "GPa", vec![(22.0, 22.0)]),
+            ("22.5GPa", "gpa", vec![(22.5, 22.5)]),
+            ("at 1,200 K.", "K", vec![(1200.0, 1200.0)]),
+            ("22 ± 2 GPa", "GPa", vec![(22.0, 22.0)]),
+            ("20–25 GPa", "GPa", vec![(20.0, 25.0)]),
+            ("20 to 25 ± 1 GPa", "GPa", vec![(20.0, 25.0)]),
+            ("runs at 18, 20 and 22 GPa", "GPa", vec![(18.0, 18.0), (20.0, 20.0), (22.0, 22.0)]),
+            ("between 20 and 25 GPa", "GPa", vec![(20.0, 25.0)]),
+            ("MgSiO3-20 GPa", "GPa", vec![(20.0, 20.0)]),
+            ("from −20 to −5 °C", "°C", vec![(-20.0, -5.0)]),
+            ("grains of 5 µm and 7 μm", "um", vec![(5.0, 5.0), (7.0, 7.0)]),
+            ("20 GPascal", "GPa", vec![]),
+        ] {
+            assert_eq!(read(t, unit), want, "{t}");
+        }
     }
 
     #[test]

@@ -163,16 +163,27 @@ fn text_of(v: &Value) -> String {
     }
 }
 
-/// Strips JATS/HTML tags and collapses spaces (Crossref titles may contain <i>, <sub>…).
+/// Plain text of a Crossref field: tags (<i>, <sub>…) go, codes such as "&amp;" (in
+/// "Meteoritics &amp; Planetary Science") become their characters, typographic hyphens plain
+/// ones, spaces single ones.
 fn clean(s: &str) -> String {
+    // A line break before <sub> is Crossref's own: "SiO\n  <sub>2</sub>\n  glass".
+    let broken = regex::Regex::new(r"\s*\n\s*(<su[bp]>)").unwrap();
     let mut out = String::new();
     let mut in_tag = false;
-    for c in s.chars() {
+    for c in broken.replace_all(s, "$1").chars() {
         match c {
             '<' => in_tag = true,
             '>' if in_tag => in_tag = false,
+            '\u{2010}' | '\u{2011}' if !in_tag => out.push('-'),
             _ if !in_tag => out.push(c),
             _ => {}
+        }
+    }
+    // (Twice: some records hold "&amp;amp;".)
+    for _ in 0..2 {
+        for (code, c) in [("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"), ("&nbsp;", " ")] {
+            out = out.replace(code, c);
         }
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -193,29 +204,35 @@ pub fn parse_crossref(json: &str) -> Result<Work> {
             a.iter()
                 .map(|p| {
                     let family = p.get("family").map(text_of).filter(|s| !s.is_empty()).unwrap_or_else(|| p.get("name").map(text_of).unwrap_or_default());
-                    (family, p.get("given").map(text_of).unwrap_or_default())
+                    (clean(&family), clean(&p.get("given").map(text_of).unwrap_or_default()))
                 })
                 .collect()
         })
         .unwrap_or_default();
     let get = |k: &str| m.get(k).map(text_of).map(|s| clean(&s)).unwrap_or_default();
+    // The subtitle has its own field; papers without page numbers have an article number.
+    let (mut title, subtitle) = (get("title"), get("subtitle"));
+    if !subtitle.is_empty() && !bare(&title).contains(&bare(&subtitle)) {
+        title = format!("{}{} {subtitle}", title.trim_end_matches([':', ' ']), if title.ends_with(['?', '!', '.']) { "" } else { ":" });
+    }
+    let pages = Some(get("page")).filter(|p| !p.is_empty()).unwrap_or_else(|| get("article-number"));
     Ok(Work {
         doi: get("DOI"),
-        title: get("title"),
+        title,
         authors,
         year,
         journal: get("container-title"),
         journal_short: get("short-container-title"),
         volume: get("volume"),
         issue: get("issue"),
-        pages: get("page").replace('-', "–"),
+        pages: pages.replace('-', "–"),
         publisher: get("publisher"),
         kind: get("type"),
     })
 }
 
 /// Latin letters without accents, for citation keys ("Bläß" → "Blass").
-fn to_ascii(s: &str) -> String {
+pub(crate) fn to_ascii(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             'ä' | 'á' | 'à' | 'â' | 'ã' | 'å' | 'ā' => "a".into(),
@@ -238,7 +255,35 @@ fn to_ascii(s: &str) -> String {
             'ł' => "l".into(),
             'Ł' => "L".into(),
             'ř' => "r".into(),
-            'ý' => "y".into(),
+            'ý' | 'ÿ' => "y".into(),
+            'ă' | 'ą' => "a".into(),
+            'Ă' | 'Ą' => "A".into(),
+            'ė' | 'ę' => "e".into(),
+            'Ě' | 'Ē' | 'Ę' => "E".into(),
+            'ğ' | 'ģ' => "g".into(),
+            'Ğ' => "G".into(),
+            'ī' | 'ı' | 'į' => "i".into(),
+            'İ' | 'Í' | 'Î' | 'Ï' => "I".into(),
+            'ō' => "o".into(),
+            'Õ' | 'Ő' | 'Ō' => "O".into(),
+            'ū' | 'ů' | 'ų' => "u".into(),
+            'Ū' | 'Ů' | 'Ű' => "U".into(),
+            'ş' | 'ș' => "s".into(),
+            'Ş' | 'Ș' => "S".into(),
+            'ţ' | 'ț' | 'ť' => "t".into(),
+            'Ţ' | 'Ț' | 'Ť' => "T".into(),
+            'ď' | 'đ' | 'ð' => "d".into(),
+            'Ď' | 'Đ' | 'Ð' => "D".into(),
+            'Ñ' | 'Ń' | 'Ň' => "N".into(),
+            'ņ' => "n".into(),
+            'Ř' => "R".into(),
+            'Ý' => "Y".into(),
+            'æ' => "ae".into(),
+            'Æ' => "Ae".into(),
+            'œ' => "oe".into(),
+            'Œ' => "Oe".into(),
+            'þ' => "th".into(),
+            'Þ' => "Th".into(),
             c => c.to_string(),
         })
         .collect()
@@ -487,7 +532,6 @@ impl Work {
         s.trim().to_string()
     }
 
-    /// Citation key like "Ballaran2012Effect".
     /// The reference in a journal style. `style` is one of [`STYLES`]; anything else gives
     /// Glyphbind's own (`citation`).
     pub fn cite(&self, style: &str) -> String {
@@ -511,8 +555,10 @@ impl Work {
         };
         match style {
             "APA" => {
-                let names: Vec<String> = self.authors.iter().take(20).map(|(f, g)| format!("{f}, {}", initials(g, true).join(" "))).collect();
-                let mut s = format!("{} ({year}). {title}.", join_and(names, "&", true));
+                let names: Vec<String> = self.authors.iter().map(|(f, g)| if g.is_empty() { f.clone() } else { format!("{f}, {}", initials(g, true).join(" ")) }).collect();
+                // Up to 20 authors; of more, the first 19 and the last.
+                let who = if names.len() > 20 { format!("{}, … {}", names[..19].join(", "), names[names.len() - 1]) } else { join_and(names, "&", true) };
+                let mut s = format!("{who} ({year}). {title}.");
                 if !self.journal.is_empty() {
                     s.push_str(&format!(" {}", self.journal));
                     if !self.volume.is_empty() {
@@ -532,7 +578,7 @@ impl Work {
                 s
             }
             "Nature" => {
-                let names: Vec<String> = self.authors.iter().map(|(f, g)| format!("{f}, {}", initials(g, true).join(" "))).collect();
+                let names: Vec<String> = self.authors.iter().map(|(f, g)| if g.is_empty() { f.clone() } else { format!("{f}, {}", initials(g, true).join(" ")) }).collect();
                 let who = if names.len() > 5 { format!("{} et al.", names[0]) } else { join_and(names, "&", false) };
                 let mut s = format!("{who} {title}. {short}");
                 if !self.volume.is_empty() {
@@ -545,7 +591,7 @@ impl Work {
                 s
             }
             "Elsevier" => {
-                let names: Vec<String> = self.authors.iter().map(|(f, g)| format!("{f}, {}", initials(g, true).join(""))).collect();
+                let names: Vec<String> = self.authors.iter().map(|(f, g)| if g.is_empty() { f.clone() } else { format!("{f}, {}", initials(g, true).join("")) }).collect();
                 let mut s = format!("{}, {year}. {title}. {}", names.join(", "), self.journal);
                 if !self.volume.is_empty() {
                     s.push_str(&format!(" {}", self.volume));
@@ -560,7 +606,7 @@ impl Work {
                 s
             }
             "Vancouver" => {
-                let names: Vec<String> = self.authors.iter().take(6).map(|(f, g)| format!("{f} {}", initials(g, false).join(""))).collect();
+                let names: Vec<String> = self.authors.iter().take(6).map(|(f, g)| format!("{f} {}", initials(g, false).join("")).trim_end().to_string()).collect();
                 let more = if self.authors.len() > 6 { ", et al" } else { "" };
                 // NLM abbreviations have no full stops: "Earth Planet Sci Lett".
                 let mut s = format!("{}{more}. {title}. {}. {year}", names.join(", "), short.replace('.', ""));
@@ -583,6 +629,7 @@ impl Work {
         }
     }
 
+    /// Citation key like "Ballaran2012Effect".
     pub fn key(&self) -> String {
         let first = self.authors.first().map(|a| a.0.as_str()).unwrap_or("Anon");
         let word = self.title.split_whitespace().find(|w| w.len() > 3 && !matches!(w.to_lowercase().as_str(), "the" | "from" | "with" | "into")).unwrap_or("");
@@ -597,11 +644,11 @@ impl Work {
             "proceedings-article" => "inproceedings",
             _ => "article",
         };
-        let esc = |s: &str| s.replace('&', "\\&").replace('%', "\\%");
+        let esc = |s: &str| s.replace('&', "\\&").replace('%', "\\%").replace('#', "\\#").replace('_', "\\_");
         let mut fields = vec![
-            ("author", self.authors.iter().map(|(f, g)| if g.is_empty() { f.clone() } else { format!("{f}, {g}") }).collect::<Vec<_>>().join(" and ")),
+            ("author", self.authors.iter().map(|(f, g)| if g.is_empty() { if f.contains(' ') { format!("{{{f}}}") } else { f.clone() } } else { format!("{f}, {g}") }).collect::<Vec<_>>().join(" and ")),
             ("title", format!("{{{}}}", esc(&self.title))),
-            (if kind == "incollection" { "booktitle" } else { "journal" }, esc(&self.journal)),
+            (if matches!(kind, "incollection" | "inproceedings") { "booktitle" } else { "journal" }, esc(&self.journal)),
             ("year", self.year.map(|y| y.to_string()).unwrap_or_default()),
             ("volume", self.volume.clone()),
             ("number", self.issue.clone()),
@@ -670,6 +717,19 @@ impl Work {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crossref_codes_article_numbers_and_subtitles_are_read() {
+        let w = parse_crossref(r#"{"message":{"DOI":"10.1111/maps.1","type":"journal-article","title":["High\u2010pressure SiO\n   <sub>2</sub>\n   at P &lt; 20 GPa"],"subtitle":["A review"],"container-title":["Meteoritics &amp; Planetary Science"],"article-number":"1737","volume":"4","issued":{"date-parts":[[2013]]},"author":[{"name":"The Impact Team"},{"family":"\u015eeng\u00f6r","given":"Jean-Pierre"}]}}"#).unwrap();
+        assert_eq!(w.title, "High-pressure SiO2 at P < 20 GPa: A review");
+        assert_eq!((w.journal.as_str(), w.pages.as_str()), ("Meteoritics & Planetary Science", "1737"));
+        assert!(w.bibtex().contains("journal = {Meteoritics \\& Planetary Science}") && w.bibtex().contains("{{The Impact Team} and Şengör, Jean-Pierre}"), "{}", w.bibtex());
+        assert_eq!(w.cite("APA"), "The Impact Team, & Şengör, J.-P. (2013). High-pressure SiO2 at P < 20 GPa: A review. Meteoritics & Planetary Science, 4, 1737. https://doi.org/10.1111/maps.1");
+        assert_eq!(to_ascii("Şengör"), "Sengor");
+        let many = Work { authors: (0..25).map(|i| (format!("A{i}"), "B".into())).collect(), ..w };
+        let apa = many.cite("APA");
+        assert!(apa.contains("A18, B., … A24, B. (2013)") && !apa.contains("A19"), "{apa}");
+    }
 
     const REPLY: &str = r#"{"status":"ok","message":{"DOI":"10.1016/j.epsl.2012.03.029","type":"journal-article",
         "title":["Effect of chemistry on the compressibility of silicate perovskite in the lower mantle"],

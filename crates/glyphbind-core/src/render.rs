@@ -77,19 +77,44 @@ impl RenderSnapshot {
     /// Renders a 1-based page at `scale` pixels per PDF point (1.0 = 72 dpi).
     /// Honors /Rotate and the CropBox. The scale is clamped so neither edge exceeds 8192 px.
     pub fn render_page(&self, page_number: u32, scale: f32) -> Result<RenderedPage> {
-        let total = self.page_count() as u32;
+        self.painter().page(page_number, scale)
+    }
+
+    /// Draws several pages one after the other, keeping what they share (fonts, letter shapes).
+    pub fn painter(&self) -> Painter<'_> {
+        Painter { snap: self, cache: RenderCache::new(), pages: 0 }
+    }
+}
+
+/// See [`RenderSnapshot::painter`]. Stays on one thread.
+pub struct Painter<'a> {
+    snap: &'a RenderSnapshot,
+    cache: RenderCache<'a>,
+    pages: u32,
+}
+
+/// The renderer's cache only grows: it is started afresh after this many pages.
+const PAGES_PER_CACHE: u32 = 24;
+
+impl<'a> Painter<'a> {
+    pub fn page(&mut self, page_number: u32, scale: f32) -> Result<RenderedPage> {
+        if self.pages >= PAGES_PER_CACHE {
+            (self.cache, self.pages) = (RenderCache::new(), 0);
+        }
+        self.pages += 1;
+        let pdf = &self.snap.pdf;
+        let total = self.snap.page_count() as u32;
         let page = page_number
             .checked_sub(1)
-            .and_then(|i| self.pdf.pages().get(i as usize))
+            .and_then(|i| pdf.pages().get(i as usize))
             .ok_or(GlyphbindError::InvalidPage { page: page_number, total })?;
 
         let (w_pt, h_pt) = page.render_dimensions();
         let scale = scale.clamp(0.05, MAX_EDGE_PX / w_pt.max(h_pt).max(1.0));
 
-        let cache = RenderCache::new();
         let pixmap = render(
             page,
-            &cache,
+            &self.cache,
             &InterpreterSettings::default(), // bundled standard-14 fonts as fallback
             &RenderSettings::default(),
             &PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE },

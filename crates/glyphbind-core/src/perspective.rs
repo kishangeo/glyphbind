@@ -125,6 +125,32 @@ fn dist(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
 
+/// Height over width of the flat rectangle that a camera sees as `q` in a picture of `w` × `h`
+/// (Zhang & He's whiteboard method: the lens looks at the picture's middle, square pixels).
+/// The sides' lengths alone are wrong: the farther part of the sheet looks shorter. None when
+/// the sheet is seen (almost) straight on in one direction, which tells nothing of the lens.
+fn proportions(q: &Quad, w: f64, h: f64) -> Option<f64> {
+    let c = |p: (f64, f64)| [p.0 - w / 2.0, p.1 - h / 2.0, 1.0];
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (tl, tr, br, bl) = (c(q[0]), c(q[1]), c(q[2]), c(q[3]));
+    let k2 = dot(cross(tl, br), bl) / dot(cross(tr, br), bl);
+    let k3 = dot(cross(tl, br), tr) / dot(cross(bl, br), tr);
+    let n2 = [k2 * tr[0] - tl[0], k2 * tr[1] - tl[1], k2 - 1.0];
+    let n3 = [k3 * bl[0] - tl[0], k3 * bl[1] - tl[1], k3 - 1.0];
+    if n2[2].abs() < 0.01 || n3[2].abs() < 0.01 {
+        // Seen straight on: the sides are right. Tilted about one axis only: the lens is unknown.
+        return None;
+    }
+    let f2 = -(n2[0] * n3[0] + n2[1] * n3[1]) / (n2[2] * n3[2]);
+    // A lens between a wide angle and a long one (focal length against the picture's size).
+    if !(0.25..100.0).contains(&(f2 / (w * w + h * h))) {
+        return None;
+    }
+    let len = |n: [f64; 3]| ((n[0] * n[0] + n[1] * n[1]) / f2 + n[2] * n[2]).sqrt();
+    Some(len(n3) / len(n2))
+}
+
 /// Replaces a photographed page with its straightened sheet. `corners` are fractions
 /// of the displayed page (top-left, top-right, bottom-right, bottom-left); None finds
 /// them. The new page keeps the old page's width. Any text layer is dropped (the words
@@ -137,8 +163,9 @@ pub fn correct_page(doc: &mut Document, page: u32, corners: Option<[(f64, f64); 
         Some(c) => c.map(|(fx, fy)| (fx * w as f64, fy * h as f64)),
         None => detect_corners(&img.rgba, w, h).ok_or_else(|| bad("No sheet found against a darker background: click its four corners instead"))?,
     };
-    let out_w = ((dist(quad[0], quad[1]) + dist(quad[3], quad[2])) / 2.0).round().max(16.0) as usize;
-    let out_h = ((dist(quad[0], quad[3]) + dist(quad[1], quad[2])) / 2.0).round().max(16.0) as usize;
+    let (mean_w, mean_h) = ((dist(quad[0], quad[1]) + dist(quad[3], quad[2])) / 2.0, (dist(quad[0], quad[3]) + dist(quad[1], quad[2])) / 2.0);
+    let ratio = proportions(&quad, w as f64, h as f64).filter(|r| (0.67..1.5).contains(&(r / (mean_h / mean_w)))).unwrap_or(mean_h / mean_w);
+    let (out_w, out_h) = (mean_w.round().max(16.0) as usize, (mean_w * ratio).round().max(16.0) as usize);
     let rgb = warp(&img.rgba, w, h, &quad, out_w, out_h);
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90).encode(&rgb, out_w as u32, out_h as u32, image::ExtendedColorType::Rgb8).map_err(|e| bad(e.to_string()))?;
@@ -177,6 +204,25 @@ mod tests {
             }
         }
         img
+    }
+
+    #[test]
+    fn the_sheet_keeps_its_proportions() {
+        // An A4 sheet (297 × 210) seen by a camera tilted about two axes.
+        let (w, h, f) = (3000.0, 4000.0, 3600.0);
+        let see = |x: f64, y: f64| {
+            let ((sa, ca), (sb, cb)) = (0.45f64.sin_cos(), 0.35f64.sin_cos());
+            let (y1, z1) = (y * ca, y * sa);
+            let (x2, z2) = (x * cb + z1 * sb, -x * sb + z1 * cb + 500.0);
+            (w / 2.0 + f * x2 / z2, h / 2.0 + f * y1 / z2)
+        };
+        let q: Quad = [see(-105.0, -148.5), see(105.0, -148.5), see(105.0, 148.5), see(-105.0, 148.5)];
+        let r = proportions(&q, w, h).unwrap();
+        assert!((r - 297.0 / 210.0).abs() < 1e-6, "{r}");
+        let sides = (dist(q[0], q[3]) + dist(q[1], q[2])) / (dist(q[0], q[1]) + dist(q[3], q[2]));
+        assert!((sides - 297.0 / 210.0).abs() > 0.03, "the sides alone are off: {sides}");
+        // Straight from above.
+        assert_eq!(proportions(&[(100.0, 100.0), (500.0, 100.0), (500.0, 700.0), (100.0, 700.0)], 640.0, 800.0), None);
     }
 
     #[test]

@@ -14,6 +14,7 @@ fn options(app: &GlyphbindApp, tesseract: bool) -> Options {
         threshold: b.fixed_threshold.then_some(app.grain_threshold),
         bright: app.grain_bright,
         min_px: app.grain_min,
+        split: app.grain_split,
         um_per_px: b.um_per_px.trim().replace(',', ".").parse().ok().filter(|v: &f64| *v > 0.0),
         bottom_rows: None,
         tesseract: tesseract.then(glyphbind_core::ocr::label_reader),
@@ -60,6 +61,9 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
         ui.horizontal(|ui| {
             ui.label("Smallest grain");
             changed |= ui.add(egui::DragValue::new(&mut app.grain_min).range(1..=100_000).suffix(" px")).changed();
+            changed |= ui.checkbox(&mut app.grain_split, "Part touching grains").on_hover_text("Grains that touch are parted at their necks (dark lines in the preview); otherwise they count as one").changed();
+        });
+        ui.horizontal(|ui| {
             ui.label("Scale if none in the file");
             ui.add(egui::TextEdit::singleline(&mut app.grain_batch.um_per_px).hint_text("µm per pixel").desired_width(80.0));
         });
@@ -89,7 +93,7 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
         if let Some((w, h, rgba)) = app.grain_batch.preview.as_ref().map(|p| (p.0, p.1, &p.2)) {
             let tex = app.grain_batch.preview_tex.get_or_insert_with(|| ctx.load_texture("grain_preview", egui::ColorImage::from_rgba_unmultiplied([w, h], rgba), egui::TextureOptions::LINEAR)).clone();
             let width = ui.available_width().min(w as f32);
-            ui.image((tex.id(), egui::vec2(width, width * h as f32 / w as f32))).on_hover_text("Orange: counted as grain. Dark: left out (data bar).");
+            ui.image((tex.id(), egui::vec2(width, width * h as f32 / w as f32))).on_hover_text("Orange: counted as grain, with dark lines between touching grains. Dark: left out (data bar).");
         }
         if ui.add(egui::Button::new(format!("🔬 Measure all {n} image(s)")).min_size(egui::vec2(ui.available_width(), 0.0))).clicked() {
             run = true;
@@ -136,7 +140,6 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
                 app.status_message = "Copied the grain-size summary as CSV".into();
             }
         });
-        ui.label(RichText::new("Touching grains count as one: if many merge, raise the threshold (or lower it for darker grains).").small());
     });
     if !open {
         app.grain_batch.open = false;

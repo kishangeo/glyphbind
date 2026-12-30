@@ -46,22 +46,27 @@ impl Cell {
         out.trim().to_string()
     }
 
-    /// The number a spreadsheet can calculate with, and its decimals: "−0.150" is (-0.15, 3).
+    /// Its number, if it is one a spreadsheet can calculate with (see [`number`]).
     pub fn number(&self) -> Option<(f64, usize)> {
-        let t = self.text().replace(['−', '–'], "-").replace("- ", "-");
-        let digits = t.strip_prefix('-').unwrap_or(&t);
-        // "1,234" but not the decimal comma of "0,12" or the list "1,2".
-        let mut groups = digits.split('.').next()?.split(',');
-        let grouped = groups.next().is_some_and(|g| (1..=3).contains(&g.len()) && g != "0") && digits.contains(',') && groups.all(|g| g.len() == 3);
-        let plain = if grouped { t.replace(',', "") } else { t.clone() };
-        let digits = plain.strip_prefix('-').unwrap_or(&plain);
-        // A sample called "0012" is a name.
-        let name = digits.len() > 1 && digits.starts_with('0') && !digits.starts_with("0.") || digits.len() > 15;
-        if name || !digits.starts_with(|c: char| c.is_ascii_digit() || c == '.') || !digits.chars().all(|c| c.is_ascii_digit() || c == '.') {
-            return None;
-        }
-        Some((plain.parse().ok()?, digits.split_once('.').map_or(0, |d| d.1.len())))
+        number(&self.text())
     }
+}
+
+/// The number a spreadsheet can calculate with, and its decimals: "−0.150" is (-0.15, 3).
+pub(crate) fn number(text: &str) -> Option<(f64, usize)> {
+    let t = text.replace(['−', '–'], "-").replace("- ", "-");
+    let digits = t.strip_prefix('-').unwrap_or(&t);
+    // "1,234" but not the decimal comma of "0,12" or the list "1,2".
+    let mut groups = digits.split('.').next()?.split(',');
+    let grouped = groups.next().is_some_and(|g| (1..=3).contains(&g.len()) && g != "0") && digits.contains(',') && groups.all(|g| g.len() == 3);
+    let plain = if grouped { t.replace(',', "") } else { t.clone() };
+    let digits = plain.strip_prefix('-').unwrap_or(&plain);
+    // A sample called "0012" is a name.
+    let name = digits.len() > 1 && digits.starts_with('0') && !digits.starts_with("0.") || digits.len() > 15;
+    if name || !digits.starts_with(|c: char| c.is_ascii_digit() || c == '.') || !digits.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    Some((plain.parse().ok()?, digits.split_once('.').map_or(0, |d| d.1.len())))
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -381,12 +386,8 @@ fn join(a: &mut Vec<Run>, b: Vec<Run>) {
         return;
     }
     if let (Some(last), Some(first)) = (a.last_mut(), b.first()) {
-        let word = last.text.trim_end_matches('-').ends_with(|c: char| c.is_lowercase());
-        if last.text.ends_with('-') && word && first.text.starts_with(char::is_lowercase) {
-            last.text.pop();
-        } else if !last.text.ends_with(' ') {
-            last.text.push(' ');
-        }
+        crate::text::join_line(&mut last.text, &first.text);
+        last.text.truncate(last.text.len() - first.text.len());
     }
     for r in b {
         match a.last_mut() {
@@ -1110,6 +1111,49 @@ fn numeric(t: &str) -> bool {
     digits > 0 && letters <= 1 && t.starts_with(|c: char| c.is_ascii_digit() || "-−–+±<>~≤≥(.≈∼".contains(c))
 }
 
+/// Parts numbers set a single space apart ("13 10.43 21") where that space runs straight down the
+/// table: they are columns. Not the space of "1 099", "25 600.5" or "24.2± 4.57".
+fn part_tight(lines: &[Line], cut: &mut [Vec<(usize, usize)>]) {
+    let value = |t: &str| numeric(t) && t.contains(|c: char| c.is_ascii_digit()) && !t.starts_with(['±', '(']) && !t.ends_with(['±', '×', '–', '-', '/', ',']);
+    let thousands = |a: &str, b: &str| {
+        let (whole, digits) = (b.split('.').next().unwrap_or(b), a.trim_start_matches(|c: char| !c.is_ascii_digit()));
+        whole.len() == 3 && whole.chars().all(|c| c.is_ascii_digit()) && digits.len() <= 3 && !a.contains('.')
+    };
+    // Every such space: its line, the word after it, from where to where, and whether it can part two
+    // columns (nothing known where a name, "120 NNO", stands among the numbers of the second one).
+    let mut gaps: Vec<(usize, usize, f64, f64, Option<bool>)> = Vec::new();
+    let mut numbers: Vec<(f64, f64)> = Vec::new();
+    for (k, l) in lines.iter().enumerate() {
+        let t: Vec<String> = l.words.iter().map(|w| w.glyphs.iter().map(|g| g.text.as_str()).collect()).collect();
+        numbers.extend(t.iter().zip(&l.words).filter(|(t, _)| value(t)).map(|(_, w)| (w.x0, w.x1)));
+        for i in (1..t.len()).filter(|i| value(&t[i - 1]) && l.words[*i].x0 - l.words[i - 1].x1 < l.size * 1.2) {
+            // (In a cell of numbers only, or with a name at its end.)
+            let cell = cut[k].iter().find(|(a, b)| (*a..=*b).contains(&i)).copied().unwrap_or((i, i));
+            let parts = match value(&t[i]) {
+                true if t[cell.0..cell.1].iter().all(|t| value(t)) => Some(!thousands(&t[i - 1], &t[i]) && (t[i - 1].contains('.') || t[i].contains('.'))),
+                false if cell.1 == i && t[i].starts_with(|c: char| c.is_uppercase()) && t[cell.0..i].iter().all(|t| value(t)) => None,
+                _ => continue,
+            };
+            gaps.push((k, i, l.words[i - 1].x1, l.words[i].x0, parts));
+        }
+    }
+    let runs_down = |g: &(usize, usize, f64, f64, Option<bool>)| {
+        // (Numbers set left leave the gap wider after the short ones: near the next word as well.)
+        [0.5, 0.85].iter().any(|f| {
+            let x = g.2 + (g.3 - g.2) * f;
+            let with: Vec<bool> = gaps.iter().filter(|o| o.2 < x && x < o.3).filter_map(|o| o.4).collect();
+            let across = numbers.iter().filter(|n| n.0 < x && x < n.1).count();
+            with.len() >= 4 && across * 10 <= with.len() && with.iter().filter(|o| **o).count() * 2 > with.len()
+        })
+    };
+    for g in gaps.iter().filter(|g| runs_down(g)) {
+        if let Some(i) = cut[g.0].iter().position(|(a, b)| *a < g.1 && g.1 <= *b) {
+            let (a, b) = cut[g.0][i];
+            cut[g.0].splice(i..=i, [(a, g.1 - 1), (g.1, b)]);
+        }
+    }
+}
+
 /// The left and right of each column: where the pieces of most lines stand, parted by gaps that
 /// hardly any line crosses, and by the lines drawn down the table.
 fn columns(lines: &[Vec<(f64, f64)>], down: &[f64]) -> Vec<(f64, f64)> {
@@ -1227,9 +1271,13 @@ fn read(side: &Side, region: &Region, faces: &mut Faces) -> Option<Table> {
         }
         out
     };
-    let cut: Vec<Vec<(usize, usize)>> = lines.iter().map(pieces).collect();
-    let spans: Vec<Vec<(f64, f64)>> = lines.iter().zip(&cut).map(|(l, c)| c.iter().map(|(a, b)| (l.words[*a].x0, l.words[*b].x1)).collect()).collect();
+    let mut cut: Vec<Vec<(usize, usize)>> = lines.iter().map(pieces).collect();
     let down: Vec<f64> = side.down.iter().filter(|d| d.0 > x0 + 4.0 && d.0 < x1 - 4.0 && overlap((d.1, d.2), (y0, y1)) > (y1 - y0) * 0.5).map(|d| d.0).collect();
+    // (Where lines are drawn between the columns, they tell.)
+    if down.is_empty() {
+        part_tight(&lines, &mut cut);
+    }
+    let spans: Vec<Vec<(f64, f64)>> = lines.iter().zip(&cut).map(|(l, c)| c.iter().map(|(a, b)| (l.words[*a].x0, l.words[*b].x1)).collect()).collect();
     let mut cols = columns(&spans, &down);
     if cols.len() < 2 || lines.len() < 2 {
         return None;
@@ -1700,6 +1748,18 @@ mod tests {
         let found = page_with(&c);
         let first: Vec<String> = found[0].rows.iter().map(|r| r[0].text()).collect();
         assert_eq!(first, ["Meteorite", "Chelyabinsk", "Chug Chug 011 (this study)", "GRV 052082", "Novosibirsk", "Peace River and more", "Taiban"]);
+    }
+
+    /// "10 28.29 12" down a table is three columns, "24.1– 4.57" one range.
+    #[test]
+    fn numbers_a_space_apart_are_columns() {
+        let mut c = put(50, 700, "Table 1. Runs") + &put(50, 680, "Run") + &put(150, 680, "Results") + &put(300, 680, "Age");
+        for i in 0..6 {
+            c += &(put(50, 660 - 12 * i, &format!("SF{i}7")) + &put(150, 660 - 12 * i, &format!("1{i} 28.{i}9 12")) + &put(300, 660 - 12 * i, &format!("24.{i}\\261 4.57")));
+        }
+        let t = page_with(&c);
+        let row: Vec<String> = t[0].rows[2].iter().map(|c| c.text()).collect();
+        assert_eq!(row, ["SF17", "11", "28.19", "12", "24.1– 4.57"]);
     }
 
     /// A caption over running text (its table is a picture) names no table.
