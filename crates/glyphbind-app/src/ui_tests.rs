@@ -3169,6 +3169,7 @@ fn tool_panels_leave_room_for_the_page() {
     let mut h = Harness::new();
     h.open_paper("wide.pdf", &["One"]);
     let first = width(&mut h, Tool::Measure);
-    assert!(width(&mut h, Tool::Forms) > first + 50.0);
+    // Wide on a computer only: a phone or tablet always has the narrow one.
+    assert!(width(&mut h, Tool::Forms) > first + 50.0 || cfg!(mobile));
     assert!((width(&mut h, Tool::Measure) - first).abs() < 2.0);
 }
