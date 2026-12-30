@@ -117,8 +117,9 @@ pub fn primary(ui: &mut Ui, app: &GlyphbindApp, text: &str) -> egui::Response {
 
 /// Things side by side in a tool panel; on a narrow screen what does not fit goes on the next line
 /// (it ran off the screen, where it cannot be tapped).
+/// On a tablet too: the panel widened to 540 points for them and left a third of the page's size.
 pub fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
-    if compact(ui.ctx()) { ui.horizontal_wrapped(add) } else { ui.horizontal(add) }
+    if compact(ui.ctx()) || touch() { ui.horizontal_wrapped(add) } else { ui.horizontal(add) }
 }
 
 /// Shortcuts as this system writes them: "Ctrl+S" is ⌘S on a Mac. (Tabs change with Ctrl+Tab there

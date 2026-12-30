@@ -356,6 +356,26 @@ fn find_lines(m: &Models, pic: &Picture) -> Result<Vec<Line>> {
     Ok(lines)
 }
 
+/// The model writes lowered and raised digits as markup ("TiO_{2", "K_2O", "P2O{5", "Al2O₃"):
+/// without it. Faces of a crystal, {111}, keep their braces.
+fn plain(t: &str) -> String {
+    let c: Vec<char> = t.chars().collect();
+    let digit = |i: usize| c.get(i).is_some_and(|c| c.is_ascii_digit());
+    let count = |x: char| c.iter().filter(|c| **c == x).count();
+    let (open, close, sign) = (count('{'), count('}'), t.contains(['_', '^']));
+    let element = |i: usize| i > 0 && (c[i - 1].is_uppercase() || i > 1 && c[i - 1].is_lowercase() && c[i - 2].is_uppercase());
+    let one_digit = (0..c.len()).any(|i| "_^".contains(c[i]) && element(i) && digit(i + 1) && !digit(i + 2));
+    let left_open = open != close && !(0..c.len()).any(|i| c[i] == '{' && digit(i + 1) && digit(i + 2));
+    let markup = t.contains(char::is_alphabetic) && (sign && open + close > 0 || left_open || one_digit);
+    c.into_iter()
+        .filter(|c| !(markup && "_^{}".contains(*c)))
+        .map(|c| match c {
+            '₀'..='₉' => (b'0' + (c as u32 - '₀' as u32) as u8) as char,
+            _ => c,
+        })
+        .collect()
+}
+
 /// Reads one line, turned as told, and cuts it into words at its spaces.
 fn words(m: &Models, pic: &Picture, l: &Line, line: u32, turn: Turn, pool: &Arc<ThreadPool>) -> Result<Vec<Word>> {
     let [x0, y0, x1, y1] = l.bbox;
@@ -404,7 +424,7 @@ fn words(m: &Models, pic: &Picture, l: &Line, line: u32, turn: Turn, pool: &Arc<
                 Turn::Down => [x0, y0 + a, x1, y0 + b],
                 Turn::Over => [x1 - b, y0, x1 - a, y1],
             };
-            out.push(Word { text, bbox, confidence: s / n * 100.0, line, turn: match turn { Turn::Up => 90, Turn::Down => 270, _ => 0 } });
+            out.push(Word { text: plain(&text), bbox, confidence: s / n * 100.0, line, turn: match turn { Turn::Up => 90, Turn::Down => 270, _ => 0 } });
         }
     };
     let mut last = 0;
@@ -444,4 +464,17 @@ fn area(pic: &Picture, x: f32, y: f32, sx: f32, sy: f32) -> [f32; 3] {
         }
     }
     s.map(|v| v / (nx * ny) as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn markup_of_lowered_digits_goes() {
+        for (a, b) in [("TiO_{2", "TiO2"), ("Al2_O{3}", "Al2O3"), ("Cr2}O3}", "Cr2O3"), ("K_2O", "K2O"), ("P2O{5", "P2O5"), ("(PO₄)2", "(PO4)2")] {
+            assert_eq!(super::plain(a), b);
+        }
+        for same in ["{111}", "{10-11}", "{1", "1}", "my_file", "IMG_2031", "x^2"] {
+            assert_eq!(super::plain(same), same);
+        }
+    }
 }

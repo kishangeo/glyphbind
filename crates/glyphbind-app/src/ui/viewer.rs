@@ -1418,6 +1418,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     let focus = zoom_focus(app);
     let page = app.selected_page;
     let (shown_w, shown_h) = shown_size(app, page);
+    let resized = view_resized(ui, app);
     let avail = ui.available_size() - vec2(48.0, 40.0);
     if app.fit_width {
         app.zoom = (avail.x / shown_w.max(1.0)).clamp(ZOOM_MIN, ZOOM_MAX);
@@ -1448,12 +1449,11 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     // render is in flight, the current bitmap is stretched to the target size.
     let size = tex.texture.resolution_vec2() / tex.px_per_pt * app.zoom;
     let laid_zoom = app.zoom;
-    app.view_size = ui.available_size();
     // The zoom changed: keep the focus point (pointer, last click, or the middle) still.
     let from_id = Id::unique("single_zoom_from");
     if let Some((_, _, old_img, origin)) = ui.data(|d| d.get_temp::<(f32, u32, Rect, Pos2)>(from_id)).filter(|l| (l.0 - app.zoom).abs() > 1e-4 && l.1 == page) {
         let view = app.view_scroll.1;
-        let focus = focus.unwrap_or(origin + view / 2.0);
+        let focus = focus.unwrap_or(origin + vec2(view.x / 2.0, if resized { 0.0 } else { view.y / 2.0 }));
         let f = (focus - old_img.min) / old_img.size();
         let left = ((view.x - size.x) / 2.0).max(0.0);
         let at = vec2(left + f.x * size.x, 20.0 + f.y * size.y);
@@ -1869,6 +1869,14 @@ fn keep_spot(ui: &Ui, app: &mut GlyphbindApp, cols: u32) {
     ui.data_mut(|d| d.insert_temp(id, cols));
 }
 
+/// Notes the size of the view, and tells whether it is another one than before: the window was
+/// resized or turned, or a panel opened or closed. A page fitted to it keeps its top line then, not
+/// its middle: at the top of a page, turning a tablet and back ended half a page further down.
+fn view_resized(ui: &Ui, app: &mut GlyphbindApp) -> bool {
+    let before = std::mem::replace(&mut app.view_size, ui.available_size());
+    (before - app.view_size).abs().max_elem() > 0.5
+}
+
 /// All pages stacked vertically; only those near the viewport are rendered.
 pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     let n = app.page_count();
@@ -1884,7 +1892,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     // Fitted to the largest page, so the zoom does not change from page to page while scrolling.
     let max_w = (1..=n).map(|p| shown_size(app, p).0).fold(1.0, f32::max) * cols as f32 + GAP * (cols as f32 - 1.0);
     let max_h = (1..=n).map(|p| shown_size(app, p).1).fold(1.0, f32::max);
-    app.view_size = ui.available_size();
+    let resized = view_resized(ui, app);
     let avail = app.view_size - vec2(48.0, 40.0);
     if app.fit_width {
         app.zoom = (avail.x / max_w).clamp(ZOOM_MIN, ZOOM_MAX);
@@ -1974,7 +1982,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     } else if let Some((old_zoom, _, inner)) = zoom_from.filter(|a| a.1 == app.doc_serial && (a.0 - laid_zoom).abs() > 1e-4) {
         // The zoom changed (preset, fit, Ctrl+wheel): keep the focus point (pointer, last click,
         // or the middle of the view) still, up and down and sideways.
-        let rel = focus.unwrap_or(inner.center()) - inner.min;
+        let rel = focus.unwrap_or(if resized { inner.center_top() } else { inner.center() }) - inner.min;
         let (old_tops, _, old_widest, _) = layout(old_zoom);
         let c = vec2(app.cont_offset_x, app.cont_offset) + rel; // that point in the old content
         let p = (1..=n).rev().find(|p| old_tops[*p as usize - 1] <= c.y).unwrap_or(1);

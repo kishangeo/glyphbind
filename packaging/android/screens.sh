@@ -107,8 +107,11 @@ fi
 
 # Is Glyphbind offered for PDFs ("Open with")?
 adb shell cmd package query-activities --brief -a android.intent.action.VIEW -t application/pdf > "$OUT/pdf-handlers.txt" 2>&1 || true
-# The walk through every tool, on the phone.
-case "$(adb shell wm size)" in *1080x2400*) sh packaging/android/walk.sh "$OUT" || exit 1 ;; esac
+# The walk through every tool, on the phone and on the tablet.
+case "$(adb shell wm size)" in
+  *1080x2400*) sh packaging/android/walk.sh "$OUT" || exit 1 ;;
+  *2560x1600*) sh packaging/android/walk-tablet.sh "$OUT" || exit 1 ;;
+esac
 # Text recognition by the Tesseract in the APK: a Russian page.
 case "$(adb shell wm size)" in *1080x2400*)
   adb shell am force-stop "$PKG"; adb shell am start -n "$PKG/.MainActivity" >/dev/null; sleep 15

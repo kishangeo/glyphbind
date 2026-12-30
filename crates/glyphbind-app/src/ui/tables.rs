@@ -29,6 +29,8 @@ pub struct Found {
     named: Option<Vec<u32>>,
     tables: Vec<Table>,
     unread: Vec<(u32, String)>,
+    /// These come on top of the tables found before (read from pictures).
+    more: bool,
 }
 
 pub fn open(ctx: &Context, app: &mut GlyphbindApp) {
@@ -51,7 +53,25 @@ fn search(ctx: &Context, app: &mut GlyphbindApp, named: Option<Vec<u32>>) {
         let pages = named.clone().unwrap_or_else(|| doc.get_pages().keys().copied().collect());
         let tables = tables::find_tables(&doc, &pages, named.is_some());
         let unread = tables::pictured(&doc, &pages, &tables);
-        JobResult::Tables(Box::new(Found { serial, named, tables, unread }))
+        JobResult::Tables(Box::new(Found { serial, named, tables, unread, more: false }))
+    });
+}
+
+/// Reads the tables printed as pictures.
+fn read_pictures(ctx: &Context, app: &mut GlyphbindApp) {
+    let Some(s) = &app.session else { return };
+    let doc = s.document.clone();
+    let serial = app.doc_serial;
+    let list = app.table_export.found.iter().flatten();
+    let mut pages: Vec<u32> = app.table_export.unread.iter().map(|u| u.0).collect();
+    pages.dedup();
+    let known: Vec<Table> = list.map(|x| x.1.clone()).collect();
+    app.spawn_job(ctx, JOB, move || match tables::read_pictured(&doc, &pages, &known) {
+        Ok(tables) => {
+            let unread = tables::pictured(&doc, &pages, &known).into_iter().filter(|u| !tables.iter().any(|t| (t.page, &t.label) == (u.0, &u.1))).collect();
+            JobResult::Tables(Box::new(Found { serial, named: None, tables, unread, more: true }))
+        }
+        Err(e) => JobResult::Status(format!("\u{26a0} {e}")),
     });
 }
 
@@ -63,11 +83,14 @@ pub fn arrived(app: &mut GlyphbindApp, new: Found) {
     }
     let n = new.tables.len();
     app.status_message = match (&new.named, n) {
+        (_, 0) if new.more => "⚠ The pictures could not be read as tables".into(),
         (Some(_), 0) => "⚠ No table could be read on these pages (scanned pages need text recognition first)".into(),
+        (None, 0) if !new.unread.is_empty() => "The tables of this paper are printed as pictures".into(),
         (None, 0) => "No tables found".into(),
         (_, n) => format!("Found {n} table(s)"),
     };
     let mut list = t.found.take().unwrap_or_default();
+    list.retain(|x| !new.more || !new.tables.iter().any(|n| (n.page, &n.label) == (x.1.page, &x.1.label)));
     if let Some(pages) = &new.named {
         if n > 0 {
             list.retain(|x| !pages.contains(&x.1.page));
@@ -98,6 +121,7 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
     let mut go = None;
     let mut named = None;
     let mut save = None;
+    let mut pictures = false;
     let busy = app.jobs.iter().any(|j| j.label == JOB);
     let touch = super::touch();
     let mut t = std::mem::take(&mut app.table_export);
@@ -108,6 +132,8 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
                 ui.spinner();
                 ui.label("Looking for tables…");
             });
+        } else if list.is_empty() && !t.unread.is_empty() {
+            ui.label("The tables of this paper are printed as pictures.");
         } else if list.is_empty() {
             ui.label("No tables were found by themselves. Name the pages they are on below. Scanned pages need text recognition (OCR) first.");
         } else {
@@ -136,7 +162,10 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
         }
         if !t.unread.is_empty() {
             let names: Vec<String> = t.unread.iter().map(|(p, l)| format!("{l} (p. {p})")).collect();
-            ui.label(RichText::new(format!("⚠ Printed as a picture, so not read: {}. Recognize text (OCR) on that page first.", names.join(", "))).small());
+            super::row(ui, |ui| {
+                ui.label(RichText::new(format!("⚠ Not read yet (a picture): {}", names.join(", "))).small());
+                pictures |= ui.add_enabled(!busy, egui::Button::new("Read from the picture")).on_hover_text("Recognizes the text in the picture. The document stays as it is; check the numbers afterwards").clicked();
+            });
         }
         super::row(ui, |ui| {
             let label = ui.label("Table missing or cut? It is on pages");
@@ -177,6 +206,9 @@ pub fn window(ctx: &Context, app: &mut GlyphbindApp) {
             Ok(pages) => search(ctx, app, Some(pages)),
             Err(e) => app.status_message = format!("⚠ {e}"),
         }
+    }
+    if pictures {
+        read_pictures(ctx, app);
     }
     if let Some(ext) = save {
         save_as(app, ext);

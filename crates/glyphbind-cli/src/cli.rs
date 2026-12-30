@@ -2582,9 +2582,11 @@ fn run(cli: Cli) -> Res {
         Commands::Tables { input, output, pages } => {
             let s = open(&input)?;
             let list = glyphbind_core::pages::parse_page_ranges(pages.as_deref().unwrap_or(""), s.document.get_pages().len() as u32)?;
-            let tables = glyphbind_core::tables::find_tables(&s.document, &list, pages.is_some());
+            let mut tables = glyphbind_core::tables::find_tables(&s.document, &list, pages.is_some());
+            tables.extend(glyphbind_core::tables::read_pictured(&s.document, &list, &tables)?);
+            tables.sort_by_key(|t| t.page);
             for (page, label) in glyphbind_core::tables::pictured(&s.document, &list, &tables) {
-                eprintln!("{label} (page {page}) is a picture: run OCR on the page first");
+                eprintln!("{label} (page {page}) is a picture that could not be read");
             }
             if tables.is_empty() {
                 return Err(if pages.is_some() { "No table could be read on these pages (scanned pages need OCR first)" } else { "No tables found (scanned pages need OCR first; --pages names the pages they are on)" }.into());

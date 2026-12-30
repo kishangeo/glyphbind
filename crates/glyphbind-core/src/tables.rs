@@ -543,7 +543,12 @@ pub(crate) fn page_tables(doc: &Document, page: u32, glyphs: &[Glyph], sure: boo
 
 /// Captions whose table is a picture on the page (a scan without its text): page and label.
 pub fn pictured(doc: &Document, pages: &[u32], found: &[Table]) -> Vec<(u32, String)> {
-    let mut out: Vec<(u32, String)> = Vec::new();
+    pictures(doc, pages, found).into_iter().map(|p| (p.0, p.1)).collect()
+}
+
+/// [`pictured`] with the place of the picture on the page (user space).
+fn pictures(doc: &Document, pages: &[u32], found: &[Table]) -> Vec<(u32, String, [f64; 4])> {
+    let mut out: Vec<(u32, String, [f64; 4])> = Vec::new();
     for &p in pages {
         let glyphs = crate::text::page_glyphs(doc, p).unwrap_or_default();
         for l in crate::text::reading_lines(&glyphs) {
@@ -557,13 +562,48 @@ pub fn pictured(doc: &Document, pages: &[u32], found: &[Table]) -> Vec<(u32, Str
             let beside = |b: [f64; 4]| c[3] - c[1] > c[2] - c[0] && overlap((b[1], b[3]), (c[1], c[3])) > 0.0 && b[0] < c[2] + 60.0 && b[2] > c[0] - 60.0;
             let under = |b: [f64; 4]| overlap((b[0], b[2]), (c[0], c[2])) > 0.0 && b[3] > c[1] - 60.0 && b[1] < c[1];
             let near = |b: [f64; 4]| b[2] - b[0] > 100.0 && b[3] - b[1] > 30.0 && (under(b) || beside(b));
-            if crate::text::page_images(doc, p).unwrap_or_default().iter().any(|i| near(i.shown)) {
-                out.push((p, label));
+            let areas = crate::text::picture_areas(&crate::text::page_images(doc, p).unwrap_or_default());
+            if let Some(b) = areas.into_iter().find(|b| near(*b)) {
+                out.push((p, label, b));
             }
         }
     }
     out
 }
+
+/// The tables of [`pictured`], read by the built-in text recognition from the picture, in a copy
+/// of the document. Each carries a note that says so: a digit may be misread.
+pub fn read_pictured(doc: &Document, pages: &[u32], found: &[Table]) -> crate::error::Result<Vec<Table>> {
+    let places = pictures(doc, pages, found);
+    if places.is_empty() {
+        return Ok(vec![]);
+    }
+    let snapshot = crate::render::RenderSnapshot::from_document(doc)?;
+    let mut out = Vec::new();
+    for (page, label, b) in places {
+        // Only the picture: small letters are found better than on the whole page.
+        let img = snapshot.render_page(page, crate::ocr::OCR_DPI / 72.0)?;
+        let (p, q) = (crate::stamp::page_user_to_frac(doc, page, b[0], b[1])?, crate::stamp::page_user_to_frac(doc, page, b[2], b[3])?);
+        let Some((w, h, rgb)) = img.crop(p, q) else { continue };
+        let corner = |a: f64, b: f64, n: u32| (a.min(b).max(0.0) * n as f64).round() as f32;
+        let (dx, dy) = (corner(p.0, q.0, img.width), corner(p.1, q.1, img.height));
+        let mut words = crate::reader::read(&crate::reader::Picture { rgb, w: w as usize, h: h as usize })?;
+        words.iter_mut().for_each(|w| w.bbox = [w.bbox[0] + dx, w.bbox[1] + dy, w.bbox[2] + dx, w.bbox[3] + dy]);
+        let mut copy = doc.clone();
+        crate::ocr::apply_ocr_layer(&mut copy, page, &crate::ocr::words_pdf(&words, img.width as usize, img.height as usize)?)?;
+        let glyphs = crate::text::page_glyphs(&copy, page)?;
+        let read = |sure| page_tables(&copy, page, &glyphs, sure).into_iter().find(|t| t.label == label && overlap((t.area[1], t.area[3]), (b[1], b[3])) > 0.0);
+        if let Some(mut t) = read(false).or_else(|| read(true)) {
+            t.notes.push(vec![Run { text: PICTURE_NOTE.into(), ..Default::default() }]);
+            t.members.clear(); // glyphs of the copy
+            out.push(t);
+        }
+    }
+    Ok(out)
+}
+
+/// The note under a table read from a picture.
+pub const PICTURE_NOTE: &str = "Read from a picture by text recognition: check the numbers.";
 
 fn overlap(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.1.min(b.1) - a.0.max(b.0)).max(0.0)
@@ -1615,6 +1655,26 @@ mod tests {
             assert_eq!(t.rows[4].iter().map(Cell::number).collect::<Vec<_>>(), [None, Some((-0.15, 3)), Some((1234.0, 0)), None, Some((100.0, 0))]);
             assert_eq!(t.notes.iter().map(|n| plain(n)).collect::<Vec<_>>(), ["SD is one standard deviation."]);
         }
+    }
+
+    /// The caption is text, the table under it a picture.
+    #[test]
+    fn a_table_printed_as_a_picture_is_read() {
+        let mut doc = paper(false);
+        let img = crate::render::RenderSnapshot::from_document(&doc).unwrap().render_page(1, 200.0 / 72.0).unwrap();
+        let (from, to) = ((0.05, 1.0 - 696.0 / 792.0), (0.7, 1.0 - 608.0 / 792.0));
+        let (width, height, rgb) = img.crop(from, to).unwrap();
+        let rgba = rgb.chunks(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect();
+        let png = crate::render::RenderedPage { width, height, rgba, scale: 1.0 }.to_png().unwrap();
+        let id = doc.get_pages()[&1];
+        doc.change_page_content(id, b"BT /F1 10 Tf 50 700 Td (Table 3. Olivine in the melt vein, in weight percent.) Tj ET".to_vec()).unwrap();
+        crate::media::add_image(&mut doc, 1, from, to, &png).unwrap();
+        assert!(find_tables(&doc, &[1], false).is_empty());
+        assert_eq!(pictured(&doc, &[1], &[]), [(1, "Table 3".to_string())]);
+        let t = read_pictured(&doc, &[1], &[]).unwrap().remove(0);
+        assert_eq!((t.label.as_str(), t.columns), ("Table 3", 5));
+        assert!(t.grid().contains(&["FeO", "21.7", "0.3", "18.3", "0.4"].map(String::from).to_vec()), "{:?}", t.grid());
+        assert_eq!(plain(t.notes.last().unwrap()), PICTURE_NOTE);
     }
 
     /// Rows without a caption on the next page, names on two lines beside the middle of their row.
