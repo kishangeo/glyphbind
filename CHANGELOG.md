@@ -5,7 +5,7 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.7.1 - 2026-12-30
 - Reference lists as BibTeX (Zotero, JabRef, LaTeX): books, chapters with their book, editors and publisher, conference abstracts, theses and articles in press now come with their own fields; before, they were a note without author and title. Lists with the year at the end ("in: Eds (Eds.), Book, Publisher, Town, 2006, pp. 19–52"; "in Origin of the Earth (eds …) 231–249") are read as well. Articles with numbers in their title ("the last 530,000 years"), with article numbers ("e1501725") or with "no. 1–2" are read too. Over 296 papers, entries without any field went from 16 % to 1.4 %. Pages printed as "22,199 – 22,207" no longer come out as page 22, and "McSween Jr., H.Y." keeps his initials. A journal's running header no longer ends up inside a reference. The printed text always stays with the entry.
 - Export tables: a table printed as a picture is read too, with **Read from the picture** (the command line does it by itself). The document stays as it is, and the table carries a note that its numbers should be checked.
 - Text recognition: lowered digits come out as "TiO2", not as "TiO_{2".
