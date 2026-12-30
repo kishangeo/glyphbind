@@ -25,16 +25,16 @@ fn gray_from(values: &[f64]) -> f64 {
     }
 }
 
-/// What the named colour spaces mean to each page, form and pattern: "Cs6" on one page may be
-/// quite another space on the next.
-struct Spaces<T> {
+/// What the names of resources (colour spaces, pictures, layers) mean to each page, form and
+/// pattern: "Cs6" on one page may be quite another space on the next.
+pub(crate) struct Names<T> {
     by: HashMap<ObjectId, HashMap<Vec<u8>, T>>,
     /// For streams without resources of their own, which take those of their page.
     any: HashMap<Vec<u8>, T>,
 }
 
-impl<T> Spaces<T> {
-    fn get(&self, owner: ObjectId, name: &[u8]) -> Option<&T> {
+impl<T> Names<T> {
+    pub(crate) fn get(&self, owner: ObjectId, name: &[u8]) -> Option<&T> {
         match self.by.get(&owner) {
             Some(own) => own.get(name),
             None => self.any.get(name),
@@ -42,9 +42,10 @@ impl<T> Spaces<T> {
     }
 }
 
-fn spaces_with<T: Clone>(doc: &Document, read: impl Fn(&Object) -> Option<T>) -> Spaces<T> {
+/// The resources of one `kind` ("ColorSpace", "XObject") that `read` makes something of.
+pub(crate) fn names_with<T: Clone>(doc: &Document, kind: &[u8], read: impl Fn(&Object) -> Option<T>) -> Names<T> {
     let named = |res: &Object| -> HashMap<Vec<u8>, T> {
-        let cs = deref(doc, res).as_dict().ok().and_then(|r| r.get(b"ColorSpace").ok()).and_then(|o| deref(doc, o).as_dict().ok());
+        let cs = deref(doc, res).as_dict().ok().and_then(|r| r.get(kind).ok()).and_then(|o| deref(doc, o).as_dict().ok());
         cs.map(|cs| cs.iter().filter_map(|(name, v)| Some((name.clone(), read(v)?))).collect()).unwrap_or_default()
     };
     let mut by: HashMap<ObjectId, HashMap<Vec<u8>, T>> = HashMap::new();
@@ -59,12 +60,12 @@ fn spaces_with<T: Clone>(doc: &Document, read: impl Fn(&Object) -> Option<T>) ->
         }
     }
     let any = by.values().flatten().map(|(k, v)| (k.clone(), v.clone())).collect();
-    Spaces { by, any }
+    Names { by, any }
 }
 
 /// Number of components of every named colour space; Indexed, Separation, DeviceN, Pattern: 0, left alone.
-fn named_spaces(doc: &Document) -> Spaces<usize> {
-    spaces_with(doc, |v| Some(space_components(doc, v)))
+fn named_spaces(doc: &Document) -> Names<usize> {
+    names_with(doc, b"ColorSpace", |v| Some(space_components(doc, v)))
 }
 
 /// What colours are converted into.
@@ -78,7 +79,7 @@ struct To<'a> {
 }
 
 /// Rewrites colour operators in one content stream into the target space.
-fn map_ops(ops: Vec<Operation>, owner: ObjectId, spaces: &Spaces<usize>, to: &To) -> (Vec<Operation>, bool) {
+fn map_ops(ops: Vec<Operation>, owner: ObjectId, spaces: &Names<usize>, to: &To) -> (Vec<Operation>, bool) {
     let mut changed = false;
     // Components of the current fill / stroke colour space (0 = leave its colours alone), saved by q / Q.
     let (mut fill_n, mut stroke_n) = (1usize, 1usize);
@@ -185,7 +186,7 @@ fn inline_image(img: &Stream, to: &To) -> Option<Stream> {
     Some(Stream::new(dict, pixels))
 }
 
-fn gray_ops(ops: Vec<Operation>, owner: ObjectId, spaces: &Spaces<usize>) -> (Vec<Operation>, bool) {
+fn gray_ops(ops: Vec<Operation>, owner: ObjectId, spaces: &Names<usize>) -> (Vec<Operation>, bool) {
     map_ops(ops, owner, spaces, &To { space: b"DeviceGray", fill: "g", stroke: "G", from: &[3, 4], conv: &|v| vec![gray_from(v)] })
 }
 
@@ -522,8 +523,8 @@ struct SpotSpace {
 }
 
 /// Separation / DeviceN spaces by resource name, whose alternate is a device space.
-fn spot_spaces(doc: &Document) -> Spaces<SpotSpace> {
-    spaces_with(doc, |v| {
+fn spot_spaces(doc: &Document) -> Names<SpotSpace> {
+    names_with(doc, b"ColorSpace", |v| {
         let a = deref(doc, v).as_array().ok()?;
         let inputs = match a.first()?.as_name().ok()? {
             b"Separation" => 1,
@@ -812,7 +813,7 @@ mod tests {
 
     #[test]
     fn cmyk_and_named_spaces() {
-        let spaces = Spaces { by: HashMap::new(), any: HashMap::from([(b"CS0".to_vec(), 3usize)]) };
+        let spaces = Names { by: HashMap::new(), any: HashMap::from([(b"CS0".to_vec(), 3usize)]) };
         let ops = vec![
             Operation::new("k", vec![0.into(), 0.into(), 0.into(), 1.into()]),
             Operation::new("cs", vec![Object::Name(b"CS0".to_vec())]),

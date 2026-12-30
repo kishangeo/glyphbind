@@ -431,6 +431,42 @@ fn strokes_in(img: &RenderedPage, win: [u32; 4], min_len: u32, max_thick: u32, m
     out.iter().filter(|b| b.1.x1 - b.1.x0 + 1 >= least && !strip(b)).map(|b| b.1).collect()
 }
 
+/// The bars of a Zeiss data bar in a picture made smaller: a dim gray line with a short upright
+/// stroke at each end, on black. It is neither light nor dark enough for [`strokes_in`].
+fn dim_in(img: &RenderedPage, win: [u32; 4]) -> Vec<Bar> {
+    let lum = |x: u32, y: u32| {
+        let i = ((y * img.width + x) * 4) as usize;
+        (img.rgba[i] as u32 * 3 + img.rgba[i + 1] as u32 * 6 + img.rgba[i + 2] as u32) / 10
+    };
+    let (dim, black, out) = (45, 35, 5);
+    let mut bars: Vec<Bar> = Vec::new();
+    for y in win[1] + out..win[3].saturating_sub(out) {
+        let mut x = win[0];
+        while x < win[2] {
+            if lum(x, y) < dim {
+                x += 1;
+                continue;
+            }
+            let a = x;
+            while x < win[2] && lum(x, y) >= dim {
+                x += 1;
+            }
+            let b = x - 1;
+            let mid = (a + b) / 2;
+            // The brightest row of the line only; a white one is found as a light stroke.
+            if b - a < 30 || a < win[0] + 4 || b + 4 >= win[2] || lum(mid, y) > 170 || lum(mid, y) <= lum(mid, y - 1) || lum(mid, y) < lum(mid, y + 1) {
+                continue;
+            }
+            let clear = |y: u32| (a + 8..b - 7).filter(|&x| lum(x, y) < black).count() * 10 >= (b - a - 15) as usize * 9;
+            let stroke = |from: u32, to: u32| (from..=to).filter(|&x| lum(x, y - out) >= dim && lum(x, y + out) >= dim).max_by_key(|&x| lum(x, y - out));
+            if let (true, true, true, Some(x0), Some(x1)) = (clear(y - out), clear(y + out), lum(a - 4, y) < black && lum(b + 4, y) < black, stroke(a, a + 7), stroke(b - 7, b)) {
+                bars.push(Bar { x0: x0.saturating_sub(1), x1: x1 + 1, y0: y - 1, y1: y + 1 });
+            }
+        }
+    }
+    bars
+}
+
 /// The scales Hitachi microscopes write into an image: eleven small light dots in a row, equally
 /// far apart, on the dark data bar. The label gives the length from the first to the last.
 fn dotted_in(img: &RenderedPage, win: [u32; 4]) -> Vec<Bar> {
@@ -962,6 +998,8 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
     } else {
         vec![]
     };
+    // (Kept apart: such a line is nearly as dark as the ground of its label.)
+    let mut dim: Vec<Bar> = Vec::new();
     // Read a small, enlarged crop around each bar found through the whole image (whole
     // figures misread digits: "50" came out as "90") and around other bar-like strokes
     // whose label was not read at all. Only these enlarged readings give the value.
@@ -970,6 +1008,14 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
         // on several threads (a figure page took a minute with one Tesseract run after another).
         let mut jobs: Vec<([f64; 4], Bar, Option<[f64; 4]>)> = Vec::new();
         jobs.extend(dotted.iter().map(|(r, b)| (*r, *b, None)));
+        for r in &regions {
+            let win = [r[0].max(0.0) as u32, r[1].max(0.0) as u32, (r[2] as u32).min(img.width), (r[3] as u32).min(img.height)];
+            let known = |b: &Bar| found.iter().any(|(_, o)| o.x0.abs_diff(b.x0) <= 6 && o.y0.abs_diff(b.y0) <= 6);
+            for b in dim_in(&img, win).into_iter().filter(|b| !known(b)) {
+                dim.push(b);
+                jobs.push((*r, b, None));
+            }
+        }
         for r in &regions {
             let win = [r[0].max(0.0) as u32, r[1].max(0.0) as u32, (r[2] as u32).min(img.width), (r[3] as u32).min(img.height)];
             // (On the scan of a whole page of text a longer stroke is the rule under a heading.)
@@ -1181,9 +1227,10 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
         found.extend(done.into_iter().flatten());
     }
     found.retain(|(l, _)| !l.from_image || l.zoom > 0);
+    let ground = |l: &[f64; 4], b: &Bar| is_ground(&img, l, b) && !dim.iter().any(|d| same(d, b));
     // A label well read beside a stroke that is not its bar: its own is looked for.
     for (l, b) in &mut found {
-        if l.from_image && (is_edge(&img, b) || is_ground(&img, &l.bbox, b)) {
+        if l.from_image && (is_edge(&img, b) || ground(&l.bbox, b)) {
             *b = bar_for(&img, l, region_of(l), &text_boxes).unwrap_or(*b);
         }
     }
@@ -1211,7 +1258,7 @@ pub fn find_scale_bars_watched(doc: &Document, snapshot: &RenderSnapshot, page: 
     let micro = ["µm", "μm", "micrograph", "microscop", "BSE", "SEM ", "TEM "].iter().any(|w| page_text.contains(w));
     // (Between the dots of a dotted scale there is only ground.)
     let dots = |b: &Bar| dotted.iter().any(|(_, d)| (d.x0, d.x1, d.y0) == (b.x0, b.x1, b.y0));
-    found.retain(|(l, b)| if dots(b) { at_dots(&l.bbox, b) } else { sits_at(&l.bbox, b) && !is_edge(&img, b) && !(l.from_image && is_ground(&img, &l.bbox, b)) } && !(l.from_image && l.unit == "m" && micro));
+    found.retain(|(l, b)| if dots(b) { at_dots(&l.bbox, b) } else { sits_at(&l.bbox, b) && !is_edge(&img, b) && !(l.from_image && ground(&l.bbox, b)) } && !(l.from_image && l.unit == "m" && micro));
     // Many times as long as its label it is the axis of a graph ("4 cm⁻¹" over it) or the edge of a panel.
     found.retain(|(l, b)| !l.from_image || (b.x1 - b.x0) as f64 <= 9.0 * (l.bbox[2] - l.bbox[0]));
     // Under 6.5 points it is a stroke of a letter in small print.
@@ -1524,6 +1571,33 @@ mod tests {
         let of = |x0, x1, y0, y1| is_edge(&page, &bar(x0, x1, y0, y1));
         assert!(!of(120, 239, 56, 61) && of(0, 90, 117, 119) && of(0, 90, 20, 22), "edges");
         assert!(!beside_box(&label, &real, &bar(190, 250, 115, 117)) && !beside_box(&label, &bar(120, 239, 115, 117), &bar(150, 200, 56, 61)), "a bar");
+    }
+
+    #[test]
+    fn a_dim_line_between_two_strokes_is_a_bar() {
+        // The black strip of a Zeiss picture made smaller: the line is gray 80, its end strokes 130.
+        let (width, height) = (300u32, 60u32);
+        let find = |line: u8, strokes: &[u32]| {
+            let mut rgba = vec![255u8; (width * height * 4) as usize];
+            for y in 0..height {
+                for x in 0..width {
+                    let v = match y {
+                        0..=9 | 50.. => 255,
+                        20..=40 if strokes.iter().any(|s| x.abs_diff(*s) <= 1) => 130,
+                        30 if (100..=200).contains(&x) => line,
+                        29 | 31 if (100..=200).contains(&x) => line / 4 * 3,
+                        _ => 0,
+                    };
+                    rgba[((y * width + x) * 4) as usize..][..3].fill(v);
+                }
+            }
+            dim_in(&RenderedPage { width, height, rgba, scale: PX_PER_PT }, [0, 0, width, height]).iter().map(|b| (b.x0, b.x1, b.y0, b.y1)).collect::<Vec<_>>()
+        };
+        let bar = find(80, &[100, 200]);
+        assert!(matches!(bar[..], [(98..=100, 200..=202, 29, 31)]), "{bar:?}");
+        assert!(find(80, &[]).is_empty(), "a line without end strokes");
+        assert!(find(80, &[100]).is_empty(), "one end stroke");
+        assert!(find(250, &[100, 200]).is_empty(), "a white line is found as any other bar");
     }
 
     #[test]

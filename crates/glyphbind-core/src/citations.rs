@@ -310,6 +310,13 @@ pub fn reference_list(doc: &Document) -> References {
             lines.clear();
         }
     }
+    // Elsevier's running header, which ended up inside a reference: "46 Y. Nishihara et al. / Physics
+    // of the Earth and Planetary Interiors 143–144 (2004) 33–46".
+    static HEADER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let header = HEADER.get_or_init(|| regex::Regex::new(r"^(?:\d{1,5} )?\p{Lu}[^/]{0,80}?\.[- ]?\p{Lu}[\p{L}’'-]+(?: et al\.)? ?/ ?\p{Lu}[^/]{3,80} \d{1,4}(?:[–-]\d{1,4})? \((?:19|20)\d\d\) \d+ ?[–—-] ?\d+(?: \d{1,5})?$").unwrap());
+    for (_, lines) in &mut pages {
+        lines.retain(|l| !header.is_match(l.text.trim()));
+    }
     // The last heading in the document.
     let headings: Vec<(u32, usize)> = pages.iter().rev().flat_map(|(p, lines)| (0..lines.len()).rev().filter(|i| is_heading(&lines[*i].text)).map(|i| (*p, i))).collect();
     let list = list_after(doc, &pages, headings.first().copied());

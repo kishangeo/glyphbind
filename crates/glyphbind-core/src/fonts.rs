@@ -176,6 +176,14 @@ pub struct EmbedReport {
 // ponytail: fonts without an /Encoding get WinAnsiEncoding (differs from StandardEncoding only for quotes and accented letters).
 pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
     let mut report = EmbedReport::default();
+    // A form without a field, as in many journals' papers: its fonts are never used.
+    let empty_form = doc.catalog().ok().and_then(|c| c.get(b"AcroForm").ok()).and_then(|f| crate::inspect::deref(doc, f).as_dict().ok()).is_some_and(|f| !f.has(b"XFA") && f.get(b"Fields").ok().and_then(|a| crate::inspect::deref(doc, a).as_array().ok()).is_some_and(|a| a.is_empty()));
+    if empty_form {
+        if let Ok(c) = doc.catalog_mut() {
+            c.remove(b"AcroForm");
+        }
+        doc.prune_objects();
+    }
     let ids: Vec<ObjectId> = doc
         .objects
         .iter()

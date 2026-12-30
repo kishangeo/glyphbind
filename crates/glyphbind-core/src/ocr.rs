@@ -46,7 +46,7 @@ pub fn engine_for(lang: &str) -> Result<PathBuf> {
 
 /// The reader's words as a one-page PDF of invisible text, as Tesseract writes one. The font has
 /// no visible glyphs; codes are UTF-16, so every script can be searched and copied.
-fn words_pdf(words: &[crate::reader::Word], w: usize, h: usize) -> Result<Vec<u8>> {
+pub(crate) fn words_pdf(words: &[crate::reader::Word], w: usize, h: usize) -> Result<Vec<u8>> {
     use lopdf::content::Operation;
     use lopdf::dictionary;
     let k = 72.0 / OCR_DPI;

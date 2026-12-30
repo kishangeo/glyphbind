@@ -303,6 +303,7 @@ fn not_a_title(t: &str) -> bool {
     matches!(low.as_str(), "research letter" | "research article" | "research articles" | "article" | "articles" | "letter" | "letters" | "letters to nature" | "open" | "sciencedirect" | "advance publication article" | "accepted article" | "review" | "reviews" | "review article" | "report" | "reports" | "original paper" | "original article" | "publications" | "article in press" | "g model article in press" | "minerals" | "lithos" | "icarus" | "geology" | "abstract" | "contents" | "introduction" | "science china" | "astronomy astrophysics" | "astronomy & astrophysics" | "chemie der erde" | "computer programs" | "invited review")
         || find_doi(t).is_some()
         || low.starts_with("received")
+        || low.strip_prefix("revision ").is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
         || low.contains("publishing") || low.contains('©') || low.contains("all rights reserved")
         // "Chemical Geology, 20 (1977) 325-343"
         || VOLUME.get_or_init(|| regex::Regex::new(r"\d\s*\((19|20)\d\d\)\s*\d").unwrap()).is_match(&low)
@@ -336,7 +337,12 @@ pub fn guess_title(doc: &Document) -> Option<String> {
     let meta = crate::inspect::extract_metadata(doc).title;
     let meta = meta.split_whitespace().collect::<Vec<_>>().join(" ");
     let page = bare(&glyphs.iter().map(|g| g.text.as_str()).collect::<String>());
-    if meta.split(' ').count() >= 3 && !meta.contains("...") && !not_a_title(&meta) && page.contains(&bare(&meta)) {
+    // Or all its words, where a scan's text is read badly or the lines are out of order.
+    let words: Vec<String> = meta.split(' ').map(bare).filter(|w| w.chars().count() >= 4).collect();
+    let shown = page.contains(&bare(&meta)) || words.len() >= 4 && words.iter().all(|w| page.contains(w.as_str()));
+    // (A dash that became some other sign: "olivine⠍ringwoodite".)
+    let garbled = meta.chars().any(|c| !c.is_alphanumeric() && c > '\u{27ff}' && !glyphs.iter().any(|g| g.text.contains(c)));
+    if meta.split(' ').count() >= 3 && !meta.contains("...") && !not_a_title(&meta) && shown && !garbled {
         return Some(meta);
     }
     // A line is as large as most of its letters (not as the big first letter of an article).
@@ -347,9 +353,15 @@ pub fn guess_title(doc: &Document) -> Option<String> {
         text: String,
     }
     let letters = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count();
+    let numbered = !crate::peerreview::line_numbers(doc, 1).is_empty();
     let lines: Vec<Line> = crate::text::reading_glyph_lines(&glyphs)
         .into_iter()
-        .filter_map(|l| {
+        .filter_map(|mut l| {
+            // A manuscript's line number in the margin.
+            let n = l.iter().take_while(|g| g.text.trim().chars().all(|c| c.is_ascii_digit())).count();
+            if numbered && n > 0 && l.get(n).is_some_and(|g| g.bbox[0] - l[n - 1].bbox[2] > g.size) {
+                l.drain(..n);
+            }
             let mut sizes: Vec<f64> = l.iter().map(|g| g.size).collect();
             sizes.sort_by(f64::total_cmp);
             let size = *sizes.get(sizes.len() / 2)?;
@@ -383,7 +395,11 @@ pub fn guess_title(doc: &Document) -> Option<String> {
     // Some journals set the authors as large as the title, or a little larger.
     let title_at = blocks.iter().position(|b| b[0].size >= max * 0.95)?;
     let title_at = if authors_only(&joined(&blocks[title_at])) { blocks[..title_at].iter().rposition(|b| b[0].size >= max * 0.75 && !authors_only(&joined(b))).unwrap_or(title_at) } else { title_at };
-    let best = blocks.swap_remove(title_at);
+    let mut best = blocks.swap_remove(title_at);
+    // Authors in the type of the title end it.
+    if let Some(k) = (1..best.len()).find(|k| authors_only(&best[*k].text) && (best[*k].text.contains(',') || best[*k].text.contains(" and "))) {
+        best.truncate(k);
+    }
     let title: Vec<String> = best
         .iter()
         .map(|l| {
@@ -392,7 +408,9 @@ pub fn guess_title(doc: &Document) -> Option<String> {
             for g in &glyphs {
                 let digit = g.size < l.size * 0.85 && !g.text.is_empty() && g.text.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '+' | '-' | '–'));
                 let mid = (g.bbox[1] + g.bbox[3]) / 2.0;
-                if digit && mid > l.bbox[1] - 0.35 * l.size && mid < (l.bbox[1] + l.bbox[3]) / 2.0 && g.bbox[0] > l.bbox[0] && g.bbox[0] < l.bbox[2] + 0.3 * l.size && !gs.iter().any(|o| std::ptr::eq(*o, g)) {
+                // (Not the raised ones of the line below.)
+                let other = || best.iter().any(|o| !std::ptr::eq(o, l) && o.glyphs.iter().any(|o| std::ptr::eq(*o, g)));
+                if digit && !other() && mid > l.bbox[1] - 0.35 * l.size && mid < (l.bbox[1] + l.bbox[3]) / 2.0 && g.bbox[0] > l.bbox[0] && g.bbox[0] < l.bbox[2] + 0.3 * l.size && !gs.iter().any(|o| std::ptr::eq(*o, g)) {
                     gs.push(g);
                 }
             }
@@ -401,7 +419,11 @@ pub fn guess_title(doc: &Document) -> Option<String> {
             ["RESEARCH LETTER", "RESEARCH ARTICLE", "OPEN "].iter().fold(t.trim(), |t, p| t.trim_start_matches(p)).trim().to_string()
         })
         .collect();
-    let t = title.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut t = String::new();
+    for l in &title {
+        crate::text::join_line(&mut t, l);
+    }
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
     let t = without_authors(&t).to_string();
     // (Fonts that cannot be read give signs, not words.)
     (t.len() >= 10 && letters(&t) * 2 > t.chars().filter(|c| !c.is_whitespace()).count()).then_some(t)
@@ -437,6 +459,27 @@ fn dois_with_commas_and_gaps() {
     assert_eq!(reference_doi("http://dx.doi.org/10.1016/j. chemgeo.2004.08.038.").as_deref(), Some("10.1016/j.chemgeo.2004.08.038"));
     assert_eq!(reference_doi("https://doi.org/10.1016/j.epsl.2004. 08.018.").as_deref(), Some("10.1016/j.epsl.2004.08.018"));
     assert_eq!(reference_doi("doi:10.1038/nature02413. 12 pp.").as_deref(), Some("10.1038/nature02413"));
+}
+
+/// A manuscript with line numbers and the authors in the type of the title; raised digits in a
+/// title's second line; a word parted at a line's end.
+#[test]
+fn titles_of_manuscripts_and_with_raised_digits() {
+    let paper = |parts: &[(f64, f64, f64, &str)]| {
+        let mut d = crate::pages::blank_document(600.0, 800.0);
+        for (x, y, size, t) in parts {
+            crate::stamp::add_text_at(&mut d, 1, x / 600.0, y / 800.0, t, &crate::stamp::TextStyle { size: *size, ..Default::default() }).unwrap();
+        }
+        guess_title(&d).unwrap_or_default()
+    };
+    let mut m = vec![(280.0, 50.0, 12.0, "Revision 1"), (150.0, 70.0, 12.0, "Making Tissintite: Mimicking Meteorites in the Multi-Anvil"), (150.0, 90.0, 12.0, "Melinda J. Rucks1, Matthew L. Whitaker1,2, Timothy D. Glotch1")];
+    let n: Vec<String> = (1..12).map(|n| n.to_string()).collect();
+    m.extend(n.iter().enumerate().map(|(i, n)| (40.0, 50.0 + 20.0 * i as f64, 11.0, n.as_str())));
+    m.extend((0..8).map(|i| (90.0, 110.0 + 20.0 * i as f64, 12.0, "of the shocked meteorites, which is why it was made in the press")));
+    assert_eq!(paper(&m), "Making Tissintite: Mimicking Meteorites in the Multi-Anvil");
+    let raised = [(60.0, 100.0, 16.0, "Plume-ridge interaction at the conductive cool-"), (60.0, 121.0, 16.0, "ing center: Evidence from"), (262.0, 117.0, 10.0, "226"), (280.0, 121.0, 16.0, "Ra disequilibria"), (60.0, 300.0, 10.0, "Body text of the paper in small type")];
+    let t = paper(&raised);
+    assert!(t.starts_with("Plume-ridge interaction at the conductive cooling center: Evidence from") && t.ends_with("226Ra disequilibria"), "{t}");
 }
 
 #[test]

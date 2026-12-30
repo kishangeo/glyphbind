@@ -5,6 +5,21 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
+## 0.7.1 - 2026-12-30
+- Reference lists as BibTeX (Zotero, JabRef, LaTeX): books, chapters with their book, editors and publisher, conference abstracts, theses and articles in press now come with their own fields; before, they were a note without author and title. Lists with the year at the end ("in: Eds (Eds.), Book, Publisher, Town, 2006, pp. 19–52"; "in Origin of the Earth (eds …) 231–249") are read as well. Articles with numbers in their title ("the last 530,000 years"), with article numbers ("e1501725") or with "no. 1–2" are read too. Over 296 papers, entries without any field went from 16 % to 1.4 %. Pages printed as "22,199 – 22,207" no longer come out as page 22, and "McSween Jr., H.Y." keeps his initials. A journal's running header no longer ends up inside a reference. The printed text always stays with the entry.
+- Export tables: a table printed as a picture is read too, with **Read from the picture** (the command line does it by itself). The document stays as it is, and the table carries a note that its numbers should be checked.
+- Text recognition: lowered digits come out as "TiO2", not as "TiO_{2".
+- Check references: where the text says "Chen et al. 1996" and the list has 1996a and 1996b, it says so instead of calling both never cited.
+- Scale bars: a thin gray bar between two strokes in the data strip of a micrograph is found.
+- Tablets: every tool panel is as narrow as it can be (Comment, Fill & Sign and Export took up to two fifths of the screen), and a wide one no longer leaves the next one wide, also on computers.
+- Turning a tablet, resizing the window or opening a panel keeps the line at the top of the page; before, the page moved half a screen each time.
+- Text of American Mineralogist and the GSA's journals: "flows", "significant" and "first" come out whole, not as "fl ows" and "signifi cant". They are now found by Find, read right in Word and the other exports, and blacked out by Redact; before, in some papers more than half of such words were missed there.
+- PDF/A: the files of many journals (Elsevier's among them) did not pass the check after converting, because of an empty form, an empty list of attachments, old LZW compression or a print profile. They do now. Only a file with a font that is missing from it and from your computer still fails, and the report names it.
+- Turn sideways pages: a scanned paper with "Downloaded from ..." printed up its margin was turned on its side. That line no longer counts.
+- Making a file smaller, and cleaning a scan: micrographs with a colour profile of their own came out darker. They keep the profile and look the same.
+- Remove pictures, and flatten layers: a drawing or a layer that had the same internal name as a picture or a hidden layer on another page was removed too.
+- File name from the title: ": " and "/" become a dash ("H5/6" was "H5 6"), a long title does not end in "for the", and the titles of manuscripts with line numbers, of scans, and with raised digits (226Ra) are read right.
+
 ## 0.7.0 - 2026-12-30
 - iPhone and iPad: a first test version (`Glyphbind-ios-unsigned.ipa`), with the pages, comments, measuring, editing, signing and text recognition of the Android app. Files open from and go back to Files and iCloud Drive; Share, Print, reading aloud and a hardware keyboard work the system's way. It is not in the App Store and not signed by Apple, so it must be signed with your own Apple account before an iPhone or iPad runs it. It has been tested in Apple's simulator, not yet on a real device.
 - Opening: a file opens faster (its DOI and title are looked up when they are needed, not before the first page shows), and on Windows the window opens in the middle of its screen at once instead of jumping there.

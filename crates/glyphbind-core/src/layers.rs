@@ -3,7 +3,7 @@
 //! the rest stays as ordinary content).
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use lopdf::{Document, Object, ObjectId};
 
@@ -111,51 +111,20 @@ fn oc_hidden(doc: &Document, oc: &Object, hidden: &HashSet<ObjectId>) -> bool {
 /// Flattens the layers: content of hidden layers is removed, the visible content stays
 /// as ordinary content and the layers themselves go. Returns how many pieces of hidden
 /// content (marked sequences, forms, images, annotations) were removed.
-// ponytail: /Properties names are taken document-wide (like the colour converter); two
-// pages giving one name to different layers would be mixed up.
 pub fn flatten_layers(doc: &mut Document) -> Result<usize> {
     let hidden: HashSet<ObjectId> = list_layers(doc).into_iter().filter(|l| !l.visible).map(|l| l.id).collect();
-    // Resource names of marked-content properties and of XObjects that are hidden.
-    let mut hidden_props: HashSet<Vec<u8>> = HashSet::new();
-    let mut hidden_xobjects: HashSet<Vec<u8>> = HashSet::new();
     let mut hidden_ids: HashSet<ObjectId> = HashSet::new();
-    let mut names: HashMap<Vec<u8>, Object> = HashMap::new();
     for (id, obj) in &doc.objects {
         let Some(d) = obj.as_dict().ok().or_else(|| obj.as_stream().ok().map(|s| &s.dict)) else { continue };
-        if let Ok(oc) = d.get(b"OC") {
-            if oc_hidden(doc, oc, &hidden) {
-                hidden_ids.insert(*id);
-            }
-        }
-        let holders = [Some(d), d.get(b"Resources").ok().and_then(|r| deref(doc, r).as_dict().ok())];
-        for res in holders.into_iter().flatten() {
-            if let Ok(Ok(p)) = res.get(b"Properties").map(|o| deref(doc, o).as_dict()) {
-                for (k, v) in p.iter() {
-                    names.insert(k.clone(), v.clone());
-                }
-            }
+        if d.get(b"OC").is_ok_and(|oc| oc_hidden(doc, oc, &hidden)) {
+            hidden_ids.insert(*id);
         }
     }
-    for (k, v) in &names {
-        if oc_hidden(doc, v, &hidden) {
-            hidden_props.insert(k.clone());
-        }
-    }
-    for obj in doc.objects.values() {
-        let Some(d) = obj.as_dict().ok().or_else(|| obj.as_stream().ok().map(|s| &s.dict)) else { continue };
-        let holders = [Some(d), d.get(b"Resources").ok().and_then(|r| deref(doc, r).as_dict().ok())];
-        for res in holders.into_iter().flatten() {
-            if let Ok(Ok(x)) = res.get(b"XObject").map(|o| deref(doc, o).as_dict()) {
-                for (k, v) in x.iter() {
-                    if v.as_reference().is_ok_and(|r| hidden_ids.contains(&r)) {
-                        hidden_xobjects.insert(k.clone());
-                    }
-                }
-            }
-        }
-    }
+    // Resource names of marked-content properties and of XObjects that are hidden.
+    let hidden_props = crate::colour::names_with(doc, b"Properties", |v| oc_hidden(doc, v, &hidden).then_some(()));
+    let hidden_xobjects = crate::colour::names_with(doc, b"XObject", |v| v.as_reference().is_ok_and(|r| hidden_ids.contains(&r)).then_some(()));
     let removed = std::cell::Cell::new(0usize);
-    crate::colour::rewrite_streams(doc, |_, ops| {
+    crate::colour::rewrite_streams(doc, |owner, ops| {
         let mut out = Vec::with_capacity(ops.len());
         let mut skip_depth = 0usize; // > 0 while inside hidden marked content
         let mut changed = false;
@@ -174,7 +143,7 @@ pub fn flatten_layers(doc: &mut Document) -> Result<usize> {
                     let is_oc = op.operands.first().and_then(|o| o.as_name().ok()) == Some(b"OC".as_slice());
                     let hidden_here = is_oc
                         && match op.operands.get(1) {
-                            Some(Object::Name(n)) => hidden_props.contains(n),
+                            Some(Object::Name(n)) => hidden_props.get(owner, n).is_some(),
                             // ponytail: inline membership dictionaries are rare and kept.
                             _ => false,
                         };
@@ -186,7 +155,7 @@ pub fn flatten_layers(doc: &mut Document) -> Result<usize> {
                     }
                 }
                 "Do"
-                    if op.operands.first().and_then(|o| o.as_name().ok()).is_some_and(|n| hidden_xobjects.contains(n)) => {
+                    if op.operands.first().and_then(|o| o.as_name().ok()).is_some_and(|n| hidden_xobjects.get(owner, n).is_some()) => {
                         changed = true;
                         removed.set(removed.get() + 1);
                         continue;
@@ -257,7 +226,22 @@ mod tests {
         let with_b = ink(&doc);
         set_layer_visible(&mut doc, b, false).unwrap();
         assert!(ink(&doc) < with_b, "hiding a layer hides its content");
-        assert_eq!(flatten_layers(&mut doc).unwrap(), 1);
+        // Page 2 gives the names L1 and L2 to the other layer each, as Illustrator does (MC0, MC1).
+        crate::pages::insert_blank_page(&mut doc, 1, 300.0, 300.0).unwrap();
+        let pages = doc.get_pages();
+        let contents = doc.get_dictionary(pages[&1]).unwrap().get(b"Contents").unwrap().clone();
+        let mut res = doc.get_dictionary(pages[&1]).unwrap().get(b"Resources").unwrap().as_dict().unwrap().clone();
+        res.set("Properties", dictionary! { "L1" => b, "L2" => a });
+        let p = doc.get_dictionary_mut(pages[&2]).unwrap();
+        p.set("Contents", contents.as_reference().unwrap());
+        p.set("Resources", res);
+        // (Each page its own stream.)
+        let own = doc.get_object(contents.as_reference().unwrap()).unwrap().clone();
+        let own = doc.add_object(own);
+        doc.get_dictionary_mut(pages[&2]).unwrap().set("Contents", own);
+        assert_eq!(flatten_layers(&mut doc).unwrap(), 2);
+        let text = crate::text::page_text(&doc, 2);
+        assert!(!text.contains("Visible text") && text.contains("Hidden text"), "{text}");
         let text = crate::text::page_text(&doc, 1);
         assert!(text.contains("Visible text") && !text.contains("Hidden text"), "{text}");
         assert!(list_layers(&doc).is_empty());

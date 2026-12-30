@@ -1333,6 +1333,19 @@ pub fn glyphs_and_cropped(doc: &Document, page: u32) -> Result<(Vec<Glyph>, Vec<
 
 /// Marks the spaces between glyphs, and makes maths letters and accents plain.
 fn finish(glyphs: &mut Vec<Glyph>) {
+    // American Mineralogist and the GSA's journals set a space of no width after a joined "fi" or
+    // "fl": "fl ows".
+    let false_space: Vec<bool> = (0..glyphs.len())
+        .map(|i| {
+            let (Some(a), Some(b)) = (i.checked_sub(1).map(|i| &glyphs[i]), glyphs.get(i + 1)) else { return false };
+            let f = Frame::of(&[a]);
+            glyphs[i].text == " " && matches!(a.text.as_str(), "fi" | "fl" | "ffi" | "ffl") && b.text.starts_with(char::is_lowercase) && (f.key(a).1 - f.key(b).1).abs() < a.size * 0.3 && (f.span(b).0 - f.span(a).1).abs() < a.size * 0.05
+        })
+        .collect();
+    if false_space.contains(&true) {
+        let mut drop = false_space.iter();
+        glyphs.retain(|_| !drop.next().unwrap());
+    }
     let blank: Vec<bool> = glyphs.iter().map(|g| g.text.trim().is_empty()).collect();
     let strings = blank.iter().filter(|b| **b).count() * 50 < blank.len() && a_string_a_word(glyphs);
     // A space, or the end of a string that is a word, between a glyph and the next.
@@ -3150,6 +3163,11 @@ mod tests {
         assert_eq!(find_on_page(&page_glyphs(&d, 1).unwrap(), "significant").len(), 1);
         let d = page("BT /F1 10 Tf 100 700 Td (signi\\002cant) Tj ET", named(vec![2.into(), "uniFB01".into()]));
         assert_eq!(page_text(&d, 1).trim(), "significant");
+        // A space that takes no room after it is none ("signifi cant"); a real one stays.
+        for (back, read) in [(600, "significant"), (0, "signifi cant")] {
+            let d = page(&format!("BT /F1 10 Tf 100 700 Td [(signi\\002 ) {back} (cant)] TJ ET"), named(vec![2.into(), "fi".into()]));
+            assert_eq!(page_text(&d, 1).trim(), read);
+        }
         // Matplotlib numbers its glyphs; that is no text.
         let d = page("BT /F1 10 Tf 100 700 Td (10) Tj ET", named(vec![48.into(), "uni00000013".into(), "uni00000014".into()]));
         assert_eq!(page_text(&d, 1).trim(), "10");

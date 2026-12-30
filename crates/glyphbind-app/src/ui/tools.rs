@@ -57,7 +57,8 @@ pub fn show(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
         root.style_mut().interaction.resize_grab_radius_side = 14.0;
         egui::Panel::bottom("tool_sheet").resizable(true).default_size(h * 0.6).max_size((h - 120.0).max(160.0)).min_size(if squeezed && !typing { before.min((h - 120.0).max(160.0)) } else { 140.0 })
     } else {
-        egui::Panel::right("tool_panel").resizable(true).default_size(320.0).min_size(280.0).max_size(max_w)
+        // (Its own width for each tool: one that needs a wide panel left it wide for all others.)
+        egui::Panel::right(egui::Id::unique(("tool_panel", app.tool.label()))).resizable(true).default_size(320.0).min_size(280.0).max_size(max_w)
     };
     let click_tool = app.click_tool;
     let shown = panel.show(root, |ui| {
@@ -1823,19 +1824,19 @@ fn export(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     if primary(ui, app, "🖼 Export pages as PNG…").clicked() {
         export_png(ctx, app);
     }
-    ui.columns(3, |c| {
+    ui.columns(2, |c| {
         if wide(&mut c[0], "TIFF…").on_hover_text("All chosen pages in one multi-page TIFF").clicked() {
             export_raster(ctx, app, "tif");
         }
-        if wide(&mut c[0], "JPEG 2000…").on_hover_text("The current page as a JPEG 2000 image (.jp2)").clicked() {
+        if wide(&mut c[1], "JPEG 2000…").on_hover_text("The current page as a JPEG 2000 image (.jp2)").clicked() {
             app.export_scope = crate::state::Scope::Range;
             app.export_range = app.selected_page.to_string();
             export_raster(ctx, app, "jp2");
         }
-        if wide(&mut c[1], "PostScript…").on_hover_text("Chosen pages as images in a PostScript file").clicked() {
+        if wide(&mut c[0], "PostScript…").on_hover_text("Chosen pages as images in a PostScript file").clicked() {
             export_raster(ctx, app, "ps");
         }
-        if wide(&mut c[2], "EPS…").on_hover_text("The current page as an EPS image (for layout programs)").clicked() {
+        if wide(&mut c[1], "EPS…").on_hover_text("The current page as an EPS image (for layout programs)").clicked() {
             export_raster(ctx, app, "eps");
         }
     });

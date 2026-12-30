@@ -155,34 +155,11 @@ pub fn invert_colours(doc: &mut Document) -> Result<usize> {
 /// Removes every picture (image XObjects and inline images) from the pages. Returns how
 /// many drawings were removed.
 pub fn remove_all_images(doc: &mut Document) -> Result<usize> {
-    // Names under which image XObjects appear in any resource dictionary.
-    let mut names: HashSet<Vec<u8>> = HashSet::new();
-    let is_image = |doc: &Document, o: &Object| deref(doc, o).as_stream().is_ok_and(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image".as_slice()));
-    for o in doc.objects.values() {
-        let dict = match o {
-            Object::Dictionary(d) => d,
-            Object::Stream(s) => &s.dict,
-            _ => continue,
-        };
-        // A resource dictionary itself, or one held under /Resources.
-        let res = match dict.get(b"Resources").map(|r| deref(doc, r)) {
-            Ok(Object::Dictionary(r)) => r,
-            _ => dict,
-        };
-        let xo = match res.get(b"XObject").map(|x| deref(doc, x)) {
-            Ok(Object::Dictionary(x)) => x,
-            _ => continue,
-        };
-        for (k, v) in xo.iter() {
-            if is_image(doc, v) {
-                names.insert(k.clone());
-            }
-        }
-    }
+    let pictures = crate::colour::names_with(doc, b"XObject", |o| deref(doc, o).as_stream().is_ok_and(|s| s.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image".as_slice())).then_some(()));
     let removed = std::cell::Cell::new(0);
-    crate::colour::rewrite_streams(doc, |_, ops| {
+    crate::colour::rewrite_streams(doc, |owner, ops| {
         let before = ops.len();
-        let out: Vec<Operation> = ops.into_iter().filter(|op| !(op.operator == "BI" || (op.operator == "Do" && op.operands.first().and_then(|n| n.as_name().ok()).is_some_and(|n| names.contains(n))))).collect();
+        let out: Vec<Operation> = ops.into_iter().filter(|op| !(op.operator == "BI" || (op.operator == "Do" && op.operands.first().and_then(|n| n.as_name().ok()).is_some_and(|n| pictures.get(owner, n).is_some())))).collect();
         removed.set(removed.get() + before - out.len());
         let changed = out.len() != before;
         (out, changed)
@@ -404,12 +381,21 @@ pub fn suggested_name(doc: &Document) -> Option<String> {
         }
         lines.iter().filter(|l| size(l) >= max * 0.95).map(|l| crate::text::group_lines(l).into_iter().map(|t| t.text).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(" ")
     };
+    // "Shock melts in Martian meteorites: Implications" → "… meteorites - Implications"; "H5/6" → "H5-6".
+    let title = title.replace(": ", " - ").replace('/', "-");
     let clean: String = title.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { ' ' } else { c }).collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     // At most 120 characters, cut between words.
     let mut short = String::new();
     for w in clean.split(' ') {
         if short.chars().count() + w.chars().count() + 1 > 120 {
+            // Not ending in "implications for the".
+            while let Some((rest, last)) = short.rsplit_once(' ') {
+                if !matches!(last, "a" | "an" | "the" | "of" | "for" | "from" | "and" | "or" | "in" | "on" | "at" | "to" | "by" | "with" | "as" | "its" | "their" | "-") {
+                    break;
+                }
+                short = rest.to_string();
+            }
             break;
         }
         if !short.is_empty() {
@@ -418,7 +404,7 @@ pub fn suggested_name(doc: &Document) -> Option<String> {
         short.push_str(w);
     }
     let clean = if short.is_empty() { clean.chars().take(120).collect() } else { short };
-    let clean = clean.trim_end_matches(['.', ' ']).to_string();
+    let clean = clean.trim_end_matches(['.', ',', ' ']).to_string();
     // (Fonts that cannot be read give signs, not words.)
     let letters = clean.chars().filter(|c| c.is_alphanumeric()).count();
     (letters >= 3 && letters * 2 > clean.chars().filter(|c| !c.is_whitespace()).count()).then_some(clean)
@@ -462,6 +448,19 @@ mod tests {
         crate::media::add_image(&mut im, 1, (0.2, 0.2), (0.5, 0.5), &png).unwrap();
         assert_eq!(remove_all_images(&mut im).unwrap(), 1);
         assert!(crate::media::page_images(&im, 1).unwrap().is_empty());
+        // A drawing on page 2 that has the name of the picture on page 1 stays.
+        let mut im = text_doc(&["x"]);
+        crate::pages::insert_blank_page(&mut im, 1, 300.0, 300.0).unwrap();
+        let form = im.add_object(lopdf::Stream::new(lopdf::dictionary! { "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 9.into(), 9.into()], "Resources" => Dictionary::new() }, b"0 0 9 9 re f".to_vec()));
+        crate::media::add_image(&mut im, 1, (0.2, 0.2), (0.5, 0.5), &png).unwrap();
+        let name = String::from_utf8(crate::media::page_images(&im, 1).unwrap()[0].name.clone()).unwrap();
+        let draw = im.add_object(lopdf::Stream::new(Dictionary::new(), format!("/{name} Do").into_bytes()));
+        let p2 = im.get_pages()[&2];
+        let page = im.get_dictionary_mut(p2).unwrap();
+        page.set("Contents", draw);
+        page.set("Resources", lopdf::dictionary! { "XObject" => lopdf::dictionary! { name.as_str() => form } });
+        assert_eq!(remove_all_images(&mut im).unwrap(), 1);
+        assert!(String::from_utf8_lossy(&im.get_page_content(p2)).contains("Do"));
     }
 
     #[test]

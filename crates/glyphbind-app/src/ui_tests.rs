@@ -3103,3 +3103,73 @@ fn a_tool_leaves_room_for_the_page_on_a_tablet() {
     assert!(h.app.show_left);
     crate::ui::TOUCH_TEST.set(false);
 }
+
+/// A tablet turned and turned back, or a tool panel opened and closed, leaves the same line at the
+/// top of the view (it ended half a page further down each time).
+#[test]
+fn a_page_fitted_to_a_new_width_keeps_its_top_line() {
+    use crate::state::ViewMode;
+    // (The scrolling view has no single picture to wait for.)
+    let shown = |h: &mut Harness| if h.app.view_mode == ViewMode::Rendered { h.settle() } else { h.frames(3) };
+    let (wide, tall) = (Vec2::new(1280.0, 800.0), Vec2::new(800.0, 1280.0));
+    for mode in [ViewMode::Continuous, ViewMode::Rendered] {
+        let mut h = Harness::new();
+        h.screen = wide;
+        h.open_blank("turned.pdf", &[(595.0, 842.0); 4]);
+        h.app.view_mode = mode;
+        shown(&mut h);
+        let top = |h: &Harness| if mode == ViewMode::Continuous { h.app.cont_offset } else { h.app.view_scroll.0.y };
+        // (One page at a time, the upright screen shows the whole page: there is no line further down to keep.)
+        let places: &[f32] = if mode == ViewMode::Continuous { &[300.0, 0.0] } else { &[0.0] };
+        for &down in places {
+            h.app.scroll_by = if down > 0.0 { down } else { -5000.0 };
+            h.frames(40);
+            shown(&mut h);
+            let before = top(&h);
+            assert_eq!(before > 100.0, down > 0.0, "{before}");
+            for _ in 0..3 {
+                h.screen = tall;
+                h.frames(6);
+                shown(&mut h);
+                assert!(down > 0.0 || top(&h) < 20.0, "at the top of the page, turned: {}", top(&h));
+                h.screen = wide;
+                h.frames(6);
+                shown(&mut h);
+                h.app.tool = Tool::Measure;
+                h.frames(6);
+                shown(&mut h);
+                h.app.tool = Tool::View;
+                h.frames(6);
+                shown(&mut h);
+            }
+            assert!((top(&h) - before).abs() < 12.0, "{} pages at a time: {before} became {}", if mode == ViewMode::Continuous { "all" } else { "one" }, top(&h));
+        }
+    }
+}
+
+/// The tool panel is no wider than its tool needs: not on a tablet, where rows go on the next line,
+/// and not after a tool that needs a wide one.
+#[test]
+fn tool_panels_leave_room_for_the_page() {
+    let width = |h: &mut Harness, t: Tool| {
+        h.app.tool = t;
+        h.frames(12);
+        let right = Rect::from_min_max(Pos2::new(500.0, 60.0), h.screen.to_pos2());
+        h.screen.x - h.find_text(t.label(), Some(right)).unwrap().left()
+    };
+    crate::ui::TOUCH_TEST.set(true);
+    for t in [Tool::Comment, Tool::Forms, Tool::Export, Tool::Redact, Tool::Measure] {
+        let mut h = Harness::new();
+        h.screen = Vec2::new(1280.0, 800.0);
+        h.open_paper("tablet.pdf", &["One"]);
+        let w = width(&mut h, t);
+        assert!(w < 330.0, "{}: {w}", t.label());
+    }
+    crate::ui::TOUCH_TEST.set(false);
+    let mut h = Harness::new();
+    h.open_paper("wide.pdf", &["One"]);
+    let first = width(&mut h, Tool::Measure);
+    // Wide on a computer only: a phone or tablet always has the narrow one.
+    assert!(width(&mut h, Tool::Forms) > first + 50.0 || cfg!(mobile));
+    assert!((width(&mut h, Tool::Measure) - first).abs() < 2.0);
+}

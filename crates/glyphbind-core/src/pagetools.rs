@@ -43,15 +43,21 @@ pub fn remove_blank_pages(doc: &mut Document, max_ink: f64) -> Result<Vec<u32>> 
 }
 
 /// Degrees a page must turn clockwise for its own text to read upright. None for a scan (the
-/// text layer over one can be wrong), and where the text runs several ways.
+/// text layer over one can be wrong, and "Downloaded from …" up its margin is no text of the
+/// page), and where the text runs several ways.
 fn turn_of_text(doc: &Document, page: u32) -> Option<i64> {
     let glyphs = crate::text::page_glyphs(doc, page).ok()?;
     let mut ways = [0usize; 4];
+    let mut lines: [std::collections::BTreeSet<i64>; 4] = Default::default();
     for g in glyphs.iter().filter(|g| !g.invisible && g.text.chars().any(char::is_alphabetic)) {
-        ways[((g.dir.1.atan2(g.dir.0).to_degrees() / 90.0).round() as i64).rem_euclid(4) as usize] += 1;
+        let way = ((g.dir.1.atan2(g.dir.0).to_degrees() / 90.0).round() as i64).rem_euclid(4) as usize;
+        ways[way] += 1;
+        let (x, y) = g.center();
+        let across = if way.is_multiple_of(2) { y } else { x };
+        lines[way].insert((across / 3.0).round() as i64);
     }
     let most = (0..4).max_by_key(|i| ways[*i])?;
-    if ways[most] < 200 || ways[most] * 10 < ways.iter().sum::<usize>() * 8 {
+    if ways[most] < 200 || lines[most].len() < 5 || ways[most] * 10 < ways.iter().sum::<usize>() * 8 {
         return None;
     }
     Some((most as i64 * 90 - crate::inspect::page_rotation(doc, *doc.get_pages().get(&page)?)).rem_euclid(360))
@@ -283,5 +289,12 @@ mod tests {
             let r = auto_rotate(d).unwrap();
             assert_eq!(r, if turn == 0 { vec![] } else { vec![(1, 360 - turn)] });
         }
+        // The publisher's note up the margin of a scan.
+        let png = RenderSnapshot::from_document(&doc).unwrap().render_page(1, 200.0 / 72.0).unwrap().to_png().unwrap();
+        let mut scan = crate::media::images_to_pdf(&[png]).unwrap();
+        crate::pages::rotate_page(&mut scan, 1, 90).unwrap();
+        crate::stamp::add_text_at(&mut scan, 1, 0.01, 0.01, &"Downloaded from the publisher's library, see the terms of use. ".repeat(5), &crate::stamp::TextStyle { size: 3.0, ..Default::default() }).unwrap();
+        crate::pages::rotate_page(&mut scan, 1, 270).unwrap();
+        assert_eq!(auto_rotate(&mut scan).unwrap(), vec![]);
     }
 }

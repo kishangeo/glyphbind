@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.7.0",
+    "softwareVersion": "0.7.1",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.7.0</a>
+        <a href="#new">New in 0.7.1</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.7.0, 30 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.7.1, 30 December 2026. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -204,14 +204,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.7.0</h2>
-      <p class="section-lead reveal">Text, scale bars, grains and plots are read more accurately, and files open and export faster.</p>
+      <h2 class="reveal">New in 0.7.1</h2>
+      <p class="section-lead reveal">Words, tables and references are read more accurately, and files keep their look when they are converted or made smaller.</p>
       <ul class="news reveal">
-        <li><strong>Three-column pages</strong><span>Papers from Science, Geology and GSA Bulletin are read column by column in copying, Find and every export.</span></li>
-        <li><strong>Scale bars and grains</strong><span>More scale bars are found, and grains that touch are parted, so mean sizes are no longer too large.</span></li>
-        <li><strong>Fewer false alarms</strong><span>Check the manuscript reports about 0.5 points on a published paper instead of 10.</span></li>
-        <li><strong>Faster</strong><span>Files open sooner, and Find and the exports take about half the time or less on journal papers.</span></li>
-        <li><strong>Phones and tablets</strong><span>Saving to Drive runs beside the app and is tried again, and your page is kept when the system closes the app.</span></li>
+        <li><strong>Whole words</strong><span>"Significant" and "flows" in American Mineralogist and GSA papers were read in two pieces. They are now found, exported and redacted whole.</span></li>
+        <li><strong>Tables printed as pictures</strong><span>Export tables reads them too, with a note that the numbers should be checked.</span></li>
+        <li><strong>Reference lists as BibTeX</strong><span>Books, chapters, theses and abstracts get their own fields. Entries without any went from 16 % to 1.4 %.</span></li>
+        <li><strong>PDF/A</strong><span>Papers from Elsevier and other journals pass the app's check after converting.</span></li>
+        <li><strong>Micrographs keep their tones</strong><span>Making a file smaller no longer darkens pictures that have a colour profile.</span></li>
       </ul>
     </section>
 
@@ -539,7 +539,25 @@
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.7.0 <span class="tag">Latest</span></h3><time datetime="2026-12-30">30 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.7.0">Downloads for 0.7.0</a></header>
+        <header><h3>0.7.1 <span class="tag">Latest</span></h3><time datetime="2026-12-30">30 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.7.1">Downloads for 0.7.1</a></header>
+        <ul>
+          <li>Reference lists as BibTeX (Zotero, JabRef, LaTeX): books, chapters with their book, editors and publisher, conference abstracts, theses and articles in press now come with their own fields; before, they were a note without author and title. Lists with the year at the end ("in: Eds (Eds.), Book, Publisher, Town, 2006, pp. 19–52"; "in Origin of the Earth (eds …) 231–249") are read as well. Articles with numbers in their title ("the last 530,000 years"), with article numbers ("e1501725") or with "no. 1–2" are read too. Over 296 papers, entries without any field went from 16 % to 1.4 %. Pages printed as "22,199 – 22,207" no longer come out as page 22, and "McSween Jr., H.Y." keeps his initials. A journal's running header no longer ends up inside a reference. The printed text always stays with the entry.</li>
+          <li>Export tables: a table printed as a picture is read too, with **Read from the picture** (the command line does it by itself). The document stays as it is, and the table carries a note that its numbers should be checked.</li>
+          <li>Text recognition: lowered digits come out as "TiO2", not as "TiO_{2".</li>
+          <li>Check references: where the text says "Chen et al. 1996" and the list has 1996a and 1996b, it says so instead of calling both never cited.</li>
+          <li>Scale bars: a thin gray bar between two strokes in the data strip of a micrograph is found.</li>
+          <li>Tablets: every tool panel is as narrow as it can be (Comment, Fill &amp; Sign and Export took up to two fifths of the screen), and a wide one no longer leaves the next one wide, also on computers.</li>
+          <li>Turning a tablet, resizing the window or opening a panel keeps the line at the top of the page; before, the page moved half a screen each time.</li>
+          <li>Text of American Mineralogist and the GSA's journals: "flows", "significant" and "first" come out whole, not as "fl ows" and "signifi cant". They are now found by Find, read right in Word and the other exports, and blacked out by Redact; before, in some papers more than half of such words were missed there.</li>
+          <li>PDF/A: the files of many journals (Elsevier's among them) did not pass the check after converting, because of an empty form, an empty list of attachments, old LZW compression or a print profile. They do now. Only a file with a font that is missing from it and from your computer still fails, and the report names it.</li>
+          <li>Turn sideways pages: a scanned paper with "Downloaded from ..." printed up its margin was turned on its side. That line no longer counts.</li>
+          <li>Making a file smaller, and cleaning a scan: micrographs with a colour profile of their own came out darker. They keep the profile and look the same.</li>
+          <li>Remove pictures, and flatten layers: a drawing or a layer that had the same internal name as a picture or a hidden layer on another page was removed too.</li>
+          <li>File name from the title: ": " and "/" become a dash ("H5/6" was "H5 6"), a long title does not end in "for the", and the titles of manuscripts with line numbers, of scans, and with raised digits (226Ra) are read right.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.7.0</h3><time datetime="2026-12-30">30 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.7.0">Downloads for 0.7.0</a></header>
         <ul>
           <li>iPhone and iPad: a first test version (`Glyphbind-ios-unsigned.ipa`), with the pages, comments, measuring, editing, signing and text recognition of the Android app. Files open from and go back to Files and iCloud Drive; Share, Print, reading aloud and a hardware keyboard work the system's way. It is not in the App Store and not signed by Apple, so it must be signed with your own Apple account before an iPhone or iPad runs it. It has been tested in Apple's simulator, not yet on a real device.</li>
           <li>Opening: a file opens faster (its DOI and title are looked up when they are needed, not before the first page shows), and on Windows the window opens in the middle of its screen at once instead of jumping there.</li>

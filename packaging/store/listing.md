@@ -72,6 +72,12 @@ The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
 
+Version 0.7.1:
+- Words such as "significant" and "flows" in American Mineralogist and GSA papers are found, exported and redacted whole.
+- Tables printed as pictures can be read; reference lists export to BibTeX with their fields filled.
+- Papers of more journals pass the PDF/A check after converting.
+- Micrographs keep their tones when a file is made smaller.
+
 Version 0.7.0:
 - Pages of three columns are read column by column in copying, Find and every export.
 - More scale bars are found and measured right; touching grains are counted one by one.
@@ -82,11 +88,6 @@ Version 0.6.0:
 - Links in a PDF can be clicked, and bookmarks and search results open at their exact place.
 - Combining, inserting and deleting pages keeps links, bookmarks, form fields, layers and page numbers.
 - More figures, tables and references are found and exported correctly.
-
-Version 0.5.1:
-- More scale bars are found, and fewer other strokes are taken for one.
-- Figures of scanned papers are cut out of the page when exported.
-- References, broken DOIs and closely set tables are read better.
 
 ## Product features
 
