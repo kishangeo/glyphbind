@@ -3,7 +3,7 @@
 #   packaging/ios/screens.sh "iPhone 17" SCRIPT OUTDIR [PDF]
 # SCRIPT: the steps (see crates/glyphbind-app/src/demo.rs), with "shot NAME" for a picture.
 # Needs the app built with "--features demo" in dist/ios-sim. Fails when the app stops early or
-# when the on-screen keyboard does not come (step "keyboard", which waits up to 20 seconds).
+# when the on-screen keyboard does not come (step "keyboard", which waits up to 90 seconds).
 # Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -12,6 +12,9 @@ DEVICE=$1 SCRIPT=$(cd "$(dirname "$2")" && pwd)/$(basename "$2") OUT=$3 PDF=${4:
 PKG=in.kishantiwari.glyphbind
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 REC=$(mktemp -d)
+# One simulator at a time: with a second one running, the system took minutes to bring its
+# keyboard for the first time, or lost it again.
+xcrun simctl list devices booted | grep -vF "    $DEVICE (" | grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | while read -r other; do xcrun simctl shutdown "$other"; done
 xcrun simctl boot "$DEVICE" 2>/dev/null
 xcrun simctl bootstatus "$DEVICE" -b > /dev/null
 xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState charged --batteryLevel 100
@@ -24,7 +27,7 @@ touch "$REC/begin"
 APP=$(xcrun simctl launch --terminate-running-process --stdout="$OUT/$NAME.log" --stderr="$OUT/$NAME.err" "$DEVICE" $PKG ${PDF:+"$PDF"} | sed 's/.*: //')
 echo "$NAME: process $APP"
 WANT=$(grep -c '^shot ' "$SCRIPT") n=0
-for _ in $(seq 1 700); do
+for _ in $(seq 1 1200); do
   if [ -s "$REC/shot" ]; then
     sleep 1 # keyboards and sheets slide in
     xcrun simctl io "$DEVICE" screenshot "$OUT/$NAME-$(cat "$REC/shot").png" 2>/dev/null

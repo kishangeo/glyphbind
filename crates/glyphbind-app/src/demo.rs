@@ -14,7 +14,7 @@
 //! `shot NAME` (iPhone, iPad): waits until the test script (packaging/ios/screens.sh) has taken a
 //! picture of the whole screen, with the system's keyboard and pickers.
 //! `keyboard`: waits until the on-screen keyboard is there, and says how long it took. The test
-//! script fails when it has not come after 20 seconds.
+//! script fails when it has not come after 90 seconds.
 //! The mouse and keyboard of the computer are left out meanwhile.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
@@ -300,7 +300,7 @@ pub fn play(ctx: &egui::Context, raw: &mut egui::RawInput) {
         if keyboard_up(ctx) {
             eprintln!("demo: keyboard up after {:.1} s", t.as_secs_f32());
             f.keyboard = None;
-        } else if t.as_secs() >= 20 {
+        } else if t.as_secs() >= 90 {
             eprintln!("demo: no keyboard");
             f.keyboard = None;
         } else {
