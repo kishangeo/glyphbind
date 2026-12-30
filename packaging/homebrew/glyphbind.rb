@@ -2,8 +2,8 @@
 # Casks/glyphbind.rb): `brew install --cask kishangeo/tap/glyphbind`.
 # Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 cask "glyphbind" do
-  version "0.6.0"
-  sha256 "f9bc31327bef33acbbd0da907d21bba047c192b2a01c4b81409fa569fced40fc"
+  version "0.7.0"
+  sha256 "6915d4e415b78e517d6bb5f37fb032d9e6a6d53c2816190a7d1482c962e4c014"
 
   url "https://github.com/kishangeo/glyphbind/releases/download/v#{version}/Glyphbind-macos-universal.dmg"
   name "Glyphbind"
