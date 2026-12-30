@@ -1,17 +1,17 @@
 {
     "##": "Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>",
-    "version": "0.7.0",
+    "version": "0.7.1",
     "description": "Offline PDF editor and reader for research documents",
     "homepage": "https://glyphbind.vercel.app",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/kishangeo/glyphbind/releases/download/v0.7.0/Glyphbind-windows-x64.zip",
-            "hash": "8fc27f80f53bd725754c8e3a452c3580c71aaa9c75aa3afe8e6426cec6f30591"
+            "url": "https://github.com/kishangeo/glyphbind/releases/download/v0.7.1/Glyphbind-windows-x64.zip",
+            "hash": "8f8437085084dad6edf6e581d842dc2dfaefa53a75d1a669a6841b9d64cbe334"
         },
         "arm64": {
-            "url": "https://github.com/kishangeo/glyphbind/releases/download/v0.7.0/Glyphbind-windows-arm64.zip",
-            "hash": "c1d5f154f56876a3cecaf4c11235817be380c56b484ad20cdd2a23c73fa53114"
+            "url": "https://github.com/kishangeo/glyphbind/releases/download/v0.7.1/Glyphbind-windows-arm64.zip",
+            "hash": "3e6983a7b11b03279560bdb0a7957081e50f9672c77cab7823bdb6c8a7596237"
         }
     },
     "bin": "glyphbind.exe",
