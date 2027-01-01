@@ -1,0 +1,22 @@
+# Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+PackageIdentifier: KishanTiwari.Glyphbind
+PackageVersion: 0.8.0
+InstallerType: inno
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+UpgradeBehavior: install
+Commands:
+  - glyphbind
+FileExtensions:
+  - pdf
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/kishangeo/glyphbind/releases/download/v0.8.0/Glyphbind-windows-x64-setup.exe
+    InstallerSha256: EE440C0218C86118EBA7572182216DB00BE3A8C0003DC0EFF9B0F05A6166AF88
+  - Architecture: arm64
+    InstallerUrl: https://github.com/kishangeo/glyphbind/releases/download/v0.8.0/Glyphbind-windows-arm64-setup.exe
+    InstallerSha256: 87F0F09B3679BD45681E63AF23018B8B5B9CDCC0336234FF919BCB3AAECEA380
+ManifestType: installer
+ManifestVersion: 1.6.0
