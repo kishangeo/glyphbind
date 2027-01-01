@@ -87,12 +87,21 @@ pub fn bottom_bar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
     }
     let frame = egui::Frame::side_top_panel(&ctx.global_style()).inner_margin(egui::Margin::symmetric(0, 2));
     egui::Panel::bottom("phone_tabs").exact_size(if super::lying(ctx) { 46.0 } else { 56.0 }).frame(frame).show(root, |ui| {
-        let w = ui.available_width() / 5.0;
+        let w = ui.available_width() / 6.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let pages = super::sidebar::phone_pages(ctx);
             if tab(ui, app, w, "🗐", "Pages", pages).clicked() {
                 super::sidebar::set_phone_pages(ctx, !pages);
+            }
+            // What a phone is used for most is one tap away.
+            let marks = matches!(app.click_tool, ClickTool::Highlight | ClickTool::Underline | ClickTool::StrikeOut) && !pages;
+            if tab(ui, app, w, "🖊", "Highlight", marks).clicked() {
+                open(ctx, app, Tool::View);
+                if !marks {
+                    app.click_tool = ClickTool::Highlight;
+                    app.status_message = crate::ui::instruction(ClickTool::Highlight.prompt());
+                }
             }
             for tool in [Tool::Comment, Tool::Edit, Tool::Forms] {
                 let on = app.tool == tool && !pages;
@@ -104,20 +113,48 @@ pub fn bottom_bar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
             let resp = tab(ui, app, w, if others { app.tool.icon() } else { "☰" }, if others { app.tool.rail_label() } else { "Tools" }, others);
             egui::Popup::from_toggle_button_response(&resp).align(egui::RectAlign::TOP_START).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 ui.set_width(260.0);
-                egui::Grid::new("all_tools_grid").num_columns(2).spacing([6.0, 6.0]).show(ui, |ui| {
-                    for (i, tool) in Tool::ALL.into_iter().filter(|t| *t != Tool::View && t.here()).enumerate() {
-                        let b = egui::Button::new(format!("{}  {}", tool.icon(), tool.rail_label())).min_size(egui::vec2(124.0, 40.0)).selected(app.tool == tool);
-                        if ui.add(b).clicked() {
-                            open(ctx, app, tool);
-                            ui.close();
-                        }
-                        if i % 2 == 1 {
-                            ui.end_row();
-                        }
-                    }
-                });
+                // (Sideways a phone is lower than the list.)
+                let height = ctx.content_rect().height() - 90.0;
+                egui::ScrollArea::vertical().max_height(height).show(ui, |ui| tool_list(ui, ctx, app));
             });
         });
+    });
+}
+
+/// What is done at once, then the tools with a panel of their own.
+fn tool_list(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
+    let button = |text: String| egui::Button::new(text).min_size(egui::vec2(124.0, 40.0));
+    let reading = app.speech.is_some();
+    let now = [
+        ("📷", "Scan a page", "scan"),
+        ("🔡", "Select all text", "select_all_text"),
+        (if reading { "⏹" } else { "🔊" }, if reading { "Stop reading" } else { "Read aloud" }, "read_aloud"),
+        ("🔢", "Word count", "words"),
+        ("📤", "Share", "share"),
+    ];
+    egui::Grid::new("quick_grid").num_columns(2).spacing([6.0, 6.0]).show(ui, |ui| {
+        let here = |id: &str| (id != "scan" || super::CAN_SCAN) && (id != "share" || cfg!(target_os = "ios"));
+        for (i, (icon, label, id)) in now.into_iter().filter(|n| here(n.2)).enumerate() {
+            if ui.add(button(format!("{icon}  {label}"))).clicked() {
+                super::commands::run(ctx, app, id);
+                ui.close();
+            }
+            if i % 2 == 1 {
+                ui.end_row();
+            }
+        }
+    });
+    ui.separator();
+    egui::Grid::new("all_tools_grid").num_columns(2).spacing([6.0, 6.0]).show(ui, |ui| {
+        for (i, tool) in Tool::ALL.into_iter().filter(|t| *t != Tool::View && t.here()).enumerate() {
+            if ui.add(button(format!("{}  {}", tool.icon(), tool.rail_label())).selected(app.tool == tool)).clicked() {
+                open(ctx, app, tool);
+                ui.close();
+            }
+            if i % 2 == 1 {
+                ui.end_row();
+            }
+        }
     });
 }
 
@@ -128,7 +165,7 @@ fn open(ctx: &Context, app: &mut GlyphbindApp, tool: Tool) {
 }
 
 /// One tab of the bottom bar: an icon over a short label.
-fn tab(ui: &mut Ui, app: &GlyphbindApp, w: f32, icon: &str, label: &str, on: bool) -> egui::Response {
+pub fn tab(ui: &mut Ui, app: &GlyphbindApp, w: f32, icon: &str, label: &str, on: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, if super::lying(ui.ctx()) { 42.0 } else { 52.0 }), Sense::click());
     let accent = theme::accent(app.dark);
     let painter = ui.painter();

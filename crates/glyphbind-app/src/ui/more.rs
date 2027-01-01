@@ -411,7 +411,12 @@ pub fn file_menu(ui: &mut Ui, app: &mut GlyphbindApp) {
     if ui.button("🔧  Open and repair a damaged PDF…").clicked() {
         ui.close();
         pick(app, "Damaged PDF", &["pdf"], |app, input| match std::fs::read(&input).map_err(Into::into).and_then(|b| glyphbind_core::edittools::repair(&b)) {
-            Ok((d, repaired)) => new_tab(app, Ok(d), if repaired { "Repaired" } else { "It was readable" }),
+            Ok((d, false)) => new_tab(app, Ok(d), "It was readable"),
+            Ok((d, true)) => {
+                let note = format!("⚠ {} {}.", crate::actions::display_name(&input), glyphbind_core::edittools::repair_note(&d));
+                new_tab(app, Ok(d), "Repaired");
+                app.status_message = note;
+            }
             Err(e) => app.status_message = format!("⚠ {e}"),
         });
     }

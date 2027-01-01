@@ -58,6 +58,7 @@ pub(crate) fn set_numbers(doc: &mut Document, labels: &[LabelRange]) -> Result<(
 pub(crate) fn drop_pages(doc: &mut Document, gone: &[u32]) -> Result<()> {
     let labels = numbers(doc);
     let widgets: HashSet<ObjectId> = doc.get_pages().into_iter().filter(|(n, _)| gone.contains(n)).flat_map(|(_, id)| crate::annotations::page_annots(doc, id)).filter_map(|a| a.as_reference().ok()).collect();
+    drop_tags(doc, gone);
     doc.delete_pages(gone);
     crate::outline::drop_dead_bookmarks(doc)?;
     if let Some(l) = labels {
@@ -178,8 +179,83 @@ fn tag_root(doc: &Document) -> Option<(ObjectId, Dictionary)> {
     Some((id, doc.get_dictionary(id).ok()?.clone()))
 }
 
+/// Before pages go: the tags of what is on them go too, or every page taken out of a paper would
+/// still hold the headings, alternative texts and links of all the others.
+fn drop_tags(doc: &mut Document, gone: &[u32]) {
+    let Some((id, mut root)) = tag_root(doc) else { return };
+    struct Tree<'a> {
+        doc: &'a Document,
+        gone: HashSet<ObjectId>,
+        /// The tags seen, and those of them that stay (with what is left below them).
+        seen: HashSet<ObjectId>,
+        stay: std::collections::HashMap<ObjectId, Object>,
+    }
+    impl Tree<'_> {
+        /// What is left of a tag, a piece of text or a list of them. `page`: the one its parent is on.
+        fn left(&mut self, o: &Object, page: Option<ObjectId>, depth: usize) -> Option<Object> {
+            let here = |page: Option<ObjectId>, gone: &HashSet<ObjectId>| page.is_some_and(|p| !gone.contains(&p));
+            if let Ok(id) = o.as_reference() {
+                if self.seen.insert(id) {
+                    let inner = self.left(self.doc.get_object(id).ok()?, page, depth + 1)?;
+                    self.stay.insert(id, inner);
+                }
+                return self.stay.contains_key(&id).then(|| o.clone());
+            }
+            match o {
+                Object::Integer(_) => here(page, &self.gone).then(|| o.clone()),
+                Object::Array(a) => {
+                    let a: Vec<Object> = a.iter().filter_map(|k| self.left(k, page, depth + 1)).collect();
+                    (!a.is_empty()).then_some(Object::Array(a))
+                }
+                Object::Dictionary(d) => {
+                    // (The page of a link that names none is the one the link says it is on.)
+                    let of = |d: &Dictionary, k: &[u8]| d.get(k).and_then(Object::as_reference).ok();
+                    let link = || d.get(b"Obj").ok().and_then(|a| of(deref(self.doc, a).as_dict().ok()?, b"P"));
+                    let page = of(d, b"Pg").or_else(link).or(page);
+                    match d.get(b"K") {
+                        // (Deeper than any real one: left as it is.)
+                        Ok(k) if depth < 300 => {
+                            let k = self.left(k, page, depth + 1)?;
+                            let mut d = d.clone();
+                            d.set("K", k);
+                            Some(Object::Dictionary(d))
+                        }
+                        _ => here(page, &self.gone).then(|| o.clone()),
+                    }
+                }
+                _ => None,
+            }
+        }
+    }
+    let gone: HashSet<ObjectId> = doc.get_pages().into_iter().filter(|(n, _)| gone.contains(n)).map(|(_, id)| id).collect();
+    let numbers: HashSet<i64> = gone.iter().filter_map(|p| doc.get_dictionary(*p).ok()?.get(b"StructParents").ok()?.as_i64().ok()).collect();
+    let mut tree = Tree { doc, gone, seen: HashSet::new(), stay: Default::default() };
+    let kids = root.get(b"K").ok().cloned().and_then(|k| tree.left(&k, None, 0)).unwrap_or_else(|| Object::Array(vec![]));
+    let stay = tree.stay;
+    // Which tags belong to a page or link, and the tags by their names, without those that went.
+    let known = |o: &Object| o.as_reference().map_or(true, |r| stay.contains_key(&r));
+    for (key, leaf) in [("ParentTree", "Nums"), ("IDTree", "Names")] {
+        let Ok(list) = root.get(key.as_bytes()) else { continue };
+        let left: Vec<Object> = entries(doc, Some(list), leaf.as_bytes()).into_iter().filter(|(k, _)| !k.as_i64().is_ok_and(|k| numbers.contains(&k))).filter(|(_, o)| match (o, deref(doc, o)) {
+            (_, Object::Array(a)) => a.iter().any(|t| t.as_reference().is_ok_and(|r| stay.contains_key(&r))),
+            (o, _) => known(o),
+        }).flat_map(|(k, o)| [k, o]).collect();
+        root.set(key, dictionary! { leaf => left });
+    }
+    root.set("K", kids);
+    doc.objects.extend(stay);
+    doc.objects.insert(id, Object::Dictionary(root));
+}
+
 /// The entries of a number tree.
 fn numbered(doc: &Document, tree: Option<&Object>) -> Vec<(i64, Object)> {
+    let mut out: Vec<(i64, Object)> = entries(doc, tree, b"Nums").into_iter().filter_map(|(n, o)| Some((n.as_i64().ok()?, o))).collect();
+    out.sort_by_key(|e| e.0);
+    out
+}
+
+/// The entries of a number tree (`leaf` "Nums") or name tree ("Names"), in their order.
+fn entries(doc: &Document, tree: Option<&Object>, leaf: &[u8]) -> Vec<(Object, Object)> {
     let mut out = Vec::new();
     let mut stack: Vec<&Object> = tree.into_iter().collect();
     let mut seen = HashSet::new();
@@ -189,10 +265,9 @@ fn numbered(doc: &Document, tree: Option<&Object>) -> Vec<(i64, Object)> {
         }
         let Ok(d) = deref(doc, node).as_dict() else { continue };
         let list = |k: &[u8]| d.get(k).ok().and_then(|o| deref(doc, o).as_array().ok());
-        out.extend(list(b"Nums").into_iter().flat_map(|a| a.chunks_exact(2)).filter_map(|p| Some((p[0].as_i64().ok()?, p[1].clone()))));
-        stack.extend(list(b"Kids").into_iter().flatten());
+        out.extend(list(leaf).into_iter().flat_map(|a| a.chunks_exact(2)).map(|p| (deref(doc, &p[0]).clone(), p[1].clone())));
+        stack.extend(list(b"Kids").into_iter().flatten().rev());
     }
-    out.sort_by_key(|e| e.0);
     out
 }
 
@@ -464,6 +539,39 @@ mod tests {
             // The page finds its own tags by its number.
             let n = d.get_dictionary(bag.tags.as_ref().unwrap().1[0].1.as_array().unwrap()[0].as_reference().unwrap()).unwrap().get(b"Pg").unwrap().as_reference().unwrap();
             assert_eq!(d.get_dictionary(n).unwrap().get(b"StructParents").unwrap().as_i64().unwrap(), tree.last().unwrap().0);
+        }
+    }
+
+    #[test]
+    fn a_page_takes_only_its_own_tags_along() {
+        // Three pages with a paragraph each, one that runs over pages 1 and 2, and a link on page 3.
+        let mut d = blank_document(200.0, 300.0);
+        insert_blank_page(&mut d, 1, 200.0, 300.0).unwrap();
+        insert_blank_page(&mut d, 2, 200.0, 300.0).unwrap();
+        let pages: Vec<ObjectId> = d.get_pages().into_values().collect();
+        let root = d.new_object_id();
+        let body = d.new_object_id();
+        let mut kids: Vec<Object> = Vec::new();
+        for (i, p) in pages.iter().enumerate() {
+            kids.push(d.add_object(dictionary! { "Type" => "StructElem", "S" => "P", "P" => body, "Pg" => *p, "K" => 0, "Alt" => Object::string_literal(format!("text {}", i + 1)) }).into());
+            d.get_dictionary_mut(*p).unwrap().set("StructParents", i as i64);
+        }
+        let over = d.add_object(dictionary! { "Type" => "StructElem", "S" => "P", "P" => body, "Pg" => pages[0], "K" => vec![1.into(), dictionary! { "Type" => "MCR", "Pg" => pages[1], "MCID" => 1 }.into()] });
+        let note = d.add_object(dictionary! { "Type" => "Annot", "Subtype" => "Link", "P" => pages[2], "StructParent" => 3 });
+        let link = d.add_object(dictionary! { "Type" => "StructElem", "S" => "Link", "P" => body, "K" => dictionary! { "Type" => "OBJR", "Obj" => note } });
+        let nums: Vec<Object> = vec![0.into(), vec![kids[0].clone(), over.into()].into(), 1.into(), vec![kids[1].clone(), over.into()].into(), 2.into(), vec![kids[2].clone()].into(), 3.into(), link.into()];
+        kids.extend([over.into(), link.into()]);
+        d.objects.insert(body, dictionary! { "Type" => "StructElem", "S" => "Document", "P" => root, "K" => kids }.into());
+        d.objects.insert(root, dictionary! { "Type" => "StructTreeRoot", "K" => body, "ParentTree" => dictionary! { "Nums" => nums } }.into());
+        d.catalog_mut().unwrap().set("StructTreeRoot", root);
+        for (page, tags, numbers) in [(1, vec!["text 1", ""], vec![0]), (2, vec!["text 2", ""], vec![1]), (3, vec!["text 3", ""], vec![2, 3])] {
+            let one = extract_pages(&d, &[page]).unwrap();
+            let (_, root) = tag_root(&one).unwrap();
+            let body = deref(&one, root.get(b"K").unwrap()).as_dict().unwrap();
+            let left: Vec<String> = body.get(b"K").unwrap().as_array().unwrap().iter().map(|k| deref(&one, k).as_dict().unwrap().get(b"Alt").map_or(String::new(), |a| decode_text_string(a.as_str().unwrap()))).collect();
+            assert_eq!(left, tags);
+            assert_eq!(numbered(&one, root.get(b"ParentTree").ok()).iter().map(|n| n.0).collect::<Vec<_>>(), numbers);
+            assert_eq!(one.objects.values().filter(|o| o.as_dict().is_ok_and(|d| d.get(b"Type").and_then(Object::as_name).is_ok_and(|t| t == b"StructElem"))).count(), 3);
         }
     }
 

@@ -102,11 +102,75 @@ fn xml(s: &str) -> String {
 const EQUATION: &str = "Equation";
 
 /// What a page of a Word document is made of.
-enum Block {
-    Text(String, Para),
+pub(crate) enum Block {
+    Text(Prose, Para),
     Table(Box<Table>),
-    /// The number of the figure, from [`crate::figures::find_figures`].
+    /// The number of the figure, in [`Flow::figures`].
     Picture(usize),
+    /// Here this page begins.
+    Page(u32),
+}
+
+/// Text with its raised and lowered parts; to all rules it is the plain text.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Prose {
+    text: String,
+    marks: crate::text::Scripts,
+}
+
+impl std::ops::Deref for Prose {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl From<&str> for Prose {
+    fn from(text: &str) -> Self {
+        Self { text: text.into(), marks: vec![] }
+    }
+}
+
+impl Prose {
+    /// Adds the next line, as [`crate::text::join_line`] does.
+    fn join(&mut self, next: &Prose) {
+        crate::text::join_line(&mut self.text, &next.text);
+        let at = self.text.len() - next.text.len();
+        self.marks.iter_mut().for_each(|m| m.1 = m.1.min(at)); // (of a hyphen that was left out)
+        self.marks.retain(|m| m.0 < m.1);
+        self.marks.extend(next.marks.iter().map(|m| (m.0 + at, m.1 + at, m.2)));
+    }
+
+    /// Its parts, each on the line (0), raised (1) or lowered (-1). "10⁻³" becomes "10" and "-3" raised.
+    pub(crate) fn runs(&self) -> Vec<(String, i8)> {
+        let mut out: Vec<(String, i8)> = Vec::new();
+        for (i, c) in self.text.char_indices() {
+            let (c, kind) = match "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺".chars().position(|r| r == c) {
+                Some(n) => ("0123456789−+".chars().nth(n).unwrap_or(c), 1),
+                None => (c, self.marks.iter().find(|m| m.0 <= i && i < m.1).map_or(0, |m| m.2)),
+            };
+            match out.last_mut() {
+                Some(r) if r.1 == kind => r.0.push(c),
+                _ => out.push((c.to_string(), kind)),
+            }
+        }
+        out
+    }
+}
+
+/// A document as Word, web page, RTF and e-book export read it.
+pub(crate) struct Flow {
+    pub blocks: Vec<Block>,
+    pub figures: Vec<crate::figures::Figure>,
+    /// The pictures of the figures: "png" or "jpeg", and the file.
+    pub drawn: Vec<Option<(&'static str, Vec<u8>)>>,
+}
+
+/// Where the dots begin in a line of a contents list, "2. History . . . . . 128".
+fn leader(line: &str) -> Option<usize> {
+    let name = line.trim_end().trim_end_matches(|c: char| c.is_ascii_digit());
+    let start = name.trim_end_matches(['.', ' ']).len();
+    (name.len() < line.trim_end().len() && name[start..].matches('.').count() > 5).then_some(start)
 }
 
 /// The heads of a paper's sections, which many journals print no larger than the text.
@@ -115,22 +179,63 @@ fn is_section(line: &str) -> bool {
         "abstract", "introduction", "methods", "method", "materials and methods", "methods and materials", "experimental methods", "experimental procedure", "analytical methods",
         "samples and methods", "results", "discussion", "results and discussion", "conclusion", "conclusions", "acknowledgements", "acknowledgments", "references",
     ];
-    let name = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c.is_whitespace()).trim_end_matches(['.', ':', ' ']).to_lowercase();
     // ("discussion." ends a sentence.)
-    NAMES.contains(&name.as_str()) && !(line.starts_with(char::is_lowercase) && line.trim_end().ends_with('.'))
+    if line.starts_with(char::is_lowercase) && line.trim_end().ends_with('.') || line.chars().count() > 60 {
+        return false;
+    }
+    // Also behind "IV." or "A."
+    let name = line.trim().split_once(". ").filter(|(n, _)| roman(n).is_some() || matches!(n.as_bytes(), [b'A'..=b'H'])).map_or(line, |n| n.1);
+    let name = name.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c.is_whitespace()).trim_end_matches(['.', ':', '：', ' ']).to_lowercase();
+    if NAMES.contains(&name.as_str()) {
+        return true;
+    }
+    let joined: String = name.chars().filter(|c| !c.is_whitespace() && *c != '\u{200c}').collect();
+    !joined.is_empty() && (INTRODUCTIONS.split(' ').chain(SECTIONS.split(' ')).any(|n| n == joined) || name != "reference" && crate::citations::is_foreign_heading(&name))
 }
 
-/// The number before a head: "2.1" of "2.1. Samples". The rest must read as a head.
+/// "Introduction" in the languages papers are written in, without spaces.
+const INTRODUCTIONS: &str = "introduction introducción introduccion introdução introduzione einleitung einführung pendahuluan введение вступ увод wstęp wprowadzenie giriş introducere úvod uvod bevezetés \
+    įvadas ievads inledning innledning indledning johdanto inleiding εισαγωγή 引言 绪论 前言 はじめに 緒言 序論 서론 مقدمه المقدمة مقدمة";
+
+/// The other sections of a paper.
+const SECTIONS: &str = "resumen metodología metodologia métodos método materialesymétodos materialymétodos materialymétodo marcoteórico resultados resultadosydiscusión discusión conclusiones conclusión agradecimientos \
+    resumo materialemétodos materiaisemétodos resultadosediscussão discussão conclusão conclusões consideraçõesfinais agradecimentos referencialteórico \
+    résumé méthodes méthodologie matérieletméthodes matérielsetméthodes résultats résultatsetdiscussion remerciements \
+    zusammenfassung methoden methodik materialundmethoden ergebnisse ergebnisseunddiskussion diskussion fazit schlussfolgerung schlussfolgerungen danksagung \
+    riassunto sommario metodi materialiemetodi risultati risultatiediscussione discussione conclusioni ringraziamenti \
+    аннотация методы методика материалыиметоды материалиметоды материалыиметодыисследования методыисследования результаты результатыиобсуждение результатыиихобсуждение результатыисследования обсуждение обсуждениерезультатов выводы заключение благодарности \
+    анотація методи матеріалиіметоди матеріалитаметоди результати результатитаобговорення обговорення висновки висновок подяки закључак \
+    streszczenie metody metodyka materiałimetody materiałyimetody wyniki wynikiidyskusja dyskusja wnioski podsumowanie zakończenie podziękowania \
+    abstrak tinjauanpustaka kajianpustaka landasanteori metode metodepenelitian metodologipenelitian bahandanmetode hasil hasildanpembahasan hasilpenelitian pembahasan kesimpulan simpulan kesimpulandansaran penutup ucapanterimakasih \
+    özet öz yöntem gereçveyöntem materyalvemetot materyalveyöntem bulgular bulgularvetartışma tartışma tartışmavesonuç sonuç sonuçlar sonuçveöneriler teşekkür \
+    rezumat materialşimetodă materialșimetodă rezultate rezultateșidiscuții discuţii discuții concluzii \
+    abstrakt metodika výsledky výsledkyadiskuse diskuse závěr závěry záver poděkování sažetak materijalimetode rezultati rezultatiirasprava rasprava diskusija zaključak povzetek sklep \
+    összefoglalás anyagésmódszer eredmények megbeszélés következtetések santrauka rezultatai išvados secinājumi \
+    sammanfattning metod resultat slutsats slutsatser konklusjon sammendrag tiivistelmä tulokset johtopäätökset samenvatting methode resultaten discussie conclusie conclusies \
+    περίληψη μέθοδοι αποτελέσματα συζήτηση συμπεράσματα 摘要 材料与方法 方法 结果 结果与讨论 结果与分析 讨论 结论 结语 致谢 要旨 結果 考察 結論 おわりに まとめ 謝辞 요약 초록 이론적배경 연구방법 결과 연구결과 논의 고찰 결론 결론및제언 \
+    چکیده موادوروشها روشها نتایج نتایجوبحث بحث نتیجهگیری ملخص المنهجية النتائج المناقشة الخاتمة الاستنتاجات";
+
+/// 4 for "IV", up to 15.
+fn roman(n: &str) -> Option<u32> {
+    ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV"].iter().position(|r| *r == n).map(|i| i as u32 + 1)
+}
+
+/// The number before a head: "2.1" of "2.1. Samples", 2 of "II. DESIGN". The rest must read as a head.
 fn head_number(line: &str) -> Option<Vec<u32>> {
     let (number, name) = line.trim().split_once(char::is_whitespace)?;
-    let number: Vec<u32> = number.trim_end_matches('.').split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?;
     let name = name.trim();
+    // (Not the author "V. Petrov, M.")
+    let latin = number.strip_suffix('.').and_then(roman).filter(|_| !name.contains(['.', ',']));
+    let number: Vec<u32> = match latin {
+        Some(n) => vec![n],
+        None => number.trim_end_matches('.').split('.').map(|n| n.parse().ok()).collect::<Option<_>>()?,
+    };
     let words = name.split_whitespace().count();
     let reads = name.starts_with(char::is_uppercase) && words <= 14 && !name.ends_with(['.', ',', ';', ':']) && !name.contains(['=', ';']) && name.chars().filter(|c| c.is_alphabetic()).count() * 2 > name.len();
     reads.then_some(number)
 }
 
-/// The numbered heads of a paper that begins with "1 Introduction", as (page, line): the longest
+/// The numbered heads of a paper that begins with "1 Introduction" or "I. PENDAHULUAN", as (page, line): the longest
 /// run of numbers that follow from each other, which tells them from lists and quantities.
 fn numbered_heads(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashSet<(u32, String)> {
     // 2.1 → 2.1.1, 2.2 or 3.
@@ -141,7 +246,9 @@ fn numbered_heads(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashSet<(
     let dotted = |l: &str| l.split_whitespace().next().is_some_and(|n| n.ends_with('.'));
     let lines: Vec<(u32, &TextLine)> = pages.iter().flat_map(|(p, lines)| lines.iter().map(move |l| (*p, l))).collect();
     let text = |i: usize| lines[i].1.text.as_str();
-    let Some(first) = (0..lines.len()).find(|i| head_number(text(*i)) == Some(vec![1]) && text(*i).to_lowercase().ends_with("introduction")) else { return Default::default() };
+    let latin = |i: usize| text(i).starts_with(['I', 'V', 'X']);
+    let opens = |t: &str| t.to_lowercase().split_whitespace().last().is_some_and(|w| INTRODUCTIONS.split(' ').any(|n| n == w));
+    let Some(first) = (0..lines.len()).find(|i| head_number(text(*i)) == Some(vec![1]) && opens(text(*i))) else { return Default::default() };
     // The first line of a paragraph: as wide as the next one, which goes on in
     // mid-sentence, as does the text below that.
     let opens_text = |i: usize| {
@@ -153,7 +260,7 @@ fn numbered_heads(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashSet<(
     // Each head with the length of the best run up to it, and the one before it in that run.
     let mut heads = vec![(first, vec![1], 1, 0)];
     for l in first + 1..lines.len() {
-        let Some(n) = head_number(text(l)).filter(|n| n.len() > 1 || dotted(text(l)) == dotted(text(first))) else { continue };
+        let Some(n) = head_number(text(l)).filter(|n| n.len() > 1 || dotted(text(l)) == dotted(text(first)) && latin(l) == latin(first)) else { continue };
         if let Some((before, len)) = heads.iter().enumerate().filter(|(_, h)| follows(&h.1, &n)).map(|(i, h)| (i, h.2)).max_by_key(|b| b.1) {
             heads.push((l, n, len + 1, before));
         }
@@ -176,7 +283,8 @@ fn numbered_heads(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashSet<(
 
 /// Heads without a number, printed no larger than the text but in a font of their own (bold or
 /// italic): a short line in that font alone, set apart from the text above, with a paragraph in
-/// the font of the text below it. `fonts` has the font of each line, None where it changes.
+/// the font of the text below it. `fonts` has the font of each line, None where it changes. Lines
+/// all in capitals count as a font of their own.
 fn font_heads(pages: &[(u32, Vec<TextLine>)], fonts: &[Vec<Option<lopdf::ObjectId>>], body: f64) -> std::collections::HashSet<(u32, String)> {
     let mut count: std::collections::HashMap<lopdf::ObjectId, usize> = Default::default();
     for (l, font) in pages.iter().zip(fonts).flat_map(|((_, lines), fonts)| lines.iter().zip(fonts)) {
@@ -185,11 +293,12 @@ fn font_heads(pages: &[(u32, Vec<TextLine>)], fonts: &[Vec<Option<lopdf::ObjectI
         }
     }
     let Some(text_font) = count.iter().max_by_key(|c| (c.1, c.0)).map(|c| *c.0) else { return Default::default() };
+    let capitals = |t: &str| t.chars().filter(|c| c.is_uppercase()).count() >= 6 && !t.chars().any(char::is_lowercase);
     let mut found: Vec<(lopdf::ObjectId, u32, String)> = Vec::new();
     for ((page, lines), fonts) in pages.iter().zip(fonts) {
         for (i, l) in lines.iter().enumerate() {
-            let Some(font) = fonts[i].filter(|f| *f != text_font) else { continue };
             let t = l.text.trim();
+            let Some(font) = fonts[i].filter(|f| *f != text_font || capitals(t)) else { continue };
             let letters = t.chars().filter(|c| c.is_alphabetic()).count();
             let looks = (4..=90).contains(&t.chars().count()) && letters * 10 > t.chars().filter(|c| !c.is_whitespace()).count() * 8 && t.starts_with(char::is_uppercase) && !t.ends_with(['.', ',', ';', ':', '-']);
             if !looks || is_note(t) || l.size < body * 0.85 || l.size > body * 1.25 {
@@ -198,7 +307,7 @@ fn font_heads(pages: &[(u32, Vec<TextLine>)], fonts: &[Vec<Option<lopdf::ObjectI
             // The paragraph below, maybe after a second line of the head.
             let same_column = |a: &TextLine, b: &TextLine| b.bbox[0] < a.bbox[2] && a.bbox[0] < b.bbox[2] && a.bbox[1] > b.bbox[3] - a.size * 0.4 && a.bbox[1] - b.bbox[3] < body * 2.5;
             let mut last = i;
-            if lines.get(i + 1).is_some_and(|n| fonts[i + 1] == Some(font) && same_column(l, n) && n.text.chars().count() < 70) {
+            if lines.get(i + 1).is_some_and(|n| fonts[i + 1] == Some(font) && (font != text_font || capitals(&n.text)) && same_column(l, n) && n.text.chars().count() < 70) {
                 last += 1;
             }
             let Some(next) = lines.get(last + 1).filter(|n| same_column(&lines[last], n)) else { continue };
@@ -282,13 +391,24 @@ fn is_sentence(line: &str) -> bool {
 
 /// Whether a paragraph cut off at the foot of a column or a page goes on in `next`.
 fn goes_on(text: &str, next: &str) -> bool {
-    text.chars().count() >= 60 && !text.ends_with(['.', '?', '!', ':', ';']) && next.starts_with(char::is_lowercase) && !is_note(text)
+    const OPEN: &[&str] = &[
+        "a", "an", "the", "of", "in", "on", "at", "by", "to", "for", "from", "with", "and", "or", "as", "is", "are", "was", "were", "be", "been", "that", "which", "than", "between", "into", "both", "these", "this", "their", "its",
+        "during", "within", "after", "using", "because", "see",
+    ];
+    // What stands inside a sentence: "(Chen et al., 1998)", "217 grains", "M-shaped", "EPMA", "Fe3+", "Ohashi and Sekita",
+    // not "The sample", "(A) A map", "2 Now at Kyoto" or "1. M. E. Lipschutz".
+    static INSIDE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"^(?:\([^()]{2}|\d[\d.,–-]*(?:[^\s\d.,–A-Z-]| [^A-Z\s])|[A-Z][\w+]*[-–—+\dA-Z]|[A-Z][\w'’]+(?:,| (?:et al|(?:and|&) [A-Z]|\(?\d{4})))").unwrap());
+    let long = text.chars().count();
+    // ("... to weld the foil onto an" "M-shaped copper grid", "... based on experimental data" "(Chen et al., 1998)".)
+    let open = || long >= 120 && INSIDE.is_match(next) && !is_note(next) && (next.starts_with('(') || (text.ends_with(',') || text.split_whitespace().last().is_some_and(|w| OPEN.contains(&w))));
+    long >= 60 && !text.ends_with(['.', '?', '!', ':', ';']) && !is_note(text) && (next.starts_with(char::is_lowercase) || open())
 }
 
 /// Captions, and the notes at the foot of a page (its last word is often an address).
 fn is_note(text: &str) -> bool {
     let last = text.split_whitespace().last().unwrap_or_default();
-    let address = ["http", "www.", ".com", "doi", "@"].iter().any(|w| last.contains(w)) || last.contains('/') && last.chars().filter(char::is_ascii_digit).count() >= 8;
+    let address = ["http", "www.", ".com", ".edu", ".org", ".gov", "doi", "@"].iter().any(|w| last.contains(w)) || last.contains('/') && last.chars().filter(char::is_ascii_digit).count() >= 8;
     address
         || text.contains('©') && text.chars().count() < 300
         || crate::figures::caption_label(text).is_some() || text.starts_with(['*', '†', '‡', '⁎', '∗']) || ["table ", "e-mail", "corresponding"].iter().any(|w| text.to_lowercase().starts_with(w))
@@ -311,10 +431,10 @@ fn page_numbers(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashSet<(u3
 }
 
 /// Large print that stands at the same place on three pages or more, as (page, line): a stamp
-/// such as "Accepted manuscript", not a head.
+/// such as "Accepted manuscript", not a head. So is what stands sideways there: "Downloaded from".
 fn stamps(pages: &[(u32, Vec<TextLine>)], body: f64) -> std::collections::HashSet<(u32, String)> {
     let mut found: std::collections::HashMap<(&str, i64, i64), std::collections::HashSet<(u32, String)>> = Default::default();
-    for (page, l) in pages.iter().flat_map(|(p, lines)| lines.iter().map(move |l| (*p, l))).filter(|(_, l)| l.size > body * 1.25) {
+    for (page, l) in pages.iter().flat_map(|(p, lines)| lines.iter().map(move |l| (*p, l))).filter(|(_, l)| l.size > body * 1.25 || l.bbox[3] - l.bbox[1] > 5.0 * l.size.max(8.0)) {
         found.entry((&l.text, (l.bbox[0] / 3.0).round() as i64, (l.bbox[1] / 3.0).round() as i64)).or_default().insert((page, l.text.clone()));
     }
     found.into_values().filter(|places| places.len() >= 3).flatten().collect()
@@ -331,13 +451,13 @@ fn blocks(glyphs: &[Glyph], body: f64, head: Option<f64>, keep: impl Fn(&TextLin
     };
     let used: std::collections::HashSet<usize> = tables.iter().flat_map(|t| t.members.iter().copied()).collect();
     let rest: Vec<Glyph> = glyphs.iter().enumerate().filter(|(i, _)| !used.contains(i)).map(|(_, g)| g.clone()).collect();
-    let lines: Vec<TextLine> = reading_lines(&rest)
+    let (lines, marks): (Vec<TextLine>, Vec<crate::text::Scripts>) = crate::text::reading_lines_marked(&rest)
         .into_iter()
-        .filter(|l| {
+        .filter(|(l, _)| {
             let (x, y) = ((l.bbox[0] + l.bbox[2]) / 2.0, (l.bbox[1] + l.bbox[3]) / 2.0);
             keep(l) && (is_sentence(&l.text) || !figures.iter().filter(|f| f.1.label != EQUATION).filter_map(|f| f.1.area).any(|a| x > a[0] && x < a[2] && y > a[1] && y < a[3]))
         })
-        .collect();
+        .unzip();
     // Each table follows the last line above it, else it opens the page.
     let mut after: Vec<(Option<usize>, Table)> = tables
         .drain(..)
@@ -367,13 +487,13 @@ fn blocks(glyphs: &[Glyph], body: f64, head: Option<f64>, keep: impl Fn(&TextLin
     };
     place(None, &mut out);
     let mut shown = std::collections::HashSet::new();
-    let mut cur = (String::new(), Para::Normal);
+    let mut cur = (Prose::default(), Para::Normal);
     for (i, l) in lines.iter().enumerate() {
         if let Some(n) = equation(l) {
             if shown.insert(n) {
-                let (text, kind) = std::mem::replace(&mut cur, (String::new(), Para::Normal));
-                if !text.trim().is_empty() {
-                    push_text(&mut out, text.trim(), kind);
+                let (text, kind) = std::mem::replace(&mut cur, (Prose::default(), Para::Normal));
+                if !text.is_empty() {
+                    push_text(&mut out, text, kind);
                 }
                 out.append(&mut waiting);
                 out.push(Block::Picture(n));
@@ -397,12 +517,12 @@ fn blocks(glyphs: &[Glyph], body: f64, head: Option<f64>, keep: impl Fn(&TextLin
             let p = &lines[i - 1];
             let h = (p.bbox[3] - p.bbox[1]).max(1.0);
             // (A title and its authors differ in size.)
-            p.bbox[1] - l.bbox[3] > h * 0.8 || l.bbox[1] > p.bbox[3] && !goes_on(&cur.0, &l.text) || kind == Para::Heading1 && (p.size - l.size).abs() > body * 0.15
+            leader(&p.text).is_some() || p.bbox[1] - l.bbox[3] > h * 0.8 || l.bbox[1] > p.bbox[3] && !goes_on(&cur.0, &l.text) || kind == Para::Heading1 && (p.size - l.size).abs() > body * 0.15
         };
         if new_para {
-            let (text, kind) = std::mem::replace(&mut cur, (String::new(), kind));
-            if !text.trim().is_empty() {
-                push_text(&mut out, text.trim(), kind);
+            let (text, kind) = std::mem::replace(&mut cur, (Prose::default(), kind));
+            if !text.is_empty() {
+                push_text(&mut out, text, kind);
             }
             out.append(&mut waiting);
         }
@@ -410,11 +530,17 @@ fn blocks(glyphs: &[Glyph], body: f64, head: Option<f64>, keep: impl Fn(&TextLin
             shown.insert(*n);
             out.push(Block::Picture(*n));
         }
-        crate::text::join_line(&mut cur.0, &l.text);
+        let mut line = Prose { text: l.text.clone(), marks: marks[i].clone() };
+        if let Some(at) = leader(&line.text) {
+            // (As many dots as fit the printed column are too many or too few elsewhere.)
+            line.text = format!("{} … {}", &l.text[..at], l.text[at..].trim_start_matches(['.', ' ']));
+            line.marks.retain(|m| m.1 <= at);
+        }
+        cur.0.join(&line);
         place(Some(i), &mut waiting);
     }
-    if !cur.0.trim().is_empty() {
-        push_text(&mut out, cur.0.trim(), cur.1);
+    if !cur.0.is_empty() {
+        push_text(&mut out, cur.0, cur.1);
     }
     out.append(&mut waiting);
     // (A caption that was not found again.)
@@ -424,38 +550,69 @@ fn blocks(glyphs: &[Glyph], body: f64, head: Option<f64>, keep: impl Fn(&TextLin
 
 /// Adds a paragraph. Large print that is no heading (a quotation or a summary, a line out of a
 /// sentence) is text; the second line of a title goes with the first.
-fn push_text(out: &mut Vec<Block>, text: &str, mut kind: Para) {
+fn push_text(out: &mut Vec<Block>, text: impl Into<Prose>, mut kind: Para) {
+    let text = text.into();
     if kind == Para::Heading1 {
         let long = text.chars().count();
         let mid_sentence = text.starts_with('(') || text.chars().find(|c| c.is_alphanumeric()).is_some_and(char::is_lowercase);
         let sentences = long > 60 && text.ends_with('.') || long > 80 && text.matches(". ").count() >= 2;
         if let (true, Some(Block::Text(title, Para::Heading1))) = (mid_sentence && long < 120, out.last_mut()) {
-            return crate::text::join_line(title, text);
+            return title.join(&text);
         }
-        if mid_sentence || sentences || text.ends_with('-') || long > 250 || crate::figures::caption_label(text).is_some() {
+        if mid_sentence || sentences || text.ends_with('-') || long > 250 || text.starts_with(['*', '†', '‡', '⁎', '∗']) || crate::figures::caption_label(&text).is_some() {
             kind = Para::Normal;
         }
     }
-    out.push(Block::Text(text.to_string(), kind));
+    out.push(Block::Text(text, kind));
+}
+
+/// Joins the paragraphs from block `from` on that go on with one before them, which the foot of a
+/// column or a page, a table or a figure has cut off. An `equation` is not moved.
+fn mend(all: &mut Vec<Block>, from: usize, equation: &dyn Fn(usize) -> bool) {
+    let mut i = from.max(1);
+    while i < all.len() {
+        let part = match &all[i] {
+            // ("Note. All values are" under a table is no text either.)
+            Block::Text(rest, Para::Normal) if !rest.starts_with(char::is_lowercase) && !is_note(rest) && !matches!(all[i - 1], Block::Table(_)) => rest.clone(),
+            // (Not "a Pressure was calculated", "aSizes are from" or "a) Average of 4", the notes of a table, nor "gt = garnet" or an address.)
+            Block::Text(rest, Para::Normal) if rest.starts_with(char::is_lowercase) && !rest[rest.chars().next().map_or(0, char::len_utf8)..].trim_start().starts_with(|c: char| c.is_uppercase() || c == ')') && !rest.starts_with("http") && !rest.chars().take(8).any(|c| c == '=') && !is_note(rest) => rest.clone(),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let (mut whole, mut place) = (true, None);
+        for j in (i.saturating_sub(10)..i).rev() {
+            match &all[j] {
+                Block::Picture(n) if equation(*n) => break,
+                Block::Text(t, k) if *k != Para::Normal && *k != Para::PageBreak => break,
+                Block::Text(t, _) if t.ends_with('-') && goes_on(t, &part) || whole && goes_on(t, &part) && is_sentence(&part) => {
+                    place = Some(j);
+                    break;
+                }
+                // Only a divided word goes on beyond another paragraph.
+                Block::Text(t, Para::Normal) if !is_note(t) => whole = false,
+                _ => {}
+            }
+        }
+        if let Some(Block::Text(text, _)) = place.map(|j| &mut all[j]) {
+            text.join(&part);
+            all.remove(i);
+        } else {
+            i += 1;
+        }
+    }
 }
 
 /// Adds a page: a paragraph cut off by the page's end is joined again.
-fn add_page(all: &mut Vec<Block>, mut page: Vec<Block>) {
-    let open = all.iter().rposition(|b| matches!(b, Block::Text(t, k) if *k != Para::Normal || !is_note(t)));
-    let next = page.iter().position(|b| matches!(b, Block::Text(t, _) if !is_note(t)));
-    if let (Some(i), Some(j)) = (open, next) {
-        if let (Block::Text(text, Para::Normal), Block::Text(rest, Para::Normal)) = (&mut all[i], &page[j]) {
-            if goes_on(text, rest) {
-                crate::text::join_line(text, rest);
-                page.remove(j);
-            }
-        }
-    }
+fn add_page(all: &mut Vec<Block>, mut page: Vec<Block>, equation: &dyn Fn(usize) -> bool) {
     // (Slides and chapters start on a page of their own.)
-    if !all.is_empty() && matches!(page.first(), Some(Block::Text(_, Para::Heading1))) {
-        all.push(Block::Text(String::new(), Para::PageBreak));
+    if !matches!(all.as_slice(), [] | [Block::Page(_)]) && matches!(page.first(), Some(Block::Text(_, Para::Heading1))) {
+        all.push(Block::Text(Prose::default(), Para::PageBreak));
     }
+    let from = all.len();
     all.append(&mut page);
+    mend(all, from, equation);
 }
 
 /// Paragraph styles for [`docx_from_paragraphs`].
@@ -469,26 +626,55 @@ pub enum Para {
     PageBreak,
 }
 
-fn para_xml(text: &str, style: Para) -> String {
+fn para_xml(text: &Prose, style: Para) -> String {
+    let run = |(t, script): (String, i8)| {
+        let place = match script {
+            1 => r#"<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>"#,
+            -1 => r#"<w:rPr><w:vertAlign w:val="subscript"/></w:rPr>"#,
+            _ => "",
+        };
+        format!(r#"<w:r>{place}<w:t xml:space="preserve">{}</w:t></w:r>"#, xml(&t))
+    };
+    let runs = || text.runs().into_iter().map(run).collect::<String>();
     let p = |id: &str| format!("<w:pPr><w:pStyle w:val=\"{id}\"/></w:pPr>");
     match style {
         Para::PageBreak => "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>".into(),
-        Para::Normal => format!("<w:p><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", xml(text)),
-        Para::Heading1 => format!("<w:p>{}<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", p("Heading1"), xml(text)),
-        Para::Heading2 => format!("<w:p>{}<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", p("Heading2"), xml(text)),
-        Para::Quote => format!("<w:p>{}<w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", p("Quote"), xml(text)),
+        Para::Normal => format!("<w:p>{}</w:p>", runs()),
+        Para::Heading1 => format!("<w:p>{}{}</w:p>", p("Heading1"), runs()),
+        Para::Heading2 => format!("<w:p>{}{}</w:p>", p("Heading2"), runs()),
+        Para::Quote => format!("<w:p>{}{}</w:p>", p("Quote"), runs()),
     }
 }
 
 /// A Word document from styled paragraphs.
 pub fn docx_from_paragraphs(paras: &[(String, Para)]) -> Result<Vec<u8>> {
-    docx_package(&paras.iter().map(|(t, s)| para_xml(t, *s)).collect::<String>(), &[])
+    docx_package(&paras.iter().map(|(t, s)| para_xml(&t.as_str().into(), *s)).collect::<String>(), &[])
 }
 
 /// The document as a Word document: paragraphs, headings, tables, and the figures as pictures
 /// over their captions. The text runs on from page to page, without the page numbers and, after
 /// the first page, the running heads and feet.
 pub fn to_docx(doc: &Document) -> Result<Vec<u8>> {
+    let Flow { blocks, figures, mut drawn } = flow(doc);
+    let mut xml_body = String::new();
+    let mut pictures: Vec<(&'static str, Vec<u8>)> = Vec::new();
+    for block in blocks {
+        match block {
+            Block::Text(text, style) => xml_body.push_str(&para_xml(&text, style)),
+            Block::Table(table) => xml_body.push_str(&table_xml(&table)),
+            Block::Picture(i) => {
+                let (Some(picture), Some(a)) = (drawn[i].take(), figures[i].area) else { continue };
+                pictures.push(picture);
+                xml_body.push_str(&picture_xml(pictures.len(), figures[i].name(), a[2] - a[0], a[3] - a[1]));
+            }
+            Block::Page(_) => {}
+        }
+    }
+    docx_package(&xml_body, &pictures)
+}
+
+/// The paragraphs, headings, tables and figures of the document in reading order.
+pub(crate) fn flow(doc: &Document) -> Flow {
     let n = doc.get_pages().len() as u32;
     let pages: Vec<(u32, Vec<Glyph>)> = crate::text::by_page(1..=n, |p| (p, page_glyphs(doc, p).unwrap_or_default()));
     let lines: Vec<(u32, Vec<TextLine>)> = crate::text::by_page(1..=n, |p| (p, reading_lines(&pages[p as usize - 1].1)));
@@ -501,6 +687,9 @@ pub fn to_docx(doc: &Document) -> Result<Vec<u8>> {
     let body = sizes.get(sizes.len() / 2).copied().unwrap_or(10.0);
     let heads = crate::figures::running_heads(&lines);
     let feet = crate::figures::running_feet(&lines);
+    // (On the first page only what stands there word for word on others: "letters to nature".)
+    let letters = |l: &TextLine| l.text.chars().filter(|c| c.is_alphabetic()).collect::<String>();
+    let repeated = |l: &TextLine| lines.iter().skip(1).flat_map(|(_, o)| o).any(|o| (o.bbox[1] - l.bbox[1]).abs() < 2.0 && letters(o) == letters(l));
     let mut left_out = page_numbers(&lines);
     left_out.extend(stamps(&lines, body));
     let mut sections = numbered_heads(&lines);
@@ -531,24 +720,19 @@ pub fn to_docx(doc: &Document) -> Result<Vec<u8>> {
         let here: Vec<_> = figures.iter().enumerate().filter(|(i, f)| f.page == *p && drawn[*i].is_some()).collect();
         let keep = |l: &TextLine| {
             let running = heads.get(p).is_some_and(|h| l.bbox[1] >= h - 1.0) || feet.get(p).is_some_and(|f| l.bbox[3] <= f + 1.0);
-            !(running && *p > 1 || left_out.contains(&(*p, l.text.clone())))
+            !(running && (*p > 1 || repeated(l)) || left_out.contains(&(*p, l.text.clone())))
         };
-        add_page(&mut all, blocks(glyphs, body, heads.get(p).copied(), keep, |l| sections.contains(&(*p, l.text.clone())), tables, &here));
+        all.push(Block::Page(*p));
+        add_page(&mut all, blocks(glyphs, body, heads.get(p).copied(), keep, |l| sections.contains(&(*p, l.text.clone())), tables, &here), &|n| figures[n].label == EQUATION);
     }
-    let mut xml_body = String::new();
-    let mut pictures: Vec<(&'static str, Vec<u8>)> = Vec::new();
-    for block in all {
-        match block {
-            Block::Text(text, style) => xml_body.push_str(&para_xml(&text, style)),
-            Block::Table(table) => xml_body.push_str(&table_xml(&table)),
-            Block::Picture(i) => {
-                let (Some(picture), Some(a)) = (drawn[i].take(), figures[i].area) else { continue };
-                pictures.push(picture);
-                xml_body.push_str(&picture_xml(pictures.len(), if figures[i].label == EQUATION { &figures[i].caption } else { &figures[i].label }, a[2] - a[0], a[3] - a[1]));
-            }
-        }
+    Flow { blocks: all, figures, drawn }
+}
+
+impl crate::figures::Figure {
+    /// What a picture is called for those who cannot see it: "Fig. 3", or the text of an equation.
+    pub(crate) fn name(&self) -> &str {
+        if self.label == EQUATION { &self.caption } else { &self.label }
     }
-    docx_package(&xml_body, &pictures)
 }
 
 /// A picture as PNG, or as JPEG where that is much smaller (photographs).
@@ -684,6 +868,7 @@ fn docx_package_on(body: &str, pictures: &[(&str, Vec<u8>)], sideways: bool) -> 
         br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title></dc:title><dc:creator>kishan tiwari</dc:creator><cp:lastModifiedBy>kishan tiwari</cp:lastModifiedBy></cp:coreProperties>"#,
     )?;
+    let body = right_to_left(body);
     z.add(
         "word/document.xml",
         format!(
@@ -693,6 +878,31 @@ fn docx_package_on(body: &str, pictures: &[(&str, Vec<u8>)], sideways: bool) -> 
         .as_bytes(),
     )?;
     Ok(z.finish())
+}
+
+/// Tells Word which paragraphs and runs are Arabic, Persian or Hebrew: set from the right.
+fn right_to_left(body: &str) -> std::borrow::Cow<'_, str> {
+    static PARAGRAPH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?s)<w:p>(.*?)</w:p>").unwrap());
+    static RUN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"<w:r>(?:<w:rPr>(.*?)</w:rPr>)?(<w:t[^>]*>([^<]*)</w:t>)").unwrap());
+    if !body.contains(crate::text::is_rtl) {
+        return body.into();
+    }
+    PARAGRAPH.replace_all(body, |p: &regex::Captures| {
+        let count = |f: fn(char) -> bool| RUN.captures_iter(&p[1]).map(|r| r[3].chars().filter(|c| f(*c)).count()).sum::<usize>();
+        if count(crate::text::is_rtl) * 2 < count(char::is_alphabetic) {
+            return p[0].to_string();
+        }
+        let runs = RUN.replace_all(&p[1], |r: &regex::Captures| if r[2].contains(crate::text::is_rtl) { format!("<w:r><w:rPr>{}<w:rtl/></w:rPr>{}", r.get(1).map_or("", |m| m.as_str()), &r[2]) } else { r[0].to_string() });
+        // (Its place among the settings is after the style and those of page breaks.)
+        let at = runs.strip_prefix("<w:pPr>").map(|rest| {
+            let first = ["<w:pStyle", "<w:keepNext/>", "<w:pageBreakBefore/>"].iter().filter_map(|t| rest.find(t).and_then(|i| rest[i..].find("/>").map(|e| i + e + 2))).max().unwrap_or(0);
+            "<w:pPr>".len() + first
+        });
+        match at {
+            Some(at) => format!("<w:p>{}<w:bidi/>{}</w:p>", &runs[..at], &runs[at..]),
+            None => format!("<w:p><w:pPr><w:bidi/></w:pPr>{runs}</w:p>"),
+        }
+    })
 }
 
 fn col_name(mut i: usize) -> String {
@@ -770,6 +980,8 @@ pub fn xlsx_from_sheets(input: &[(String, Vec<Vec<String>>)]) -> Result<Vec<u8>>
     // Styles: 0 plain, 1 with commas, 2.. with that many decimals less one.
     const MOST: usize = 9;
     let mut sheets = Vec::new();
+    let mut written = crate::tables::Written::default();
+    input.iter().flat_map(|s| s.1.iter().flatten()).for_each(|c| written.add(c));
     for (name, rows) in input {
         let mut data = String::new();
         for (r, row) in rows.iter().enumerate() {
@@ -780,8 +992,8 @@ pub fn xlsx_from_sheets(input: &[(String, Vec<Vec<String>>)]) -> Result<Vec<u8>>
                 }
                 let at = format!("{}{}", col_name(c), r + 1);
                 // With the decimals printed; "14,15", "007" and long numbers are names, not numbers.
-                if let Some((v, decimals)) = crate::tables::number(cell) {
-                    let s = if cell.contains(',') && decimals == 0 { 1 } else if decimals == 0 { 0 } else { decimals.min(MOST) + 1 };
+                if let Some((v, decimals, grouped)) = crate::tables::number_in(cell, written.commas()) {
+                    let s = if grouped && decimals == 0 { 1 } else if decimals == 0 { 0 } else { decimals.min(MOST) + 1 };
                     data.push_str(&format!(r#"<c r="{at}" s="{s}"><v>{v}</v></c>"#));
                 } else {
                     data.push_str(&format!(r#"<c r="{at}" t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#, xml(cell)));
@@ -873,11 +1085,15 @@ pub fn tables_xlsx(tables: &[Table]) -> Result<Vec<u8>> {
                 if c.span > 1 {
                     merged.push(format!("{place}:{}{at}", col_name(col + c.span - 1)));
                 }
-                match c.number() {
-                    Some((v, decimals)) => {
+                match t.number(c) {
+                    Some((v, decimals, grouped)) => {
                         most = most.max(decimals);
-                        let grouped = c.text().contains(',');
-                        let format = if grouped { 3 } else if decimals == 0 { 1 } else { 163 + decimals as u32 };
+                        let format = match (grouped, decimals as u32) {
+                            (true, 0) => 3,
+                            (false, 0) => 1,
+                            (true, d) => 183 + d,
+                            (false, d) => 163 + d,
+                        };
                         data.push_str(&format!(r#"<c r="{place}" s="{}"><v>{v}</v></c>"#, style((c.runs.first().map_or(0, face), format, lines, side))));
                     }
                     None => data.push_str(&format!(r#"<c r="{place}" s="{}" t="inlineStr"><is>{}</is></c>"#, style((0, 0, lines, side)), rich(&c.runs))),
@@ -900,8 +1116,8 @@ pub fn tables_xlsx(tables: &[Table]) -> Result<Vec<u8>> {
             ),
         ));
     }
-    let formats: String = (1..=most).map(|d| format!(r#"<numFmt numFmtId="{}" formatCode="0.{}"/>"#, 163 + d, "0".repeat(d))).collect();
-    let formats = if most > 0 { format!(r#"<numFmts count="{most}">{formats}</numFmts>"#) } else { formats };
+    let formats: String = (1..=most).map(|d| format!(r##"<numFmt numFmtId="{}" formatCode="0.{2}"/><numFmt numFmtId="{}" formatCode="#,##0.{2}"/>"##, 163 + d, 183 + d, "0".repeat(d))).collect();
+    let formats = if most > 0 { format!(r#"<numFmts count="{}">{formats}</numFmts>"#, most * 2) } else { formats };
     let fonts: String = FACES.iter().map(|f| format!(r#"<font>{f}<sz val="11"/><name val="Times New Roman"/></font>"#)).collect();
     let line = |side: &str, yes: bool| if yes { format!(r#"<{side} style="thin"><color auto="1"/></{side}>"#) } else { format!("<{side}/>") };
     let borders: String = (0..4).map(|b| format!("<border><left/><right/>{}{}</border>", line("top", b & 1 > 0), line("bottom", b & 2 > 0))).collect();
@@ -1134,6 +1350,24 @@ mod tests {
         assert!(unzip(&z, "docProps/core.xml").contains("<dc:creator>kishan tiwari</dc:creator>"));
     }
 
+    /// Arabic and Hebrew paragraphs are set from the right in Word, the others as before.
+    #[test]
+    fn right_to_left_paragraphs_say_so() {
+        let run = |t: &str| format!(r#"<w:r><w:t xml:space="preserve">{t}</w:t></w:r>"#);
+        let plain = format!("<w:p>{}</w:p>", run("Shocked chondrites"));
+        assert_eq!(right_to_left(&plain), plain);
+        let head = format!(r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:jc w:val="left"/></w:pPr>{}{}</w:p>"#, run("مقدمه"), run(" CK"));
+        let got = right_to_left(&(plain.clone() + &head + &format!("<w:p>{}</w:p>", run("זבל")))).into_owned();
+        assert_eq!(got, plain + &format!(r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:bidi/><w:jc w:val="left"/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">مقدمه</w:t></w:r>{}</w:p><w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t xml:space="preserve">זבל</w:t></w:r></w:p>"#, run(" CK")));
+    }
+
+    #[test]
+    fn contents_lists_keep_their_lines() {
+        assert_eq!(leader("2. History . . . . . . . . 128"), Some(10));
+        assert_eq!(leader("the pressure was 12.5"), None);
+        assert_eq!(leader("and so on ... 12"), None);
+    }
+
     #[test]
     fn pages_join_into_one_text() {
         let text = |t: &str, k| Block::Text(t.into(), k);
@@ -1143,11 +1377,40 @@ mod tests {
         push_text(&mut all, "in subduction zones", Para::Heading1);
         push_text(&mut all, long, Para::Normal);
         push_text(&mut all, "* Corresponding author", Para::Normal);
-        add_page(&mut all, vec![Block::Table(Box::default()), text("Table 2 Olivine", Para::Normal), text("sure was high.", Para::Normal)]);
-        add_page(&mut all, vec![text("where P is the pressure", Para::Normal)]);
-        let got: Vec<String> = all.iter().map(|b| if let Block::Text(t, _) = b { t.clone() } else { "-".into() }).collect();
+        add_page(&mut all, vec![Block::Table(Box::default()), text("Table 2 Olivine", Para::Normal), text("sure was high.", Para::Normal)], &|_| false);
+        add_page(&mut all, vec![text("where P is the pressure", Para::Normal)], &|_| false);
+        let got: Vec<String> = all.iter().map(|b| if let Block::Text(t, _) = b { t.text.clone() } else { "-".into() }).collect();
         let whole = long.replace("pres-", "pressure was high.");
         assert_eq!(got, ["The role of water in subduction zones", &whole, "* Corresponding author", "-", "Table 2 Olivine", "where P is the pressure"]);
+
+        // Raised and lowered letters keep their places, "10⁻³" is raised as well.
+        let part = |t: &str, marks: &[(usize, usize, i8)]| Prose { text: t.into(), marks: marks.to_vec() };
+        let mut p = part("MgSiO3 at 10⁻³ bar, with 24Mg2+ and pres-", &[(5, 6, -1), (28, 30, 1), (32, 34, 1)]);
+        p.join(&part("sure of H2O", &[(9, 10, -1)]));
+        let runs: Vec<String> = p.runs().into_iter().map(|(t, k)| format!("{k}{t}")).collect();
+        assert_eq!(runs, ["0MgSiO", "-13", "0 at 10", "1−3", "0 bar, with ", "124", "0Mg", "12+", "0 and pressure of H", "-12", "0O"]);
+
+        // Within a page: over a figure, not over an equation, and a table's note is none.
+        let (open, rest) = ("The profile that was measured across the shear vein of the sample shows", "how much iron the grains near the wall have lost since then.");
+        let count = |blocks: Vec<Block>| {
+            let mut all = Vec::new();
+            add_page(&mut all, blocks, &|n| n == 1);
+            all.len()
+        };
+        assert_eq!(count(vec![text(open, Para::Normal), Block::Picture(0), text("Fig. 3. The profile.", Para::Normal), text(rest, Para::Normal)]), 3);
+        assert_eq!(count(vec![text(open, Para::Normal), Block::Picture(1), text(rest, Para::Normal)]), 3);
+        assert_eq!(count(vec![text(open, Para::Normal), text("Another paragraph ends here.", Para::Normal), text(rest, Para::Normal)]), 3);
+        assert_eq!(count(vec![text(open, Para::Normal), text("a Pressure was calculated from the unit cell of gold.", Para::Normal)]), 2);
+
+        // At a capital or a bracket only where the first part is open.
+        let start = "Focused ion beam sections were prepared from the thin sections, and a micromanipulator was then used to lift each of them and to weld the foil onto an";
+        assert!(goes_on(start, "M-shaped copper grid.") && goes_on(start.trim_end_matches(" onto an"), "(Chen et al., 1998) in the end."));
+        for t in ["The sample", "(A) A map", "2 Now at Kyoto", "1. M. E. Lipschutz", "Fig. 6. X-ray maps", "1Department of Geology", "Depth (km)", "Reprints and permissions"] {
+            assert!(!goes_on(start, t), "{t}");
+        }
+        assert!(["EPMA.", "217 grains", "Fe3+–O2− bonds", "Ohashi and Sekita, 1982", "Hirose (2002)"].iter().all(|t| goes_on(start, t)));
+        assert!(!goes_on(start.trim_end_matches(" onto an"), "Raman spectra were taken") && !goes_on("Department of Geology and Geophysics of the University of the", "Second paragraph"));
+        assert_eq!(count(vec![text(start, Para::Normal), Block::Table(Box::default()), text("Note. All values in the table are given in weight percent.", Para::Normal)]), 3);
 
         assert!(!goes_on("Copyright 2002 by the American Geophysical Union, all rights reserved. 0094-8276/02/2002GL015627", "loading is a tool"));
 
@@ -1253,6 +1516,20 @@ mod tests {
         let all: usize = rows.iter().flatten().map(|c| c.chars().filter(|c| *c != ' ').count()).sum();
         let page: usize = page_glyphs(&doc, 1).unwrap().iter().map(|g| g.text.trim().chars().count()).sum();
         assert_eq!(all, page, "{rows:?}");
+    }
+
+    #[test]
+    fn heads_in_other_languages_and_with_roman_numbers() {
+        for t in ["Introducción", "II. METODE PENELITIAN", "3. Результаты и обсуждение", "C. SIMPULAN", "Bibliografía", "Wnioski", "结论", "نتیجه‌گیری", "RESULTADOS Y DISCUSIÓN:"] {
+            assert!(is_section(t), "{t}");
+        }
+        assert!(!["resultados.", "Los resultados de la muestra", "V. Hasil, M. Ivanov", "Table", "reference"].iter().any(|t| is_section(t)));
+        let line = |t: &str, y: f64| TextLine { text: t.into(), bbox: [50.0, y, 290.0, y + 10.0], size: 10.0 };
+        let paper = ["I. PENDAHULUAN", "Inflasi adalah kenaikan harga barang", "II. TINJAUAN PUSTAKA", "2.1 Inflasi", "III. DATA", "1. Harga beras", "IV. PENUTUP AKHIR", "V. Petrov, M. Ivanov"];
+        let lines: Vec<TextLine> = paper.iter().enumerate().map(|(i, t)| line(t, 700.0 - 30.0 * i as f64)).collect();
+        let mut found: Vec<String> = numbered_heads(&[(1, lines)]).into_iter().map(|h| h.1).collect();
+        found.sort();
+        assert_eq!(found, ["2.1 Inflasi", "I. PENDAHULUAN", "II. TINJAUAN PUSTAKA", "III. DATA", "IV. PENUTUP AKHIR"]);
     }
 
     #[test]

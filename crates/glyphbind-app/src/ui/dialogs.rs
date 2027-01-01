@@ -23,7 +23,8 @@ fn ask_name(ctx: &Context, app: &mut GlyphbindApp) {
     use crate::state::ClickTool as T;
     // Fill & Sign marks and signatures are no comments: nobody is asked for those.
     let comments = matches!(app.click_tool, T::Note | T::FreeText | T::Callout | T::Stamp | T::ImageStamp | T::Highlight | T::Underline | T::StrikeOut | T::Rectangle | T::Ellipse | T::Line | T::Arrow | T::Ink | T::Polygon | T::PolyLine | T::Cloud | T::Caret | T::AttachFile);
-    if comments {
+    // (On a phone a plain mark is one tap.)
+    if comments && !(super::touch() && matches!(app.click_tool, T::Highlight | T::Underline | T::StrikeOut)) {
         app.named(|_| {});
     }
     let Some((mut name, then)) = app.name_ask.take() else { return };
@@ -314,6 +315,7 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
                     ("↑ ↓", "Scroll a little"),
                     ("PgUp PgDn", "Scroll by a screen (single page view: previous / next page)"),
                     ("Home / End", "First / last page"),
+                    ("Ctrl+A", "Select all text of the page"),
                     ("Ctrl+A (Organize)", "Select all pages"),
                     ("Delete (Organize)", "Delete selected pages"),
                     ("Esc", "Cancel tool / clear selection"),
@@ -325,6 +327,12 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
             });
         });
         app.show_shortcuts = open;
+    }
+
+    if app.show_words {
+        let mut open = true;
+        Window::new("Word count").open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| word_count(ui, app));
+        app.show_words = open && app.session.is_some();
     }
 
     if let Some(mut url) = app.web_url.take() {
@@ -380,4 +388,49 @@ pub fn show(ctx: &Context, app: &mut GlyphbindApp) {
             app.show_about = false;
         }
     }
+}
+
+/// Words and characters of the document, of the page shown and of the selected text.
+fn word_count(ui: &mut egui::Ui, app: &GlyphbindApp) {
+    use glyphbind_core::text::Counts;
+    let Some(pages) = app.counted() else {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Counting…");
+        });
+        return;
+    };
+    let all: Counts = pages.iter().copied().sum();
+    let mut columns = vec![("Document".to_string(), all), (format!("Page {}", app.page_label(app.selected_page)), pages.get(app.selected_page as usize - 1).copied().unwrap_or_default())];
+    columns.extend(app.text_selection.as_ref().map(|s| ("Selection".to_string(), s.counts())));
+    egui::Grid::new("word_count").num_columns(columns.len() + 1).spacing([24.0, 6.0]).striped(true).show(ui, |ui| {
+        let number = |ui: &mut egui::Ui, text: RichText| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(text));
+        ui.label("");
+        for (name, _) in &columns {
+            number(ui, RichText::new(name).strong());
+        }
+        ui.end_row();
+        let rows: [(&str, fn(&Counts) -> usize); 3] = [("Words", |c| c.words), ("Characters (no spaces)", |c| c.letters), ("Characters (with spaces)", |c| c.chars)];
+        for (name, of) in rows {
+            ui.label(name);
+            for (_, c) in &columns {
+                number(ui, RichText::new(super::grouped(of(c))));
+            }
+            ui.end_row();
+        }
+        // What journals ask for: the length without the references.
+        if let Some(refs) = app.cites.as_ref().filter(|_| app.cites_serial == app.doc_serial) {
+            let words = Counts::of(refs.entries.iter().map(|e| e.text.as_str())).words;
+            ui.label("Words without the reference list");
+            number(ui, RichText::new(super::grouped(all.words.saturating_sub(words))));
+            ui.end_row();
+        }
+        ui.label("Pages");
+        number(ui, RichText::new(super::grouped(pages.len())));
+        ui.end_row();
+    });
+    ui.add_space(4.0);
+    let note = if all.words == 0 { "No text yet: pages that are pictures are counted once their text is recognized (OCR)." } else { "All text on the pages, with captions, tables, headers and page numbers. Words are counted as in Word." };
+    ui.set_max_width(ui.min_rect().width().max(280.0));
+    ui.label(RichText::new(note).small().weak());
 }

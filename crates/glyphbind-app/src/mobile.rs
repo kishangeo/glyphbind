@@ -28,7 +28,7 @@ mod system;
 pub use system::install_apk;
 #[cfg(target_os = "ios")]
 pub use system::{covered, share, start};
-pub use system::{leave, open_url, print_file};
+pub use system::{buzz, leave, open_url, print_file};
 
 use crate::state::GlyphbindApp;
 use std::cell::RefCell;
@@ -128,17 +128,27 @@ fn wake() {
 
 /// Shows the system picker; `then` gets the chosen files (copied into the app's storage).
 pub fn pick(app: &mut GlyphbindApp, extensions: &[String], multiple: bool, then: Then) {
+    ask(app, || system::pick(extensions, multiple), "the file picker", then);
+}
+
+/// Photographs pages with the camera; `then` gets the pictures.
+pub fn photo(app: &mut GlyphbindApp, then: Then) {
+    ask(app, system::photo, "the camera", then);
+}
+
+/// Opens one of the system's own screens; `then` gets the files it returns.
+fn ask(app: &mut GlyphbindApp, open: impl FnOnce() -> bool, what: &str, then: Then) {
     if STATE.with_borrow(|s| s.busy) {
         app.status_message = "Finish choosing in the open window first.".into();
         return;
     }
-    if system::pick(extensions, multiple) {
+    if open() {
         STATE.with_borrow_mut(|s| {
             s.then = Some(then);
             s.busy = true;
         });
     } else {
-        app.status_message = format!("⚠ Could not open the file picker ({}).", system::last_error());
+        app.status_message = format!("⚠ Could not open {what} ({}).", system::last_error());
     }
 }
 
@@ -454,6 +464,23 @@ pub fn tick(ctx: &egui::Context, app: &mut GlyphbindApp) {
                 if let (Some(then), false) = (then, uris.is_empty()) {
                     fetch(app, uris.iter().map(|u| u.to_string()).collect(), None, then);
                 }
+            }
+            // Pages photographed: files of the app's own.
+            "photo" => {
+                let then = STATE.with_borrow_mut(|s| {
+                    s.busy = false;
+                    s.then.take()
+                });
+                if let (Some(then), false) = (then, uris.is_empty()) {
+                    then(app, uris.iter().map(PathBuf::from).collect());
+                }
+            }
+            "nocamera" => {
+                STATE.with_borrow_mut(|s| {
+                    s.busy = false;
+                    s.then = None;
+                });
+                app.status_message = "⚠ The camera could not be opened from here. Photograph the page with the camera app, then use File → Create PDF from images.".into();
             }
             // iOS writes the files itself: only a single one's address is worth keeping.
             #[cfg(target_os = "ios")]

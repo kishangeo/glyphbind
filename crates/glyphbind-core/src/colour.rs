@@ -20,7 +20,12 @@ fn num(o: &Object) -> f64 {
 fn gray_from(values: &[f64]) -> f64 {
     match values.len() {
         3 => 0.299 * values[0] + 0.587 * values[1] + 0.114 * values[2],
-        4 => 1.0 - (0.299 * values[0] + 0.587 * values[1] + 0.114 * values[2] + values[3]).min(1.0),
+        4 if values[..3].iter().all(|v| *v < 0.005) => 1.0 - values[3],
+        // As bright as these inks look on the page.
+        4 => {
+            let inks: Vec<u8> = values.iter().map(|v| (v * 255.0).round() as u8).collect();
+            gray_from(&crate::media::cmyk_to_rgb(&inks).iter().map(|v| *v as f64 / 255.0).collect::<Vec<_>>())
+        }
         _ => values.first().copied().unwrap_or(0.0),
     }
 }
@@ -649,6 +654,13 @@ mod tests {
         doc.get_dictionary_mut(page2).unwrap().set("Resources", lopdf::dictionary! { "ColorSpace" => lopdf::dictionary! { "CS0" => pantone } });
         let inks = spot_inks(&doc);
         assert_eq!(inks, vec![Ink { name: "PANTONE 152 C".into(), alternate: "DeviceCMYK".into(), pages: vec![2] }]);
+    }
+
+    #[test]
+    fn press_inks_turn_as_grey_as_they_look() {
+        assert_eq!(gray_from(&[0.0, 0.0, 0.0, 1.0]), 0.0);
+        assert_eq!(gray_from(&[0.0; 4]), 1.0);
+        assert!((gray_from(&[1.0, 0.87, 0.01, 0.0]) - 0.25).abs() < 0.03, "the blue of a journal's title bar");
     }
 
     #[test]

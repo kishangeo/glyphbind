@@ -23,6 +23,8 @@ extern "C" {
     fn gb_speak(text: *const c_char) -> bool;
     fn gb_stop_speaking();
     fn gb_speaking() -> bool;
+    fn gb_photo() -> bool;
+    fn gb_buzz();
 }
 
 /// Called by Glue.m when it has an event.
@@ -125,6 +127,16 @@ pub fn stop_speaking() {
 
 pub fn speaking() -> bool {
     unsafe { gb_speaking() }
+}
+
+/// The system's document scanner; its pages come back as a "photo" event.
+pub fn photo() -> bool {
+    unsafe { gb_photo() }
+}
+
+/// A short tap to the hand: the finger held down has selected something.
+pub fn buzz() {
+    unsafe { gb_buzz() }
 }
 
 /// An app on iOS never closes itself.

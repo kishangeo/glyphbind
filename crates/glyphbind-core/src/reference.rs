@@ -41,6 +41,16 @@ pub fn reference_doi(text: &str) -> Option<String> {
     find_doi(&t)
 }
 
+/// A DOI (or its address) as it stands in a web address: "<" and ">" of older ones escaped, and the
+/// hyphens a typesetter put in it as plain ones.
+pub fn doi_in_url(doi: &str) -> String {
+    plain_hyphens(doi).replace('<', "%3C").replace('>', "%3E")
+}
+
+pub(crate) fn plain_hyphens(s: &str) -> String {
+    s.replace(['\u{2010}', '\u{2011}', '\u{2013}'], "-")
+}
+
 /// The first DOI in `text` ("10.xxxx/…"), without trailing punctuation.
 pub fn find_doi(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
@@ -57,7 +67,9 @@ pub fn find_doi(text: &str) -> Option<String> {
         if start > 0 && text[..start].chars().last().is_some_and(|c| c.is_ascii_alphanumeric()) {
             continue; // part of a longer number
         }
-        let end = text[start..].find(|c: char| c.is_whitespace() || matches!(c, '"' | '<' | '>' | '{' | '}' | '|' | '\\' | '^' | '`')).map_or(text.len(), |e| start + e);
+        // ("<" and ">" before a digit are its own: "10.1130/0091-7613(2002)030<0231:FWS>2.0.CO;2".)
+        let own = |i: usize| text[i + 1..].starts_with(|c: char| c.is_ascii_digit());
+        let end = text[start..].char_indices().map(|(i, c)| (start + i, c)).find(|&(i, c)| c.is_whitespace() || matches!(c, '"' | '{' | '}' | '|' | '\\' | '^' | '`') || matches!(c, '<' | '>') && !own(i)).map_or(text.len(), |(i, _)| i);
         let mut doi = text[start..end].trim_end_matches(['.', ',', ';', ':', ']', '\'']);
         // ")" ends a DOI only when it opened in it: "10.1130/2007.2421(05)" keeps its own.
         while doi.ends_with(')') && doi.matches(')').count() > doi.matches('(').count() {
@@ -65,15 +77,17 @@ pub fn find_doi(text: &str) -> Option<String> {
         }
         // A link to a paper's supplement: "10.1073/pnas.2108736118/-/DCSupplemental".
         let doi = doi.split("/-/").next().unwrap_or(doi);
+        let year = |s: &str| s.len() == 4 && (s.starts_with("19") || s.starts_with("20")) && s.bytes().all(|b| b.is_ascii_digit());
         // A list of them ("10.1029/GM074p0073,doi:10.…"), and thousands separators a journal
         // set in the number ("10.1029/2007JB005,010").
         let doi = match doi.split_once(',') {
             Some((a, b)) if b.len() == 3 && b.chars().all(|c| c.is_ascii_digit()) => format!("{a}{b}"),
-            Some((a, b)) if !b.starts_with(|c: char| c.is_ascii_digit()) => a.to_string(),
-            _ => doi.to_string(),
+            // (Or the year of the reference: "10.1002/jcc.21259,2009", "10.1111/maps.13716(2021)".)
+            Some((a, b)) if !b.starts_with(|c: char| c.is_ascii_digit()) || year(b) => a.to_string(),
+            _ => doi.strip_suffix(')').and_then(|d| d.rsplit_once('(')).filter(|(_, y)| year(y)).map_or(doi, |(a, _)| a).to_string(),
         };
         if doi.len() > 8 + digits {
-            return Some(doi);
+            return Some(plain_hyphens(&doi));
         }
     }
     None
@@ -123,7 +137,7 @@ pub fn document_doi(doc: &Document) -> Option<String> {
     let mut text = String::new();
     for p in 1..=doc.get_pages().len().min(3) as u32 {
         let page = crate::text::page_text(doc, p);
-        match page.lines().position(|l| crate::citations::is_heading(l) || l.trim_start().to_lowercase().starts_with("references:")) {
+        match page.lines().position(|l| crate::citations::is_heading(l) || crate::citations::is_foreign_heading(l) || l.trim_start().to_lowercase().starts_with("references:")) {
             Some(i) => {
                 text.extend(page.lines().take(i).map(|l| format!("{l}\n")));
                 break;
@@ -298,6 +312,7 @@ fn bare(t: &str) -> String {
 fn not_a_title(t: &str) -> bool {
     static JOURNAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static VOLUME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static NAMED: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let journal = JOURNAL.get_or_init(|| regex::Regex::new(r"^(the )?((american|european|international|canadian|australian) )?(journal|reviews|annals|proceedings|transactions|bulletin) (of|in) .{3,60}$|: an international journal|^supplementa(ry|l) (material|information)|^geochemistry,? geophysics").unwrap());
     let low = t.trim().to_lowercase();
     matches!(low.as_str(), "research letter" | "research article" | "research articles" | "article" | "articles" | "letter" | "letters" | "letters to nature" | "open" | "sciencedirect" | "advance publication article" | "accepted article" | "review" | "reviews" | "review article" | "report" | "reports" | "original paper" | "original article" | "publications" | "article in press" | "g model article in press" | "minerals" | "lithos" | "icarus" | "geology" | "abstract" | "contents" | "introduction" | "science china" | "astronomy astrophysics" | "astronomy & astrophysics" | "chemie der erde" | "computer programs" | "invited review")
@@ -307,6 +322,9 @@ fn not_a_title(t: &str) -> bool {
         || low.contains("publishing") || low.contains('©') || low.contains("all rights reserved")
         // "Chemical Geology, 20 (1977) 325-343"
         || VOLUME.get_or_init(|| regex::Regex::new(r"\d\s*\((19|20)\d\d\)\s*\d").unwrap()).is_match(&low)
+        // "Revue Géographique de l'Est, vol. 42", "ISSN 2580-1112"; "Jurnal Kesehatan Gigi dan Mulut".
+        || NAMED.get_or_init(|| regex::Regex::new(r"\b(vol|volume|том|cilt|volumen|jilid|bd)\b\.? ?\d|\bissn\b|№ ?\d|^name of journal").unwrap()).is_match(&low)
+        || low.split_whitespace().count() <= 8 && low.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "journal" | "jurnal" | "dergisi" | "revista" | "revue" | "rivista" | "zeitschrift" | "časopis" | "журнал" | "вестник" | "вісник" | "gazette" | "magazine"))
         // A conference abstract's running head: "45th Lunar and Planetary Science Conference (2014)".
         || low.contains("lunar and planetary science conference")
         || low.contains("meteoritical society meeting")
@@ -327,7 +345,8 @@ fn authors_only(t: &str) -> bool {
             && !w.chars().zip(w.chars().skip(1)).any(|(a, b)| a.is_lowercase() && b.is_uppercase())
     };
     let pair = words.len() == 5 && words[2] == "and";
-    words.len() >= 2 && words.iter().all(|w| name(w)) && (pair || words.iter().any(|w| mark(w)))
+    // (One such word in a long line is an abbreviation: "… Kreator PT. Uplus Technology".)
+    words.len() >= 2 && words.iter().all(|w| name(w)) && (pair || words.iter().filter(|w| mark(w)).count() * 8 >= words.len())
 }
 
 /// The title: the one in the file's properties when page 1 shows it too, else the largest text
@@ -394,7 +413,28 @@ pub fn guess_title(doc: &Document) -> Option<String> {
     let max = blocks.iter().map(|b| b[0].size).fold(0.0, f64::max);
     // Some journals set the authors as large as the title, or a little larger.
     let title_at = blocks.iter().position(|b| b[0].size >= max * 0.95)?;
-    let title_at = if authors_only(&joined(&blocks[title_at])) { blocks[..title_at].iter().rposition(|b| b[0].size >= max * 0.75 && !authors_only(&joined(b))).unwrap_or(title_at) } else { title_at };
+    let mut sizes: Vec<f64> = glyphs.iter().filter(|g| !g.text.trim().is_empty()).map(|g| g.size).collect();
+    sizes.sort_by(f64::total_cmp);
+    let body = sizes.get(sizes.len() / 2).copied().unwrap_or(0.0);
+    // The largest of the texts that are larger than the running text, and no list of names.
+    let words = |t: &str| t.split_whitespace().count() + t.chars().filter(|c| matches!(c, '\u{3040}'..='\u{9fff}')).count() / 3;
+    let names = |t: &str| authors_only(t) || t.contains(',') && t.split_whitespace().all(|w| w.chars().find(|c| c.is_alphabetic()).is_none_or(char::is_uppercase));
+    let larger = || {
+        // (Over the running text after the largest line: under it stand the headings.)
+        let end = blocks.iter().enumerate().position(|(i, b)| i > title_at && b.len() >= 10 && b[0].size < body * 1.06).unwrap_or(blocks.len());
+        let fits = |b: &&Vec<Line>| b[0].size > body * 1.06 && b[0].size >= (max * 0.5).min(body * 1.4) && words(&joined(b)) >= 4 && !names(&joined(b));
+        let most = blocks[..end].iter().filter(fits).map(|b| b[0].size).fold(0.0, f64::max);
+        blocks[..end].iter().position(|b| fits(&b) && b[0].size >= most * 0.95)
+    };
+    let text = joined(&blocks[title_at]);
+    let title_at = if authors_only(&text) {
+        blocks[..title_at].iter().rposition(|b| b[0].size >= max * 0.75 && !authors_only(&joined(b))).or_else(|| larger().filter(|_| !text.contains(" and "))).unwrap_or(title_at)
+    } else if words(&text) <= 3 {
+        // "Original papers", "HEAD TO HEAD", a journal's name: a label over the title.
+        larger().unwrap_or(title_at)
+    } else {
+        title_at
+    };
     let mut best = blocks.swap_remove(title_at);
     // Authors in the type of the title end it.
     if let Some(k) = (1..best.len()).find(|k| authors_only(&best[*k].text) && (best[*k].text.contains(',') || best[*k].text.contains(" and "))) {
@@ -455,6 +495,11 @@ fn without_authors(t: &str) -> &str {
 #[test]
 fn dois_with_commas_and_gaps() {
     assert_eq!(find_doi("doi:10.1029/2007JB005,010.").as_deref(), Some("10.1029/2007JB005010"));
+    assert_eq!(find_doi("doi:10.1130/0091-7613(2002)030<0231:FWS>2.0.CO;2.").as_deref(), Some("10.1130/0091-7613(2002)030<0231:FWS>2.0.CO;2"));
+    assert_eq!(find_doi("https://doi.org/10.1111/maps.13716(2021).").as_deref(), Some("10.1111/maps.13716"));
+    assert_eq!(find_doi("https://doi.org/10.1002/jcc.21259,2009.").as_deref(), Some("10.1002/jcc.21259"));
+    assert_eq!(find_doi("https://doi.org/10.1016/S0012\u{2010}821X(00)00244\u{2010}2").as_deref(), Some("10.1016/S0012-821X(00)00244-2"));
+    assert_eq!(find_doi("<https://doi.org/10.1029/2007JB005010>").as_deref(), Some("10.1029/2007JB005010"));
     assert_eq!(find_doi("10.1029/GM074p0073,doi:10.1029/GM074p0073,Earth").as_deref(), Some("10.1029/GM074p0073"));
     assert_eq!(reference_doi("http://dx.doi.org/10.1016/j. chemgeo.2004.08.038.").as_deref(), Some("10.1016/j.chemgeo.2004.08.038"));
     assert_eq!(reference_doi("https://doi.org/10.1016/j.epsl.2004. 08.018.").as_deref(), Some("10.1016/j.epsl.2004.08.018"));
@@ -482,12 +527,30 @@ fn titles_of_manuscripts_and_with_raised_digits() {
     assert!(t.starts_with("Plume-ridge interaction at the conductive cooling center: Evidence from") && t.ends_with("226Ra disequilibria"), "{t}");
 }
 
+/// A label or a journal's name is set larger than the title; a short title stays.
+#[test]
+fn a_label_over_the_title_is_not_the_title() {
+    let paper = |parts: &[(f64, f64, &str)]| {
+        let mut d = crate::pages::blank_document(600.0, 800.0);
+        let body = (0..9).map(|i| (300.0 + 14.0 * i as f64, 10.0, "Serum samples of patients collected through vascular access devices"));
+        for (y, size, t) in parts.iter().copied().chain(body) {
+            crate::stamp::add_text_at(&mut d, 1, 0.1, y / 800.0, t, &crate::stamp::TextStyle { size, ..Default::default() }).unwrap();
+        }
+        guess_title(&d).unwrap_or_default()
+    };
+    let title = "Simple method for eliminating fibrinogen";
+    for label in ["Original papers", "HEAD TO HEAD", "Jurnal Kesehatan Gigi dan Mulut", "Revue de l'Est, vol. 42, 2002", "Dorota Pankowska"] {
+        assert_eq!(paper(&[(60.0, 20.0, label), (110.0, 14.0, title), (150.0, 11.5, "Anamarija Rade, Irena Kocijan, Ana Turcic")]), title, "{label}");
+    }
+    assert_eq!(paper(&[(60.0, 20.0, "Shocked quartz"), (110.0, 12.0, "Anamarija Rade, Irena Kocijan, Ana Turcic")]), "Shocked quartz");
+}
+
 #[test]
 fn authors_are_not_a_title() {
     for a in ["Jo€rg FRITZ1,*, Ansgar GRESHAKE2, and Vera A. FERNANDES2", "Takashi Mouri and Masaki Enami", "William F. Bottke"] {
         assert!(authors_only(a), "{a}");
     }
-    for t in ["Shock Wave Data for Rocks", "Vapor Growth and Melting", "PHASES IN MgSiO3", "Lonar Crater, India"] {
+    for t in ["Strategi Digital Marketing Dalam Pengembangan Akun Kreator PT. Uplus Technology", "Shock Wave Data for Rocks", "Vapor Growth and Melting", "PHASES IN MgSiO3", "Lonar Crater, India"] {
         assert!(!authors_only(t), "{t}");
     }
     assert!(not_a_title("Journal of Geophysical Research: Solid Earth") && not_a_title("doi:10.1016/j.epsl.2004.08.018"));
@@ -532,7 +595,7 @@ pub fn search(query: &str, rows: usize) -> Result<Vec<Work>> {
 
 /// Looks the DOI up on Crossref (needs internet). Only the DOI is sent.
 pub fn lookup(doi: &str) -> Result<Work> {
-    let body = crossref_get(&format!("https://api.crossref.org/works/{}", doi.trim())).map_err(|e| match e {
+    let body = crossref_get(&format!("https://api.crossref.org/works/{}", doi_in_url(doi.trim()))).map_err(|e| match e {
         GlyphbindError::InvalidArgument(m) if m.contains("no record") => GlyphbindError::InvalidArgument(format!("Crossref does not know the DOI {doi}")),
         e => e,
     })?;

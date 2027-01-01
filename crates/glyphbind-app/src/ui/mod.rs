@@ -11,6 +11,7 @@ pub mod sidebar;
 pub mod tables;
 pub mod tools;
 pub mod topbar;
+pub mod touch;
 pub mod viewer;
 pub mod workspace;
 
@@ -70,6 +71,15 @@ pub fn keyboard_wanted(ctx: &Context, was: bool) -> (bool, bool) {
     let tapped = field.is_some_and(|f| ctx.input(|x| x.pointer.any_released() && x.pointer.interact_pos().is_some_and(|p| f.interact_rect.contains(p))));
     // A field that the keyboard's coming pushed out of sight is still being typed in.
     (ime.is_some() || was && ctx.text_edit_focused(), tapped)
+}
+
+/// Phones scan with the camera, Windows with a scanner (WIA).
+pub const CAN_SCAN: bool = cfg!(any(mobile, windows));
+
+/// Where the pointer is; for a finger that has just been lifted, where it was (it leaves no pointer
+/// behind, and what it had drawn or marked was lost).
+pub fn pointer(ctx: &Context) -> Option<egui::Pos2> {
+    ctx.input(|i| i.pointer.latest_pos().or(i.pointer.interact_pos()))
 }
 
 /// A small button; on a touch screen as high as the others, so a finger can hit it.
@@ -329,9 +339,7 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
     // Ctrl+C copies the selected page text (egui turns Ctrl+C into a Copy event).
     if let Some(sel) = &app.text_selection {
         if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)) || i.modifiers.command && i.key_pressed(Key::C)) {
-            let text = sel.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("
-");
-            ctx.copy_text(text);
+            ctx.copy_text(sel.text());
             app.status_message = "Copied to the clipboard.".into();
         }
     }
@@ -428,6 +436,9 @@ pub fn shortcuts(ctx: &Context, app: &mut GlyphbindApp) {
         app.measure = None;
         app.text_selection = None;
     }
+    if app.tool != Tool::Organize && pressed(ctx, cmd, Key::A) {
+        app.select_all_text(app.selected_page);
+    }
     if app.tool == Tool::Organize {
         if pressed(ctx, cmd, Key::A) {
             app.selection = (1..=n).collect();
@@ -444,13 +455,15 @@ pub fn back(ctx: &Context, app: &mut GlyphbindApp) -> bool {
     if egui::Popup::is_any_open(ctx) {
         egui::Popup::close_all(ctx);
     } else if app.palette.take().is_some() || app.pending.take().is_some() || app.web_url.take().is_some() || app.presenting.take().is_some() {
-    } else if app.show_about || app.show_shortcuts || app.show_customize {
-        (app.show_about, app.show_shortcuts, app.show_customize) = (false, false, false);
+    } else if app.show_about || app.show_shortcuts || app.show_customize || app.show_words {
+        (app.show_about, app.show_shortcuts, app.show_customize, app.show_words) = (false, false, false, false);
     } else if let Some(field) = ctx.memory(|m| m.focused()) {
         ctx.memory_mut(|m| m.surrender_focus(field));
     } else if topbar::close_phone_search(ctx) {
     } else if app.table_export.open {
         app.table_export.open = false;
+    } else if app.text_selection.take().is_some() {
+        app.replace_open = false;
     } else if app.click_tool != ClickTool::None {
         app.click_tool = ClickTool::None;
     } else if sidebar::phone_pages(ctx) {
@@ -522,12 +535,40 @@ fn os_error_codes_are_hidden() {
     assert_eq!(readable("Saved"), "Saved");
 }
 
-/// Zoom, page size, protection, selection, PDF version and the section trail.
+/// 12345 as "12,345".
+pub fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    digits.char_indices().flat_map(|(i, c)| (i > 0 && (digits.len() - i) % 3 == 0).then_some(',').into_iter().chain([c])).collect()
+}
+
+/// "518 words" of the document; "39 of 518 words" while text is selected, as in Word.
+pub fn word_label(app: &GlyphbindApp) -> Option<String> {
+    let all: Option<usize> = app.counted().map(|p| p.iter().map(|c| c.words).sum());
+    let selected = app.text_selection.as_ref().map(|s| s.counts().words);
+    let word = |n: usize| if n == 1 { "word" } else { "words" };
+    match (selected, all) {
+        (Some(s), Some(n)) => Some(format!("{} of {} {}", grouped(s), grouped(n), word(n))),
+        (Some(n), None) | (None, Some(n)) => Some(format!("{} {}", grouped(n), word(n))),
+        (None, None) => None,
+    }
+}
+
+/// Zoom, words, page size, protection, selection, PDF version and the section trail.
 fn status_details(ui: &mut Ui, app: &mut GlyphbindApp) {
-    let Some(ov) = &app.overview else { return };
+    if app.overview.is_none() {
+        return;
+    }
     let muted = theme::muted(app.dark);
     ui.label(RichText::new(format!("{:.0}%", app.zoom * 100.0)).small().color(muted));
-    // A phone has room for the message and the zoom only: the rest drew over the message.
+    if let Some(words) = word_label(app) {
+        ui.separator();
+        let words = egui::Label::new(RichText::new(words).small().color(muted)).sense(egui::Sense::click());
+        if ui.add(words).on_hover_text("Word count: click for characters, this page and the selection").clicked() {
+            app.show_words = true;
+        }
+    }
+    let Some(ov) = &app.overview else { return };
+    // A phone has room for the message, the zoom and the words only: the rest drew over the message.
     if compact(ui.ctx()) {
         return;
     }

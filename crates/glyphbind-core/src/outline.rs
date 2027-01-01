@@ -246,21 +246,48 @@ pub(crate) fn append_bookmarks(doc: &mut Document, root: &Dictionary, name: &str
     Ok(())
 }
 
-/// Pages were scaled onto new paper: moves the places that links, bookmarks and names give on
-/// them. `maps` is, for each page, the matrix from its old coordinates to the new.
-pub(crate) fn move_places(doc: &mut Document, maps: &HashMap<ObjectId, [f64; 6]>) {
+/// Where a page of the old file, or a piece of it, is in a new layout.
+pub(crate) struct Place {
+    pub page: ObjectId,
+    /// From the old page's coordinates to the new one's.
+    pub m: [f64; 6],
+    pub size: (f64, f64),
+    /// The old page's top left corner on the new one.
+    pub corner: (f64, f64),
+    /// One old page, uncut, is all there is on the new one.
+    pub whole: bool,
+}
+
+/// Pages were drawn on new ones: moves the places that links, bookmarks and names give on
+/// them. `maps` says for each old page where it, or each of its pieces, is now.
+pub(crate) fn move_places(doc: &mut Document, maps: &HashMap<ObjectId, Vec<Place>>) {
     for o in doc.objects.values_mut() {
         each_object(o, &mut |o| {
             // [page /XYZ …]: nothing else in a PDF looks like this.
             let Object::Array(a) = o else { return };
-            let Some(m) = a.first().and_then(|p| p.as_reference().ok()).and_then(|p| maps.get(&p)) else { return };
+            let Some(places) = a.first().and_then(|p| p.as_reference().ok()).and_then(|p| maps.get(&p)) else { return };
             let Some(kind) = a.get(1).and_then(|k| k.as_name().ok()).map(<[u8]>::to_vec) else { return };
-            let n = |i: usize| a.get(i).and_then(|v| v.as_float().ok()).map(f64::from);
-            let at = |x: f64, y: f64| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+            let old = a.clone();
+            let n = |i: usize| old.get(i).and_then(|v| v.as_float().ok()).map(f64::from);
+            let on = |m: &[f64; 6], x: f64, y: f64| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
+            // The piece that has the place the link gives, or the first.
+            let point = match kind.as_slice() {
+                b"XYZ" | b"FitR" => (n(2), n(3)),
+                b"FitH" | b"FitBH" => (None, n(2)),
+                _ => (None, None),
+            };
+            let has = |p: &&Place| {
+                let q = on(&p.m, point.0.unwrap_or(0.0), point.1.unwrap_or(0.0));
+                (point.0.is_none() || (-1.0..p.size.0).contains(&q.0)) && (point.1.is_none() || (0.0..p.size.1 + 1.0).contains(&q.1))
+            };
+            let Some(place) = places.iter().find(has).or(places.first()) else { return };
+            let m = &place.m;
+            a[0] = place.page.into();
+            let at = |x: f64, y: f64| on(m, x, y);
             let real = |v: f64| Object::Real(v as f32);
             let upright = m[1].abs() + m[2].abs() < 1e-9;
             let new = match (kind.as_slice(), n(2), n(3)) {
-                (b"XYZ", x, y) if upright || (x.is_some() && y.is_some()) => {
+                (b"XYZ", x, y) if (upright && (place.whole || y.is_some())) || (x.is_some() && y.is_some()) => {
                     let p = at(x.unwrap_or(0.0), y.unwrap_or(0.0));
                     let z = a.get(4).cloned().unwrap_or(Object::Null);
                     vec![x.map_or(Object::Null, |_| real(p.0)), y.map_or(Object::Null, |_| real(p.1)), z]
@@ -270,6 +297,11 @@ pub(crate) fn move_places(doc: &mut Document, maps: &HashMap<ObjectId, [f64; 6]>
                 (b"FitR", Some(x), Some(y)) => {
                     let (p, q) = (at(x, y), at(n(4).unwrap_or(x), n(5).unwrap_or(y)));
                     vec![real(p.0.min(q.0)), real(p.1.min(q.1)), real(p.0.max(q.0)), real(p.1.max(q.1))]
+                }
+                // One of several pages on a sheet: its top left corner.
+                _ if !place.whole => {
+                    a[1] = Object::Name(b"XYZ".to_vec());
+                    vec![real(place.corner.0), real(place.corner.1), Object::Null]
                 }
                 (b"XYZ" | b"FitH" | b"FitBH" | b"FitV" | b"FitBV", ..) => {
                     a[1] = Object::Name(b"Fit".to_vec());
@@ -1182,6 +1214,27 @@ mod tests {
                 assert!((on(&doc, 3, [0.0, 500.0]).1).abs() < 1e-6 && (top - 250.0).abs() < 1e-3, "{top}");
             }
         }
+    }
+
+    #[test]
+    fn sheets_long_pages_and_pieces_keep_links_and_bookmarks() {
+        // Three pages of 100 × 600; the link on the first leads to (0, 500) on the third.
+        let doc = paper(3);
+        let first = |d: &Document, page: u32| page_links(d, page).into_iter().next().unwrap();
+        let long = crate::pagetools::single_long_page(&doc).unwrap();
+        assert_eq!(first(&long, 1), ([10.0, 1220.0, 90.0, 1240.0], LinkTo::Page(1, Some(500.0))));
+        let b = list_bookmarks(&long);
+        assert_eq!((b.len(), b[0].page, b[0].top, b[1].page, b[1].top), (2, Some(1), Some(1800.0), Some(1), Some(500.0)));
+        // Booklet: blank | 1, then 2 | 3.
+        let book = crate::impose::booklet(&doc).unwrap();
+        assert_eq!(first(&book, 1), ([110.0, 20.0, 190.0, 40.0], LinkTo::Page(2, Some(500.0))));
+        // Cut in half, upper piece first: the link is on piece 2, its place on piece 5.
+        let cut = crate::pagetools::split_grid(&doc, 1, 2).unwrap();
+        assert!(page_links(&cut, 1).is_empty());
+        assert_eq!(first(&cut, 2), ([10.0, 20.0, 90.0, 40.0], LinkTo::Page(5, Some(200.0))));
+        // Two per sheet: page 3 is alone on the second.
+        let two = crate::impose::n_up(&doc, 2, 1, None, false).unwrap();
+        let LinkTo::Page(2, Some(_)) = first(&two, 1).1 else { panic!("{:?}", first(&two, 1)) };
     }
 
     #[test]

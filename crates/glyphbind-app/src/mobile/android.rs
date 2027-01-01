@@ -195,6 +195,16 @@ fn call(name: &str) -> bool {
     java(|env, class| env.call_static_method(class, name, "()V", &[]).map(|_| ())).is_some()
 }
 
+/// The camera app takes a photo, which comes back as a "photo" event.
+pub fn photo() -> bool {
+    call("photo")
+}
+
+/// A short buzz: the finger held down has selected something.
+pub fn buzz() {
+    call("buzz");
+}
+
 /// Puts the app in the background.
 pub fn leave() {
     call("leave");

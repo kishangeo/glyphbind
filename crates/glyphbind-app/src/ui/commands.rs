@@ -64,11 +64,14 @@ pub fn all() -> Vec<Command> {
         c("save_as", "🗁", "Save as", "File"),
         c("print", "🖶", "Print", "File"),
         c("email", "✉", "Send by e-mail", "File"),
+        c("scan", "📷", if cfg!(mobile) { "Scan with the camera" } else { "Scan a page" }, "File"),
         c("close", "✖", "Close", "File"),
         c("undo", "⟲", "Undo", "Edit"),
         c("redo", "⟳", "Redo", "Edit"),
         c("find", "🔍", "Find", "Edit"),
         c("spelling", "✓", "Check spelling", "Edit"),
+        c("words", "🔢", "Word count", "Edit"),
+        c("select_all_text", "🔡", "Select all text on the page", "Edit"),
         c("select_all_pages", "⊞", "Select all pages", "Edit"),
         c("zoom_in", "➕", "Zoom in", "View"),
         c("zoom_out", "➖", "Zoom out", "View"),
@@ -115,6 +118,9 @@ pub fn all() -> Vec<Command> {
     if cfg!(mobile) {
         // These need folders of files, a keyboard or a program that phones do not have.
         v.retain(|c| !c.id.starts_with("section:Library:") && !["grain_batch", "equation_latex", "shortcuts"].contains(&c.id.as_str()));
+    }
+    if !super::CAN_SCAN {
+        v.retain(|c| c.id != "scan");
     }
     for t in Tool::ALL.into_iter().filter(|t| t.here()) {
         v.push(Command { id: format!("tool:{}", t.label()), icon: t.icon(), label: format!("{} tool", t.label()), group: "Tools" });
@@ -238,6 +244,11 @@ pub fn run(ctx: &Context, app: &mut GlyphbindApp, id: &str) {
             app.show_left = true;
             app.focus_search = true;
         }
+        "scan" => actions::scan(app, ctx, has),
+        #[cfg(target_os = "ios")]
+        "share" if has => actions::share(app),
+        "words" if has => app.show_words = true,
+        "select_all_text" if has => app.select_all_text(app.selected_page),
         "select_all_pages" if has => {
             app.selection = (1..=n).collect();
             app.tool = Tool::Organize;
@@ -376,7 +387,7 @@ pub fn pinned_buttons(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     }
     let list = &mut app.settings.toolbar;
     let mut changed = false;
-    if let (Some(from), Some(p)) = (dropped, ctx.pointer_latest_pos()) {
+    if let (Some(from), Some(p)) = (dropped, crate::ui::pointer(ctx)) {
         let to = rects.iter().position(|r| p.x < r.center().x).unwrap_or(rects.len());
         if to != from && to != from + 1 && from < list.len() {
             let item = list.remove(from);

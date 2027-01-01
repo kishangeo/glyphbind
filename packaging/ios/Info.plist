@@ -32,6 +32,7 @@
     <string>UIInterfaceOrientationLandscapeLeft</string>
     <string>UIInterfaceOrientationLandscapeRight</string>
   </array>
+  <key>NSCameraUsageDescription</key><string>To scan pages of paper into a PDF. The pictures stay on this device.</string>
   <!-- 120 pictures a second on screens that can. -->
   <key>CADisableMinimumFrameDurationOnPhone</key><true/>
   <!-- PDFs from Files, Mail and other apps open in Glyphbind, in their own place. -->

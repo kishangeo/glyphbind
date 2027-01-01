@@ -147,6 +147,11 @@ or an image editor.
 
 - With no tool chosen, **drag over text** to select it. The selection follows reading order,
   so a drag that continues past the end of a column carries on in the next column.
+- **Double-click** a word to select it, click three times for its line, and press **Ctrl+A** for
+  all text on the page.
+- The **status bar** counts the words as Word does: "8,412 words", and "39 of 8,412 words" while
+  text is selected. Click it (or *Edit → Word count*) for the characters too, for this page, the
+  whole document, the selection, and the words without the reference list.
 - **Ctrl+C** copies. A click on the page clears the selection.
 - A small **floating toolbar** appears over the page (it does not move the page):
   copy, highlight, underline, strike out, highlight with a note, find in document,
@@ -444,7 +449,8 @@ added there. The language is your Windows language (e.g. en-IN), and you can cho
 checks comments and form fields, and the page text when *Also the page text* is ticked. In the
 page text, words hyphenated across lines or columns are joined, and these are skipped: parts of
 web and e-mail addresses, formula-like words (MgSiO3), capitalised words (names, places) unless
-you include them, and words broken by ligatures the font does not decode. Click a word to see
+you include them, words broken by ligatures the font does not decode, and passages in another
+language, such as a French abstract (the status bar says how many words those were). Click a word to see
 it on the page. A suggestion button corrects a comment or field. **Add** puts the word in your
 Windows dictionary, and **Ignore** hides it. On a 13-page paper the check takes about 3 seconds.
 On macOS, Linux and Android the checker and British and American English come with Glyphbind, and
@@ -524,7 +530,10 @@ The **Scan & OCR** tool:
 - **Straighten** skewed scans and **clean up** (whiten the background, remove specks).
 - **Recognize text (OCR)**, so scanned pages can be searched, selected and copied. The page
   image is not changed; an invisible text layer is added over it. The reader is built in: there
-  is nothing to install, it works offline, and the pages never leave your device.
+  is nothing to install, it works offline, and the pages never leave your device. Choose
+  **Without text** (pages that have none yet), **Current page** or **All scans**. *All scans* also
+  reads scanned pages again that came with hidden text of poor quality, and the new text takes the
+  place of the old one (command line: `glyphbind ocr --again`).
 
 ### 6.1 Languages
 
@@ -1007,6 +1016,7 @@ On Windows, `glyphbind.exe` is a small program that runs the command line inside
 | Page Up / Page Down | Scroll by a screen; previous / next page in the single page view |
 | ↑ ↓ | Scroll a little |
 | Home / End | First / last page |
+| Ctrl+A | Select all text on the page |
 | Ctrl+A, Delete (Organize) | Select all pages, delete selected pages |
 | Esc | Leave the current tool, clear the selection |
 | Shift while dragging (Measure) | Keep the line straight |
@@ -1252,7 +1262,7 @@ installing apps from your browser. It runs on Android 8 and newer. Glyphbind nee
 for your files.
 
 - **The phone layout** (also on any window narrower than 700 points): the page fills the screen;
-  the tabs along the bottom open Pages, Comment, Edit, Fill & Sign and the other tools. A tool
+  the tabs along the bottom open Pages, Highlight, Comment, Edit, Fill & Sign and the other tools. A tool
   opens as a sheet over the lower half, with the page still in sight above it; drag the sheet's
   top edge to make it taller or shorter, or press **Show page** to put it away. The menus are
   under **☰** at the top left, next to the file's name; zoom, fit, rotate and redo are under
@@ -1268,11 +1278,21 @@ for your files.
   it elsewhere. Without a connection Glyphbind opens its own copy and says so: check before
   saving that the file was not changed on another device.
 - **On a phone** the bar along the bottom has the page list (*Pages*: thumbnails, bookmarks,
-  comments, search results), *Comment*, *Edit*, *Fill & Sign*, and *Tools* for the rest. A tool
+  comments, search results), *Highlight*, *Comment*, *Edit*, *Fill & Sign*, and *Tools* for the
+  rest, with *Scan a page*, *Select all text*, *Read aloud* and *Word count* first. A tool
   that works on the page (a sticky note, a highlight, a measurement) moves its panel aside; the
   button at the bottom right brings it back. The toolbar's ••• menu has zoom, fit, continuous
   scroll, text selection and rotation; 🔍 opens the search box.
-- **Moving and selecting**: draw a finger over the page to scroll. In *Organize*, tap pages to
+- **Selecting text**: touch a word and hold it until it is marked; move the finger on, or drag the
+  two round handles, to select more; a magnifier shows the letters under the finger. The card beside the text copies it, highlights it in one of
+  four colours, underlines it, strikes it out, adds a note, selects all, edits the text or reads it
+  aloud; *More* finds it in the document, copies it with its citation, looks the word up or marks it
+  for redaction. On a page that is a picture the menu offers *Recognize the text (OCR)*.
+- **Highlighting**: tap *Highlight* and draw the finger over the words; the bar above the page has
+  the colours, underline and strike out. Two fingers move and zoom the page meanwhile.
+- **Scan a page** (*Tools*, or *Scan with the camera* on the start screen) takes photos of pages and
+  makes a PDF of them with text that can be searched and copied.
+- **Moving**: draw a finger over the page to scroll. In *Organize*, tap pages to
   select them, tap again to take one out, hold a page for its menu, and double-tap to open it.
 - **Print** uses Android's print screen (printers, *Save as PDF*). Links open in your browser,
   mail or DOI app; copied text goes to Android's clipboard.
@@ -1290,7 +1310,8 @@ the App Store and not signed by Apple: an iPhone or iPad runs it only after you 
 your own Apple account, for example with Xcode on a Mac. It has been tested in Apple's simulator,
 not yet on a real device, so keep a copy of the files you change with it.
 
-It has the layout and the tools of the Android app (19.4). Files open from and are saved to Files
+It has the layout and the tools of the Android app (19.4); *Scan with the camera* uses Apple's
+document scanner, which finds the edges of the page. Files open from and are saved to Files
 and iCloud Drive; Print, Share, reading aloud and a hardware keyboard work the system's way. What
 is missing on Android is missing here too.
 

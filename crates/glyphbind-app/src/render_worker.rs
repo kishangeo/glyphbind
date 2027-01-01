@@ -4,15 +4,18 @@
 //! - [`PageWorker`]: one large render (main view), only the latest request matters.
 //! - [`SnapshotWorker`]: serializes + parses the edited document for the renderer,
 //!   only the latest edit matters.
+//! - [`WordWorker`]: the word count of the status bar.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use glyphbind_core::render::{RenderSnapshot, RenderedPage};
+use glyphbind_core::text::{count_pages, Counts};
 use lopdf::Document;
 
 /// Builds [`RenderSnapshot`]s off the UI thread after each edit.
@@ -80,6 +83,49 @@ impl SnapshotWorker {
             }
         }
         latest
+    }
+}
+
+/// Counts the words of the open document beside the app, again after each edit.
+pub struct WordWorker {
+    ctx: Context,
+    /// The pages counted before (see [`count_pages`]); a count that was stopped leaves them here.
+    known: Arc<Mutex<HashMap<u64, Counts>>>,
+    running: Option<(Arc<AtomicBool>, Receiver<Counted>)>,
+}
+
+/// The document and edit counted, the words of its pages, and the copy they were counted in.
+type Counted = ((u64, u64), Option<Vec<Counts>>, Document);
+
+impl WordWorker {
+    pub fn new(ctx: Context) -> Self {
+        Self { ctx, known: Default::default(), running: None }
+    }
+
+    pub fn start(&mut self, key: (u64, u64), doc: Document) {
+        self.cancel();
+        let (tx, rx) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.running = Some((stop.clone(), rx));
+        let (known, ctx) = (self.known.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let pages = count_pages(&doc, &mut known.lock().unwrap_or_else(|e| e.into_inner()), || !stop.load(Ordering::Relaxed));
+            if tx.send((key, pages, doc)).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    pub fn cancel(&mut self) {
+        if let Some((stop, _)) = self.running.take() {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn poll(&mut self) -> Option<Counted> {
+        let done = self.running.as_ref()?.1.try_recv().ok()?;
+        self.running = None;
+        Some(done)
     }
 }
 

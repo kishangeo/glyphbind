@@ -197,6 +197,8 @@ struct Film {
     /// Steps still to come, one for each frame.
     steps: std::collections::VecDeque<Step>,
     at: egui::Pos2,
+    /// The button, or on a phone the finger, is down.
+    down: bool,
     n: u64,
     on: bool,
     saved: u32,
@@ -268,6 +270,11 @@ fn keyboard_up(ctx: &egui::Context) -> bool {
     covered.bottom > 120.0
 }
 
+/// A finger on the glass (egui holds a press for a long one only when there is one).
+fn finger(phase: egui::TouchPhase, pos: egui::Pos2) -> egui::Event {
+    egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos, force: None }
+}
+
 /// The next step of the film in place of what the mouse and keyboard did.
 pub fn play(ctx: &egui::Context, raw: &mut egui::RawInput) {
     if std::env::var_os("GLYPHBIND_PLAY").is_none() {
@@ -325,9 +332,16 @@ pub fn play(ctx: &egui::Context, raw: &mut egui::RawInput) {
         Some(Step::To(p)) => {
             f.at = p;
             raw.events = vec![egui::Event::PointerMoved(p)];
+            if f.down && crate::ui::touch() {
+                raw.events.push(finger(egui::TouchPhase::Move, p));
+            }
         }
         Some(Step::Press(pressed)) => {
             f.clicked = 0;
+            f.down = pressed;
+            if crate::ui::touch() {
+                raw.events.push(finger(if pressed { egui::TouchPhase::Start } else { egui::TouchPhase::End }, f.at));
+            }
             raw.events.push(egui::Event::PointerButton { pos: f.at, button: egui::PointerButton::Primary, pressed, modifiers });
         }
         Some(Step::Scroll(y)) => raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, y), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers }),

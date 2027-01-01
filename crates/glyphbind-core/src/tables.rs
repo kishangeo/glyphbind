@@ -69,8 +69,77 @@ pub(crate) fn number(text: &str) -> Option<(f64, usize)> {
     Some((plain.parse().ok()?, digits.split_once('.').map_or(0, |d| d.1.len())))
 }
 
+/// [`number`] where a comma stands before the decimals and dots part the thousands ("1.234,5"), and
+/// whether its thousands are parted.
+pub(crate) fn number_in(text: &str, commas: bool) -> Option<(f64, usize, bool)> {
+    let point = |t: &str| number(t).map(|(v, d)| (v, d, t.contains(',')));
+    if !commas {
+        return point(text);
+    }
+    let (whole, decimals) = text.split_once(',').map_or((text, None), |(w, d)| (w, Some(d)));
+    let digits = whole.trim_start_matches(['-', '−', '–', ' ']);
+    let groups: Vec<&str> = digits.split('.').collect();
+    let parted = groups.len() > 1 && groups[0] != "0" && (1..=3).contains(&groups[0].len()) && groups[1..].iter().all(|g| g.len() == 3);
+    if groups.len() > 1 && !parted {
+        return if decimals.is_none() { point(text) } else { None };
+    }
+    if decimals.is_some_and(|d| d.is_empty() || !d.chars().all(|c| c.is_ascii_digit())) {
+        return None;
+    }
+    let plain = format!("{}{}", whole.replace('.', ""), decimals.map_or(String::new(), |d| format!(".{d}")));
+    number(&plain).map(|(v, d)| (v, d, parted))
+}
+
+/// "1,2,5", "3, 4, 7": numbers one after another, as of references.
+fn is_list(text: &str) -> bool {
+    let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+    parts.len() > 2 && parts.iter().all(|p| !p.is_empty() && p.len() < 4 && p.chars().all(|c| c.is_ascii_digit())) && parts[1..].iter().any(|p| p.len() < 3)
+}
+
+/// How the numbers of a text are written: how many with a decimal comma ("0,12") or with dots between
+/// the thousands ("1.131.058"), how many of those can be nothing else (one "1,2" may be two
+/// references, "3,1" is none), and how many the other way ("0.12", "1,131,058").
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Written(usize, usize, usize);
+
+impl Written {
+    pub(crate) fn add(&mut self, text: &str) {
+        for w in text.split(|c: char| !c.is_ascii_digit() && c != '.' && c != ',').map(|w| w.trim_matches(['.', ','])).filter(|w| w.contains(['.', ','])) {
+            let sign = if w.contains(',') { ',' } else { '.' };
+            let parts: Vec<&str> = w.split(sign).collect();
+            let thousands = parts.len() > 2 && parts[1..].iter().all(|p| p.len() == 3);
+            let one = parts.len() == 2 && (parts[1].len() != 3 || parts[0] == "0");
+            let list = parts[0].parse::<u32>().is_ok_and(|a| parts[1].parse::<u32>().is_ok_and(|b| b > a)) && !parts[1].starts_with('0');
+            match sign {
+                ',' if one => (self.0, self.1) = (self.0 + 1, self.1 + usize::from(!list)),
+                '.' if thousands => (self.0, self.1) = (self.0 + 1, self.1 + 2),
+                _ if one || thousands => self.2 += 1,
+                _ => {}
+            }
+        }
+    }
+    /// As in much of Europe, Asia and South America.
+    pub(crate) fn commas(&self) -> bool {
+        self.1 > 1 && self.0 > self.2 * 2
+    }
+}
+
+/// Tells each of the tables of a document how its numbers are written.
+fn decimal_commas(tables: &mut [Table]) {
+    let mut all = Written::default();
+    for t in &mut *tables {
+        let mut own = Written::default();
+        t.rows.iter().flatten().for_each(|c| own.add(&c.text()));
+        t.commas = own.0 >= own.2 && (own.1 > 0 || !t.rows.iter().flatten().any(|c| is_list(&c.text())));
+        (all.0, all.1, all.2) = (all.0 + own.0, all.1 + own.1, all.2 + own.2);
+    }
+    tables.iter_mut().for_each(|t| t.commas &= all.commas());
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Table {
+    /// Its numbers are written "0,12" and "1.131.058".
+    pub commas: bool,
     pub page: u32,
     /// "Table 3" as printed; empty for a table without a caption.
     pub label: String,
@@ -92,6 +161,14 @@ pub struct Table {
 }
 
 impl Table {
+    /// The number in a cell as this table writes numbers, its decimals, and whether its thousands are parted.
+    pub fn number(&self, c: &Cell) -> Option<(f64, usize, bool)> {
+        // (In a column with "1,2,5", or one headed the same, a "1,4" is a list as well.)
+        let head = |col: usize| self.rows.iter().flatten().filter(move |h| h.col == col).map(Cell::text).find(|t| t.chars().any(char::is_alphabetic));
+        let lists = || self.rows.iter().flatten().any(|o| is_list(&o.text()) && (o.col == c.col || head(o.col).is_some_and(|h| head(c.col) == Some(h))));
+        number_in(&c.text(), self.commas).filter(|_| !c.text().contains(',') || !lists())
+    }
+
     /// Rows of plain text, empty strings where there is no cell.
     pub fn grid(&self) -> Vec<Vec<String>> {
         self.rows
@@ -99,7 +176,7 @@ impl Table {
             .map(|r| {
                 let mut row = vec![String::new(); self.columns];
                 for c in r {
-                    row[c.col] = match c.number() {
+                    row[c.col] = match self.number(c) {
                         Some(_) => c.text().replace(['−', '–'], "-").replace("- ", "-"),
                         None => c.text(),
                     };
@@ -127,6 +204,11 @@ pub fn title(t: &Table) -> String {
 /// "Table 3" of a line that begins a caption: "Table 3. Olivine", "TABLE III", "Table S2 | …",
 /// "Table 3 (continued)". Not "Table 3 shows that".
 pub fn caption_label(line: &str) -> Option<String> {
+    // "Таблица 1", "Tabelle 2", "3 lentelė" are Tables 1, 2 and 3; Portuguese and Spanish count their "Quadros" apart.
+    if let Some((english, word, table)) = crate::figures::in_english(line) {
+        let apart = ["quadro", "cuadro"].iter().any(|w| word.to_lowercase().starts_with(w));
+        return caption_label(&english).filter(|_| table).map(|l| if apart { l.replacen("Table", &word, 1) } else { l });
+    }
     let t = line.trim_start();
     // (Scans and small capitals part the first letter, wide-set capitals all of them.)
     let whole = ["T able ", "T ABLE ", "T A B L E "].iter().find_map(|p| t.strip_prefix(p)).map(|t| format!("Table {t}"));
@@ -140,6 +222,8 @@ pub fn caption_label(line: &str) -> Option<String> {
     let rest = t.get(before + word..)?;
     let after = rest.trim_start();
     let number: String = after.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '–')).collect();
+    // ("Table 1- Results")
+    let number = number.trim_end_matches(['-', '–']);
     let roman = !number.is_empty() && number.chars().all(|c| "IVXl".contains(c));
     let digits = number.trim_start_matches(|c: char| c.is_ascii_uppercase() || c == '-');
     let numbered = digits.starts_with(|c: char| c.is_ascii_digit()) && number.len() - digits.len() <= if digits.len() < number.len() && number[..number.len() - digits.len()].ends_with('-') { 3 } else { 2 } && digits.len() <= 5;
@@ -454,6 +538,7 @@ pub fn find_tables(doc: &Document, pages: &[u32], sure: bool) -> Vec<Table> {
             _ => out.push(t),
         }
     }
+    decimal_commas(&mut out);
     out
 }
 
@@ -599,6 +684,7 @@ pub fn read_pictured(doc: &Document, pages: &[u32], found: &[Table]) -> crate::e
             out.push(t);
         }
     }
+    decimal_commas(&mut out);
     Ok(out)
 }
 
@@ -674,6 +760,8 @@ fn regions(side: &Side, faces: &mut Faces, sure: bool) -> Vec<Region> {
                 let p = &lines[i - 1];
                 let gap = p.bottom - l.top;
                 gap < l.size * 0.45 && gap > -l.size && (p.size - l.size).abs() < 0.3 && (p.x0() - l.x0()).abs() < l.size * 2.0 && p.prose() && (l.prose() || l.words.len() < 5) && !p.text().ends_with(['.', ':'])
+                    // (Under a line that ends early begins a new paragraph.)
+                    && p.x1() > l.x1() - l.size * 5.0
             };
             (!runs_on).then_some((i, label))
         })
@@ -1335,6 +1423,10 @@ fn read(side: &Side, region: &Region, faces: &mut Faces) -> Option<Table> {
             };
             let figures = l.words[a..=b].iter().filter(|w| word(w).contains(|c: char| c.is_ascii_digit())).count();
             let each = b - a >= 4 && figures * 2 > b - a && (a + 1..=b).all(|i| over(i - 1) < over(i));
+            // "Internal External Stability", each over the middle of its own column.
+            let each = each || b - a >= 2 && (a + 1..=b).all(|i| over(i) == over(i - 1).map(|c| c + 1)) && (a..=b).all(|i| {
+                over(i).is_some_and(|c| (cols[c].0 + cols[c].1 - l.words[i].x0 - l.words[i].x1).abs() < l.size * 2.4) && !word(&l.words[i]).starts_with(char::is_lowercase)
+            });
             // Two cells closer than usual: parted between their columns, where both are numbers
             // or the gap is the widest by far.
             let mut from = a;
@@ -1521,6 +1613,12 @@ fn read(side: &Side, region: &Region, faces: &mut Faces) -> Option<Table> {
                 let small = row[0].text().starts_with(|c: char| c.is_lowercase() || c == '(') || above[0].text().ends_with(['-', ',', '/']);
                 // ("B. X-ray diffraction data" under a number is a heading.)
                 let heads = row.len() == 1 && row[0].words.len() > 2 && above.iter().any(|p| p.col == row[0].col && p.number()) && !row[0].text().starts_with(|c: char| c.is_lowercase() || c == '(');
+                // ("A. Fixed costs" under "Operating costs" is a row, "B. Jones" under "A. Smith," is not.)
+                let item = |t: &str| {
+                    let mut c = t.trim_start_matches('(').chars();
+                    c.next().is_some_and(char::is_alphanumeric) && c.next().is_some_and(|c| c == '.' || c == ')') && c.next() == Some(' ') && c.next().is_some_and(char::is_alphabetic)
+                };
+                let heads = heads || row.len() == 1 && item(&row[0].text()) && above.iter().any(|p| p.col == row[0].col && !p.text().ends_with([',', '&', '-', ';']) && !p.text().ends_with(" and"));
                 let wraps = !listed && !heads && !first && row.len() < cols.len() && row.iter().all(|p| !p.number() && filled(p.col));
                 let name = first && row.len() == 1 && row[0].span == 1 && above.len() > 1 && small && above[0].col == 0;
                 // A name on two lines, with the row's values at the middle of them.
@@ -1567,7 +1665,7 @@ fn read(side: &Side, region: &Region, faces: &mut Faces) -> Option<Table> {
     let members = lines.iter().flat_map(|l| &l.words).flat_map(|w| &w.glyphs).filter_map(|g| at.get(&std::ptr::from_ref(*g)).copied()).collect();
     notes.extend(notes_under(side, region, size, faces));
     let (label, caption) = region.caption.as_ref().map_or_else(Default::default, |c| (c.label.clone(), c.runs.clone()));
-    Some(Table { page: 0, label, caption, notes, columns: cols.len(), widths, left: x0.min(cols[0].0), area: region.area, rows: out, header, members })
+    Some(Table { commas: false, page: 0, label, caption, notes, columns: cols.len(), widths, left: x0.min(cols[0].0), area: region.area, rows: out, header, members })
 }
 
 /// The notes in small type under a table.
@@ -1722,6 +1820,35 @@ mod tests {
         format!("BT /F1 9 Tf {x} {y} Td ({t}) Tj ET ")
     }
 
+    /// "0,12" and "1.131.058" are numbers where the tables of a paper write them so. The caption
+    /// stands right under the short last line of a paragraph, and "A. Fixed" is a row of its own.
+    #[test]
+    fn decimal_commas_and_dots_between_thousands() {
+        let mut c = put(50, 712, "In this business there are three parts of the costs that have to be paid by each of the farmers,") + &put(50, 701, "and they are shown in the Table") + &put(50, 690, "Table 6. Mean costs of production, receipts and income of the pig farms of the district in the year 2026");
+        let mut row = |y: i32, t: [&str; 4]| (0..4).filter(|k| !t[*k].is_empty()).for_each(|k| c.push_str(&put([50, 80, 220, 300][k], y, t[k])));
+        row(670, ["No", "Description", "Cost", "Share"]);
+        for (k, t) in [["I", "Housing", "1.106.225", "0,69"], ["II", "Operating costs", "", ""], ["", "A. Fixed", "", ""], ["", "Shed", "221.245", "12,50"], ["", "Tools", "\\2612.853.513", "3,125"], ["", "Total", "854", "n.d."]].into_iter().enumerate() {
+            row(655 - 12 * k as i32, t);
+        }
+        for y in [682, 666, 588] {
+            c.push_str(&format!("50 {y} m 340 {y} l S "));
+        }
+        let t = &page_with(&c)[0];
+        assert_eq!((t.label.as_str(), t.rows.len(), t.commas), ("Table 6", 7, true), "{:?}", t.grid());
+        let n: Vec<_> = t.rows.iter().flatten().filter_map(|c| t.number(c)).collect();
+        assert_eq!(n, [(1106225.0, 0, true), (0.69, 2, false), (221245.0, 0, true), (12.5, 2, false), (-2853513.0, 0, true), (3.125, 3, false), (854.0, 0, false)]);
+        let list = Table { rows: [["1,4", "3,1"], ["1,2,5", "4,2"]].map(|r| r.into_iter().enumerate().map(|(col, t)| Cell { col, span: 1, runs: vec![Run { text: t.into(), ..Run::default() }], ..Cell::default() }).collect()).to_vec(), commas: true, ..Table::default() };
+        assert_eq!((list.number(&list.rows[0][0]), list.number(&list.rows[0][1])), (None, Some((3.1, 1, false))));
+        // Two references are no number, and one such paper writes the others with a point.
+        assert_eq!((number_in("1,2", false), number_in("1.234,56", true), number_in("0.5", true), number_in("1.2.3", true), number_in("4,", true)), (None, Some((1234.56, 2, true)), Some((0.5, 1, false)), None, None));
+        let mut c = put(50, 700, "Table 1. Runs");
+        for i in 0..6 {
+            c += &(put(50, 680 - 12 * i, &format!("SF{i}7")) + &put(150, 680 - 12 * i, &format!("{i},{}", i + 1)) + &put(300, 680 - 12 * i, &format!("1,{i}00")));
+        }
+        let t = &page_with(&c)[0];
+        assert_eq!((t.commas, t.number(&t.rows[2][1]), t.number(&t.rows[2][2])), (false, None, Some((1200.0, 0, true))));
+    }
+
     /// Two tables side by side whose lines stand at one height are two tables.
     #[test]
     fn tables_side_by_side_are_read_apart() {
@@ -1770,6 +1897,14 @@ mod tests {
             c.push_str(&format!("50 {y} m 340 {y} l S "));
         }
         assert_eq!(page_with(&c)[0].grid()[0], ["Index", "{1013}", "{1012}", "{1011}", "{1010}", "{1122}"]);
+        let mut c = put(50, 700, "Table 3. Correlations") + &put(130, 676, "Attribution Attribution Stability Instability") + &put(135, 665, "internal") + &put(177, 665, "external") + &put(50, 650, "Academic success");
+        for (x, t) in [(141, "0.42"), (184, "0.25"), (223, "0.36"), (260, "0.18")] {
+            c.push_str(&put(x, 650, t));
+        }
+        for y in [688, 660, 645] {
+            c.push_str(&format!("50 {y} m 340 {y} l S "));
+        }
+        assert_eq!(page_with(&c)[0].grid()[0], ["", "Attribution internal", "Attribution external", "Stability", "Instability"]);
     }
 
     /// Rows after a line of words, with their cells in the same columns, are of the same table.
@@ -1847,7 +1982,7 @@ mod tests {
 
     #[test]
     fn captions_are_told_from_mentions() {
-        for (line, label) in [("Table 3. Olivine", "Table 3"), ("TABLE II Results", "Table II"), ("Table S4 (continued)", "Table S4"), ("Table EA-2 (next three pages). Olivine", "Table EA-2"), ("T A B L E 1 Olivine", "Table 1"), ("T able 2. Olivine", "Table 2"), ("Table 4.2 Ages", "Table 4.2"), ("Table 1", "Table 1")] {
+        for (line, label) in [("Table 3. Olivine", "Table 3"), ("TABLE II Results", "Table II"), ("Tabela 1- Distribuição", "Table 1"), ("Таблица 2 – Состав", "Table 2"), ("3 lentelė. Tyrimo medžiaga", "Table 3"), ("Quadro 1 – Conjuntos", "Quadro 1"), ("Table S4 (continued)", "Table S4"), ("Table EA-2 (next three pages). Olivine", "Table EA-2"), ("T A B L E 1 Olivine", "Table 1"), ("T able 2. Olivine", "Table 2"), ("Table 4.2 Ages", "Table 4.2"), ("Table 1", "Table 1")] {
             assert_eq!(caption_label(line).as_deref(), Some(label), "{line}");
         }
         for line in ["Table 3 shows that olivine", "Table 3. There", "table 3. Olivine", "Tables 1 and 2", "Table 2 (rows 5 to 9) and Figs. 3-6 summarize", "Tablet 1"] {

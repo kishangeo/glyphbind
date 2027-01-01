@@ -247,7 +247,11 @@ pub fn pdf_to_cbz(snap: &crate::render::RenderSnapshot, pages: &[u32], dpi: f32)
 
 /// The document as an EPUB 3 e-book: text by sections (first bookmark level), reflowable.
 pub fn pdf_to_epub(doc: &Document, title: &str) -> Result<Vec<u8>> {
-    let sections = crate::convert::to_html_sections(doc, title);
+    let mut pictures: Vec<(String, Vec<u8>)> = Vec::new();
+    let sections = crate::convert::html_sections(doc, title, &mut |kind, data| {
+        pictures.push((format!("p{:03}.{kind}", pictures.len() + 1), data.to_vec()));
+        pictures[pictures.len() - 1].0.clone()
+    });
     let chapters: Vec<(String, String)> = sections.into_iter().filter(|(n, _)| n != "index.html").collect();
     if chapters.is_empty() {
         return Err(bad("The document has no text"));
@@ -261,12 +265,19 @@ pub fn pdf_to_epub(doc: &Document, title: &str) -> Result<Vec<u8>> {
     let mut nav = String::new();
     let h1 = regex::Regex::new(r"<h1>(.*?)</h1>").unwrap();
     let nav_re = regex::Regex::new(r"<nav>.*?</nav>").unwrap();
+    for (name, data) in &pictures {
+        zip.add(&format!("OEBPS/{name}"), data)?;
+        items.push_str(&format!("<item id=\"{}\" href=\"{name}\" media-type=\"image/{}\"/>", name.replace('.', "-"), name.rsplit('.').next().unwrap_or("png")));
+    }
+    // (An e-book has pages of its own.)
+    let page = regex::Regex::new(r#"<p class="page" id="(page\d+)">[^<]*</p>"#).unwrap();
     for (i, (name, html)) in chapters.iter().enumerate() {
         let file = format!("c{:03}.xhtml", i + 1);
         let heading = h1.captures(html).map(|c| c[1].to_string()).unwrap_or_else(|| name.clone());
         // XHTML: the section's body, with void tags closed.
         let body = body_of(html).replace("<br>", "<br/>").replace("<hr>", "<hr/>");
         let body = nav_re.replace_all(&body, "");
+        let body = page.replace_all(&body, r#"<div id="$1"></div>"#);
         zip.add(&format!("OEBPS/{file}"), format!("<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>{heading}</title></head><body>{body}</body></html>").as_bytes())?;
         items.push_str(&format!("<item id=\"c{i}\" href=\"{file}\" media-type=\"application/xhtml+xml\"/>"));
         spine.push_str(&format!("<itemref idref=\"c{i}\"/>"));

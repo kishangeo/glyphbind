@@ -13,7 +13,7 @@ use crate::theme;
 
 type Frac = (f64, f64);
 
-fn frac(rect: Rect, p: Pos2) -> Frac {
+pub fn frac(rect: Rect, p: Pos2) -> Frac {
     (((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64, ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0) as f64)
 }
 
@@ -26,7 +26,7 @@ fn rgb(c: [f32; 3]) -> Color32 {
 }
 
 /// A user-space box on `page` as a screen rectangle over the page image.
-fn user_rect(app: &GlyphbindApp, page: u32, r: [f64; 4], img: Rect) -> Option<Rect> {
+pub fn user_rect(app: &GlyphbindApp, page: u32, r: [f64; 4], img: Rect) -> Option<Rect> {
     let doc = &app.session.as_ref()?.document;
     let a = page_user_to_frac(doc, page, r[0], r[1]).ok()?;
     let b = page_user_to_frac(doc, page, r[2], r[3]).ok()?;
@@ -38,6 +38,21 @@ fn zoom_with_wheel(ui: &Ui, app: &mut GlyphbindApp) {
     if zoom_delta != 1.0 && ui.rect_contains_pointer(ui.max_rect()) {
         zoom_by(app, zoom_delta);
         app.zoom_focus = ui.ctx().pointer_hover_pos();
+    }
+    // Two fingers move the page under a tool that draws with one; what the first of them had
+    // begun to draw is taken back.
+    let fingers = ui.ctx().multi_touch().filter(|_| page_sense(app).senses_drag());
+    let was = app.two_fingers;
+    app.two_fingers = fingers.is_some() || was && ui.input(|i| i.any_touches() || i.pointer.any_released());
+    if let Some(f) = fingers {
+        if !was {
+            app.drag_from = None;
+            if ui.ctx().dragged_id().is_some() {
+                app.ink_strokes.pop();
+            }
+        }
+        app.hand_pan += f.translation_delta;
+        app.zoom_focus = app.zoom_focus.map(|_| f.center_pos - f.translation_delta);
     }
     // Pressing anywhere in the view forgets the last spot; a click on a page sets it again.
     if ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(ui.max_rect()) {
@@ -109,6 +124,9 @@ fn banner(ui: &mut Ui, app: &mut GlyphbindApp) {
                     }
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if super::touch() && super::touch::mark_choice(ui, app) {
+                        return;
+                    }
                     let prompt = format!("✚  {}", super::instruction(app.click_tool.prompt()));
                     ui.add(egui::Label::new(RichText::new(prompt).color(Color32::WHITE).strong()).truncate());
                 });
@@ -222,6 +240,7 @@ pub enum SelAction {
     CopyMarkdown,
     Cite,
     SearchLibrary,
+    ReadAloud,
 }
 
 /// "(Tiwari et al. 2025, p. 4)" from the paper's looked-up reference or its properties.
@@ -245,7 +264,9 @@ fn short_cite(app: &GlyphbindApp, page: u32) -> String {
 
 /// Carries out `action` on the current text selection.
 pub fn apply_selection(ctx: &egui::Context, app: &mut GlyphbindApp, action: SelAction) {
-    if matches!(action, SelAction::Highlight | SelAction::Underline | SelAction::StrikeOut | SelAction::Note) && !app.settings.author_asked {
+    // (On a phone a plain mark is one tap: the name, and the keyboard with it, comes with the first note.)
+    let plain = !super::touch() && matches!(action, SelAction::Highlight | SelAction::Underline | SelAction::StrikeOut);
+    if (plain || matches!(action, SelAction::Note)) && !app.settings.author_asked {
         let ctx = ctx.clone();
         return app.named(move |app| apply_selection(&ctx, app, action));
     }
@@ -294,17 +315,12 @@ pub fn apply_selection(ctx: &egui::Context, app: &mut GlyphbindApp, action: SelA
             app.edit(|d| glyphbind_core::text::replace_paragraph(d, page, rect, &new).map(|(n, scale)| if scale < 0.999 { format!("Rewrote the paragraph on page {page} ({n} line(s), set at {:.0} % size to fit its space)", scale * 100.0) } else { format!("Rewrote the paragraph on page {page} ({n} line(s))") }));
         }
         SelAction::Clear => app.text_selection = None,
+        SelAction::ReadAloud => crate::actions::read_selection(app),
         SelAction::CopyMarkdown | SelAction::Cite => {
             // Lines joined, words broken by a hyphen at a line end mended.
             let mut joined = String::new();
             for l in text.lines() {
-                let l = l.trim();
-                if joined.ends_with('-') && l.chars().next().is_some_and(char::is_lowercase) {
-                    joined.pop();
-                } else if !joined.is_empty() {
-                    joined.push(' ');
-                }
-                joined.push_str(l);
+                glyphbind_core::text::join_line(&mut joined, l.trim());
             }
             let cite = short_cite(app, page);
             let out = if action == SelAction::Cite { format!("“{joined}” {cite}") } else { format!("> {joined}
@@ -343,17 +359,20 @@ pub fn apply_selection(ctx: &egui::Context, app: &mut GlyphbindApp, action: SelA
 /// A small toolbar floating over the top of the page while text is selected; it does
 /// not move the page. It can be turned off (right-click menu), leaving the right-click menu.
 fn selection_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
+    if super::touch() {
+        return super::touch::card(ui, app);
+    }
     let Some(sel) = &app.text_selection else { return };
     if !app.settings.selection_toolbar.unwrap_or(true) {
         return;
     }
-    let chars = sel.lines.iter().map(|l| l.text.chars().count()).sum::<usize>();
+    let words = sel.counts().words;
     let anchor = ui.max_rect().center_top() + vec2(0.0, 10.0);
     let mut action = None;
     egui::Area::new(Id::unique("selection_toolbar")).order(egui::Order::Foreground).fixed_pos(anchor).pivot(Align2::CENTER_TOP).show(ui.ctx(), |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{chars} chars")).small().color(theme::muted(app.dark)));
+                ui.label(RichText::new(format!("{words} word{}", if words == 1 { "" } else { "s" })).small().color(theme::muted(app.dark)));
                 ui.separator();
                 for (icon, a, tip) in [
                     ("📋", SelAction::Copy, "Copy (Ctrl+C)"),
@@ -366,6 +385,7 @@ fn selection_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
                     ("M↓", SelAction::CopyMarkdown, "Copy as Markdown (a quote with its source)"),
                     ("“", SelAction::Cite, "Copy the quote with a citation (author, year, page)"),
                     ("📚", SelAction::SearchLibrary, "Find this text in your Library of PDFs"),
+                    ("🔊", SelAction::ReadAloud, "Read the selected text aloud (again: stop)"),
                     ("⬛", SelAction::Redact, "Mark for redaction"),
                 ] {
                     let mut t = RichText::new(icon).size(15.0);
@@ -404,9 +424,24 @@ fn selection_bar(ui: &mut Ui, app: &mut GlyphbindApp) {
     }
 }
 
+fn all_text(ui: &mut Ui, app: &mut GlyphbindApp, page: u32) {
+    if ui.button("🔡  Select all text on this page").clicked() {
+        app.select_all_text(page);
+        ui.close();
+    }
+    if ui.button("📄  Copy all text on this page").clicked() {
+        if let Some(s) = &app.session {
+            ui.ctx().copy_text(glyphbind_core::text::page_text(&s.document, page));
+            app.status_message = format!("Copied the text of page {page}.");
+        }
+        ui.close();
+    }
+}
+
 /// Right-click menu on a page: actions for the selected text, then page and view actions.
 fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
     let has_sel = app.text_selection.as_ref().is_some_and(|s| s.page == page);
+    let scanned = app.glyphs(page).iter().all(|g| g.text.trim().is_empty());
     let mut sel_action = None;
     if has_sel {
         for (label, a) in [
@@ -459,6 +494,13 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
         }
         ui.separator();
     } else {
+        if super::touch() && !scanned {
+            all_text(ui, app, page);
+        }
+        if scanned && ui.button("🔤  Recognize the text (OCR)").on_hover_text("This page is a picture: its text can be selected, copied and searched once it is recognized").clicked() {
+            super::tools::start_ocr(ui.ctx(), app, vec![page]);
+            ui.close();
+        }
         if ui.button("🔖  Add bookmark").clicked() {
             let title = format!("Page {}", app.page_label(page));
             app.edit(|d| glyphbind_core::outline::add_bookmark(d, &title, page).map(|_| format!("Added bookmark \"{title}\"")));
@@ -472,17 +514,8 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
         }
         ui.separator();
     }
-    if ui.button("🔡  Select all text on this page").clicked() {
-        let lines = glyphbind_core::text::reading_lines(&app.glyphs(page));
-        app.text_selection = (!lines.is_empty()).then_some(TextSelection { page, lines });
-        ui.close();
-    }
-    if ui.button("📄  Copy all text on this page").clicked() {
-        if let Some(s) = &app.session {
-            ui.ctx().copy_text(glyphbind_core::text::page_text(&s.document, page));
-            app.status_message = format!("Copied the text of page {page}.");
-        }
-        ui.close();
+    if !scanned && (has_sel || !super::touch()) {
+        all_text(ui, app, page);
     }
     if ui.button("📝  Add a sticky note here").clicked() {
         app.named(move |app| {
@@ -539,7 +572,7 @@ fn page_menu(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, at: (f64, f64)) {
     }
     ui.separator();
     let mut floating = app.settings.selection_toolbar.unwrap_or(true);
-    if ui.checkbox(&mut floating, "Show the floating toolbar for selected text").changed() {
+    if !super::touch() && ui.checkbox(&mut floating, "Show the floating toolbar for selected text").changed() {
         app.settings.selection_toolbar = Some(floating);
         app.settings.save();
     }
@@ -788,10 +821,12 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
             painter.rect_stroke(sr.expand(2.0), 2.0, Stroke::new(1.5_f32, theme::accent(app.dark)), egui::StrokeKind::Middle);
         }
     }
+    let mut on_screen: Option<Rect> = None;
     if let Some(sel) = &app.text_selection {
         if sel.page == page {
             for l in &sel.lines {
                 if let Some(sr) = user_rect(app, page, l.bbox, img) {
+                    on_screen = Some(on_screen.map_or(sr, |s| s.union(sr)));
                     // Coloured from the paper under the line, not the app theme.
                     let (a, b) = (frac(img, sr.min), frac(img, sr.max));
                     let light = crate::render_worker::brightness_in(page, [a.0 as f32, a.1 as f32, b.0 as f32, b.1 as f32]).unwrap_or_else(paper_brightness) >= 128.0;
@@ -800,6 +835,7 @@ fn overlays(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
             }
         }
     }
+    app.sel_rect = on_screen.or(app.sel_rect);
     for (p, r) in &app.redaction_marks {
         if *p == page {
             if let Some(sr) = user_rect(app, page, *r, img) {
@@ -1208,7 +1244,7 @@ fn commit_drag(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
             }
         }
         ClickTool::Highlight | ClickTool::Underline | ClickTool::StrikeOut => {
-            let lines: Vec<[f64; 4]> = text_in_rect(&app.glyphs(page), rect).into_iter().map(|l| l.bbox).collect();
+            let lines: Vec<[f64; 4]> = marked_text(app, page, from, to).unwrap_or_else(|| text_in_rect(&app.glyphs(page), rect).into_iter().map(|l| l.bbox).collect());
             let kind = match app.click_tool {
                 ClickTool::Underline => TextMarkup::Underline,
                 ClickTool::StrikeOut => TextMarkup::StrikeOut,
@@ -1493,7 +1529,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
     ui.spacing_mut().scroll = page_scroll_style();
     let mut area = ScrollArea::both().auto_shrink(false);
     if app.hand_pan != egui::Vec2::ZERO {
-        app.pan_to = Some((app.view_scroll.0 - std::mem::take(&mut app.hand_pan)).max(egui::Vec2::ZERO));
+        app.pan_to = Some((app.pan_to.unwrap_or(app.view_scroll.0) - std::mem::take(&mut app.hand_pan)).max(egui::Vec2::ZERO));
     }
     if app.scroll_by != 0.0 {
         app.pan_to = Some(egui::vec2(app.view_scroll.0.x, (app.view_scroll.0.y + app.scroll_by).max(0.0)));
@@ -1518,7 +1554,7 @@ pub fn single(ui: &mut Ui, app: &mut GlyphbindApp) {
                     if mine {
                         overlays(ui, app, page, img);
                     }
-                    page_input(ui, app, page, &shown, img, &mut clicked_at, &mut drag_done);
+                    page_input(ui, app, page, &shown, (img, mine.then_some(texture_id)), &mut clicked_at, &mut drag_done);
                     if pending {
                         let spot = Rect::from_min_size(img.right_top() + vec2(-36.0, 12.0), vec2(24.0, 24.0));
                         ui.put(spot, egui::Spinner::new());
@@ -1608,7 +1644,11 @@ fn follow_link(ui: &Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Respons
     }
 }
 
-fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Response, img: Rect, clicked_at: &mut Option<(u32, Frac)>, drag_done: &mut Option<(u32, Frac, Frac)>) {
+/// (`img`: where the page is on the screen; `picture`: what is painted there.)
+fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Response, (img, picture): (Rect, Option<egui::TextureId>), clicked_at: &mut Option<(u32, Frac)>, drag_done: &mut Option<(u32, Frac, Frac)>) {
+    if super::touch::hold(ui, app, page, shown, img, picture) || app.two_fingers {
+        return;
+    }
     let tool = if app.click_tool == ClickTool::None { ClickTool::SelectText } else { app.click_tool };
     if shown.secondary_clicked() {
         if let Some(p) = shown.interact_pointer_pos() {
@@ -1616,7 +1656,10 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
         }
     }
     let at = if app.menu_at.0 == page { app.menu_at.1 } else { (0.5, 0.5) };
-    shown.context_menu(|ui| page_menu(ui, app, page, at));
+    // (A finger that rests while it draws or marks asks for no menu.)
+    if !super::touch() || matches!(app.click_tool, ClickTool::None | ClickTool::Hand | ClickTool::SelectText) {
+        shown.context_menu(|ui| page_menu(ui, app, page, at));
+    }
     // The last spot clicked (or where a selection started) centres the zoom buttons while it
     // is in view.
     if shown.clicked() || shown.drag_started() {
@@ -1655,7 +1698,14 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
             let hit = app.annotations.iter().filter(|a| a.page == page && a.subtype != "FreeText").find(|a| user_rect(app, page, a.rect, img).is_some_and(|r| r.expand(1.0).contains(pos))).map(|a| a.index);
             if hit.is_some() {
                 app.start_comment_edit(page, hit);
+            } else if tool == ClickTool::SelectText && super::touch::select_word(app, page, img, pos).is_some() {
+                return;
             }
+        }
+        // Three clicks: the whole line.
+        if shown.triple_clicked() && tool == ClickTool::SelectText {
+            select_text(app, page, (0.0, frac(img, pos).1), (1.0, frac(img, pos).1));
+            return;
         }
         let hit = app.annotations.iter().filter(|a| a.page == page && !a.contents.is_empty()).find(|a| user_rect(app, page, a.rect, img).is_some_and(|r| r.expand(1.0).contains(pos)));
         if let Some(a) = hit {
@@ -1791,7 +1841,7 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
             app.ink_strokes = vec![ui.input(|i| i.pointer.press_origin()).map(|p| frac(img, p)).into_iter().collect()];
         }
         if shown.dragged() {
-            if let (Some(p), Some(stroke)) = (ui.ctx().pointer_latest_pos(), app.ink_strokes.last_mut()) {
+            if let (Some(p), Some(stroke)) = (super::pointer(ui.ctx()), app.ink_strokes.last_mut()) {
                 stroke.push(frac(img, p));
             }
         }
@@ -1810,7 +1860,7 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
             app.ink_strokes.push(start.into_iter().collect());
         }
         if shown.dragged() {
-            if let (Some(p), Some(stroke)) = (ui.ctx().pointer_latest_pos(), app.ink_strokes.last_mut()) {
+            if let (Some(p), Some(stroke)) = (super::pointer(ui.ctx()), app.ink_strokes.last_mut()) {
                 let f = frac(img, p);
                 if stroke.last() != Some(&f) {
                     stroke.push(f);
@@ -1828,13 +1878,20 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
                 app.drag_from = Some((page, frac(img, p)));
             }
         }
-        if let (Some((p0, from)), Some(p)) = (app.drag_from, ui.ctx().pointer_latest_pos()) {
+        if let (Some((p0, from)), Some(p)) = (app.drag_from, super::pointer(ui.ctx())) {
             if p0 == page {
-                drag_preview(ui, app, img, from, p);
+                match marked_text(app, page, from, frac(img, p)) {
+                    Some(lines) => {
+                        for r in lines.iter().filter_map(|l| user_rect(app, page, *l, img)) {
+                            ui.painter_at(img).rect_filled(r, 0.0, rgb(app.markup_color).gamma_multiply(0.35));
+                        }
+                    }
+                    None => drag_preview(ui, app, img, from, p),
+                }
             }
         }
         if shown.drag_stopped() {
-            if let (Some((p0, from)), Some(p)) = (app.drag_from.take(), ui.ctx().pointer_latest_pos()) {
+            if let (Some((p0, from)), Some(p)) = (app.drag_from.take(), super::pointer(ui.ctx())) {
                 if p0 == page {
                     let p = if matches!(tool, ClickTool::Measure | ClickTool::Calibrate) && ui.input(|i| i.modifiers.shift) { straighten(screen(img, from), p) } else { p };
                     *drag_done = Some((page, from, frac(img, p)));
@@ -1844,7 +1901,7 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
     }
     // Live selection while dragging.
     if tool == ClickTool::SelectText && shown.dragged() {
-        if let (Some((p0, from)), Some(p)) = (app.drag_from, ui.ctx().pointer_latest_pos()) {
+        if let (Some((p0, from)), Some(p)) = (app.drag_from, super::pointer(ui.ctx())) {
             if p0 == page {
                 select_text(app, page, from, frac(img, p));
             }
@@ -1852,11 +1909,24 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
     }
 }
 
+/// The text from where a finger went down to where it is now, for marking: as it is read, not what
+/// is inside a box. None where it did not start on text (an area is marked then) or with a mouse.
+fn marked_text(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) -> Option<Vec<[f64; 4]>> {
+    if !super::touch() || !matches!(app.click_tool, ClickTool::Highlight | ClickTool::Underline | ClickTool::StrikeOut) {
+        return None;
+    }
+    let doc = app.session.as_ref().map(|s| &s.document)?;
+    let user = |f: Frac| glyphbind_core::stamp::page_frac_to_user(doc, page, f.0, f.1).ok();
+    let (a, b) = (user(from)?, user(to)?);
+    let glyphs = app.glyphs(page);
+    glyphbind_core::text::word_at(&glyphs, a)?;
+    Some(glyphbind_core::text::select_over(&glyphs, &[a, b])?.lines.into_iter().map(|l| l.bbox).collect())
+}
+
 fn select_text(app: &mut GlyphbindApp, page: u32, from: Frac, to: Frac) {
     let Some(doc) = app.session.as_ref().map(|s| &s.document) else { return };
     let (Ok(a), Ok(b)) = (glyphbind_core::stamp::page_frac_to_user(doc, page, from.0, from.1), glyphbind_core::stamp::page_frac_to_user(doc, page, to.0, to.1)) else { return };
-    let lines = glyphbind_core::text::select_between(&app.glyphs(page), a, b);
-    app.text_selection = (!lines.is_empty()).then_some(TextSelection { page, lines });
+    app.text_selection = glyphbind_core::text::select_over(&app.glyphs(page), &[a, b]).map(|s| TextSelection { page, lines: s.lines, ends: s.ends });
 }
 
 /// Another page view was chosen (`cols` pages side by side, 0 = one page at a time): it opens
@@ -1949,6 +2019,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     // Last frame's zoom, document and view's top-left on screen.
     let anchor_id = Id::unique("continuous_zoom_anchor");
     let zoom_from = ui.data(|d| d.get_temp::<(f32, u64, Rect)>(anchor_id));
+    let zoomed = zoom_from.filter(|a| a.1 == app.doc_serial && (a.0 - laid_zoom).abs() > 1e-4);
     let banner_id = Id::unique("continuous_banner");
     let banner_now = app.click_tool != ClickTool::None;
     let banner_changed = ui.data(|d| d.get_temp::<bool>(banner_id)) == Some(!banner_now);
@@ -1976,10 +2047,10 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
     } else if let Some(spot) = go_to {
         let p = app.selected_page;
         area = area.vertical_scroll_offset((tops[p as usize - 1] - GAP + spot * page_height(p)).max(0.0));
-    } else if app.hand_pan != egui::Vec2::ZERO {
+    } else if app.hand_pan != egui::Vec2::ZERO && zoomed.is_none() {
         let pan = std::mem::take(&mut app.hand_pan);
         area = area.scroll_offset((vec2(app.cont_offset_x, app.cont_offset) - pan).max(egui::Vec2::ZERO));
-    } else if let Some((old_zoom, _, inner)) = zoom_from.filter(|a| a.1 == app.doc_serial && (a.0 - laid_zoom).abs() > 1e-4) {
+    } else if let Some((old_zoom, _, inner)) = zoomed {
         // The zoom changed (preset, fit, Ctrl+wheel): keep the focus point (pointer, last click,
         // or the middle of the view) still, up and down and sideways.
         let rel = focus.unwrap_or(if resized { inner.center_top() } else { inner.center() }) - inner.min;
@@ -1992,7 +2063,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
         let old_w = inner.width().max(old_widest + 2.0 * GAP);
         let new_w = inner.width().max(widest + 2.0 * GAP);
         let x = new_w / 2.0 + (c.x - old_w / 2.0) * laid_zoom / old_zoom;
-        area = area.scroll_offset((vec2(x, y) - rel).max(egui::Vec2::ZERO));
+        area = area.scroll_offset((vec2(x, y) - rel - std::mem::take(&mut app.hand_pan)).max(egui::Vec2::ZERO));
     } else if app.scroll_by != 0.0 {
         // Keys: a short glide, so the eye can follow where the text went.
         let step = app.scroll_by * (1.0 - (-25.0 * dt).exp());
@@ -2048,9 +2119,10 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
             painter.rect_filled(rect.translate(vec2(0.0, 3.0)).expand(2.0), 2.0, Color32::from_black_alpha(40));
             painter.rect_filled(rect, 0.0, Color32::WHITE);
             picture_areas(app, p);
-            match snapshot.as_ref().and_then(|s| app.strip.get(s, p, px)) {
+            let picture = snapshot.as_ref().and_then(|s| app.strip.get(s, p, px)).map(|t| t.id());
+            match picture {
                 Some(t) => {
-                    painter.image(t.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    painter.image(t, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 }
                 None => {
                     painter.text(rect.center(), Align2::CENTER_CENTER, app.page_label(p).to_string(), FontId::proportional(22.0), Color32::from_gray(170));
@@ -2061,7 +2133,7 @@ pub fn continuous(ui: &mut Ui, app: &mut GlyphbindApp, cols: u32) {
             }
             overlays(ui, app, p, rect);
             let resp = ui.interact(rect, Id::unique(("page_input", p)), page_sense(app));
-            page_input(ui, app, p, &resp, rect, &mut clicked_at, &mut drag_done);
+            page_input(ui, app, p, &resp, (rect, picture), &mut clicked_at, &mut drag_done);
             let mid = viewport.center().y;
             if y0 <= mid && mid <= y0 + h + GAP && visible_page.is_none() {
                 visible_page = Some(p);

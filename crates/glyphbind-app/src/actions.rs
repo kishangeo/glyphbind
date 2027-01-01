@@ -141,8 +141,9 @@ pub fn save(app: &mut GlyphbindApp) -> bool {
             app.confirm_sig_save = true;
             false
         }
-        Some(path) => save_to(app, path),
-        None => save_as(app),
+        // The damaged file may hold more than could be read: never write over it unasked.
+        Some(path) if app.session.as_ref().is_some_and(|s| !s.repaired) => save_to(app, path),
+        _ => save_as(app),
     }
 }
 
@@ -405,6 +406,7 @@ fn mapi_send(path: &std::path::Path, _: &str) -> Result<bool, String> {
 }
 
 /// Starts a helper program without a console window (the app is a GUI program).
+#[cfg_attr(mobile, allow(dead_code))]
 fn hide_console(cmd: &mut std::process::Command) {
     #[cfg(windows)]
     {
@@ -447,6 +449,15 @@ pub fn toggle_read_aloud(app: &mut GlyphbindApp) {
     }
     let what = format!("Reading page {} aloud…", app.selected_page);
     speak(app, text, what);
+}
+
+/// Reads the selected text aloud, or stops reading.
+pub fn read_selection(app: &mut GlyphbindApp) {
+    if app.speech.is_some() {
+        return toggle_read_aloud(app);
+    }
+    let text = app.text_selection.as_ref().map(|s| s.text()).unwrap_or_default();
+    speak(app, text, "Reading the selected text aloud…".into());
 }
 
 /// Reads from the current page to the end of the document (Acrobat's "Read to End").
@@ -592,7 +603,28 @@ pub fn add_validation_data(app: &mut GlyphbindApp, ctx: &egui::Context) {
     });
 }
 
+/// Phones: pages photographed with the camera, straightened and made searchable.
+#[cfg(mobile)]
+pub fn scan(app: &mut GlyphbindApp, ctx: &egui::Context, insert: bool) {
+    let ctx = ctx.clone();
+    crate::mobile::photo(
+        app,
+        Box::new(move |app, photos| {
+            let lang = app.ocr_lang.clone();
+            app.spawn_job(&ctx, "Reading the scanned page", move || {
+                let pictures: Vec<Vec<u8>> = photos.iter().filter_map(|p| std::fs::read(p).ok()).collect();
+                for p in &photos {
+                    let _ = std::fs::remove_file(p);
+                }
+                // (The iPhone's own scanner has cut the sheets out already.)
+                JobResult::Scanned(glyphbind_core::ocr::scan_to_pdf(&pictures, !cfg!(target_os = "ios"), &lang).map_err(|e| e.to_string()), insert)
+            });
+        }),
+    );
+}
+
 /// Acquires one page from a scanner (Windows Image Acquisition).
+#[cfg(not(mobile))]
 pub fn scan(app: &mut GlyphbindApp, ctx: &egui::Context, insert: bool) {
     if !cfg!(windows) {
         app.status_message = "Scanning is available on Windows (WIA).".into();
@@ -608,7 +640,7 @@ pub fn scan(app: &mut GlyphbindApp, ctx: &egui::Context, insert: bool) {
         hide_console(&mut cmd); // the scanner dialog itself still shows
         let out = cmd.output();
         let result = match out {
-            Ok(_) if path.is_file() => std::fs::read(&path).map_err(|e| e.to_string()),
+            Ok(_) if path.is_file() => std::fs::read(&path).map_err(|e| e.to_string()).and_then(|img| glyphbind_core::media::images_to_pdf(&[img]).map_err(|e| e.to_string())),
             Ok(o) => Err({
                 let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
                 if err.is_empty() { "Scan cancelled".into() } else { err.lines().next().unwrap_or_default().to_string() }
@@ -616,7 +648,7 @@ pub fn scan(app: &mut GlyphbindApp, ctx: &egui::Context, insert: bool) {
             Err(e) => Err(e.to_string()),
         };
         let _ = std::fs::remove_file(&path);
-        crate::state::JobResult::Scanned(result, insert)
+        crate::state::JobResult::Scanned(result.map(|d| (d, 0)), insert)
     });
 }
 

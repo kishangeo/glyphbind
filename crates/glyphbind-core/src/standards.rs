@@ -36,7 +36,7 @@ pub fn unembedded_fonts(doc: &Document) -> Vec<String> {
             .and_then(|o| deref(doc, o).as_dict().ok())
             .is_some_and(|fd| fd.has(b"FontFile") || fd.has(b"FontFile2") || fd.has(b"FontFile3"));
         if !embedded {
-            let name = d.get(b"BaseFont").and_then(Object::as_name).map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
+            let name = d.get(b"BaseFont").and_then(|o| deref(doc, o).as_name()).map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
             if !out.contains(&name) {
                 out.push(name);
             }

@@ -1,6 +1,8 @@
 //! Comparing documents and converting their text to HTML and Word-readable RTF.
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
+use crate::office::{Block, Flow, Para, Prose};
+use crate::tables::Table;
 use lopdf::Document;
 
 fn page_lines(doc: &Document, page: u32) -> Vec<String> {
@@ -173,18 +175,91 @@ pub(crate) fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// The text layer as a simple HTML page, one section per page.
-pub fn to_html(doc: &Document, title: &str) -> String {
-    let mut out = format!(
-        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{}</title>\n<style>body{{font-family:Georgia,serif;max-width:46em;margin:2em auto;line-height:1.5}}h2{{font:600 0.9em sans-serif;color:#666;border-top:1px solid #ddd;padding-top:1em}}</style></head><body>\n",
-        html_escape(title)
-    );
-    for (p, lines) in (1..).zip(crate::text::by_page(1..=doc.get_pages().len() as u32, |p| page_lines(doc, p))) {
-        out.push_str(&format!("<h2>Page {p}</h2>\n"));
-        for l in lines {
-            out.push_str(&format!("<p>{}</p>\n", html_escape(&l)));
+/// The pages as HTML: headings, whole paragraphs, tables and figures, as in the Word export.
+/// `picture` keeps the file of a figure ("png" or "jpeg") and tells its address.
+fn html_pages(doc: &Document, picture: &mut dyn FnMut(&str, &[u8]) -> String) -> Vec<(u32, String)> {
+    let Flow { blocks, figures, drawn } = crate::office::flow(doc);
+    let mut out: Vec<(u32, String)> = Vec::new();
+    for block in blocks {
+        if let Block::Page(p) = block {
+            out.push((p, format!("<p class=\"page\" id=\"page{p}\">Page {p}</p>\n")));
+            continue;
+        }
+        let Some((_, html)) = out.last_mut() else { continue };
+        match block {
+            Block::Text(t, Para::Heading1) => html.push_str(&format!("<h2>{}</h2>\n", prose_html(&t))),
+            Block::Text(t, Para::Heading2) => html.push_str(&format!("<h3>{}</h3>\n", prose_html(&t))),
+            Block::Text(t, Para::Normal | Para::Quote) => html.push_str(&format!("<p>{}</p>\n", prose_html(&t))),
+            Block::Table(t) => html.push_str(&table_html(&t)),
+            Block::Picture(n) => {
+                if let Some((kind, data)) = &drawn[n] {
+                    html.push_str(&format!("<p><img src=\"{}\" alt=\"{}\"/></p>\n", picture(kind, data), html_escape(figures[n].name()).replace('"', "&quot;")));
+                }
+            }
+            _ => {}
         }
     }
+    out
+}
+
+fn script_html(text: &str, script: i8) -> String {
+    let s = html_escape(text);
+    match script {
+        1 => format!("<sup>{s}</sup>"),
+        -1 => format!("<sub>{s}</sub>"),
+        _ => s,
+    }
+}
+
+fn prose_html(t: &Prose) -> String {
+    t.runs().iter().map(|r| script_html(&r.0, r.1)).collect()
+}
+
+fn prose_rtf(t: &Prose) -> String {
+    let run = |(t, script): &(String, i8)| match script {
+        1 => format!("{{\\super {}}}", rtf_escape(t)),
+        -1 => format!("{{\\sub {}}}", rtf_escape(t)),
+        _ => rtf_escape(t),
+    };
+    t.runs().iter().map(run).collect()
+}
+
+fn table_html(t: &Table) -> String {
+    let mut out = String::from("<table>\n");
+    for (k, row) in t.rows.iter().enumerate() {
+        let tag = if k < t.header { "th" } else { "td" };
+        out.push_str("<tr>");
+        let mut c = 0;
+        while c < t.columns {
+            let cell = row.iter().find(|x| x.col == c);
+            let span = cell.map_or(1, |x| x.span.max(1));
+            let wide = if span > 1 { format!(" colspan=\"{span}\"") } else { String::new() };
+            let text: String = cell.map_or(String::new(), |x| {
+                let tagged = |r: &crate::tables::Run| {
+                    let s = script_html(&r.text, r.script);
+                    if r.italic { format!("<i>{s}</i>") } else { s }
+                };
+                x.runs.iter().map(tagged).collect()
+            });
+            out.push_str(&format!("<{tag}{wide}>{text}</{tag}>"));
+            c += span;
+        }
+        out.push_str("</tr>\n");
+    }
+    out + "</table>\n"
+}
+
+/// A picture written into the page itself.
+fn data_address(kind: &str, data: &[u8]) -> String {
+    format!("data:image/{kind};base64,{}", crate::ai::base64(data))
+}
+
+const STYLE: &str = "p,h1,h2,h3,td,th,figcaption{unicode-bidi:plaintext}body{font-family:Georgia,serif;max-width:46em;margin:2em auto;padding:0 1em;line-height:1.5}img{max-width:100%}table{border-collapse:collapse;font-size:.85em;margin:1em 0;display:block;overflow-x:auto}th,td{padding:.2em .6em;border-bottom:1px solid #ddd;text-align:start;vertical-align:top}.page{font:600 0.8em sans-serif;color:#666;border-top:1px solid #ddd;padding-top:.4em}nav{font:0.9em sans-serif;border-bottom:1px solid #ddd;padding-bottom:.5em}nav a{margin-right:1em}";
+
+/// The document as one HTML page, its figures inside it.
+pub fn to_html(doc: &Document, title: &str) -> String {
+    let mut out = format!("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{}</title>\n<style>{STYLE}</style></head><body>\n", html_escape(title));
+    out.extend(html_pages(doc, &mut data_address).into_iter().map(|p| p.1));
     out.push_str("</body></html>\n");
     out
 }
@@ -194,6 +269,12 @@ pub fn to_html(doc: &Document, title: &str) -> String {
 /// each section has links to the contents and the previous / next section. Pages
 /// before the first bookmark become "Front matter". Returns (file name, HTML) pairs.
 pub fn to_html_sections(doc: &Document, title: &str) -> Vec<(String, String)> {
+    html_sections(doc, title, &mut data_address)
+}
+
+/// [`to_html_sections`], with the figures where `picture` puts them.
+pub(crate) fn html_sections(doc: &Document, title: &str, picture: &mut dyn FnMut(&str, &[u8]) -> String) -> Vec<(String, String)> {
+    let pages = html_pages(doc, picture);
     let total = doc.get_pages().len() as u32;
     // The top level, or the first level below it with several bookmarks (a chapter
     // whose only top-level bookmark is its own title).
@@ -205,7 +286,7 @@ pub fn to_html_sections(doc: &Document, title: &str) -> Vec<(String, String)> {
     if starts.first().is_none_or(|s| s.0 > 1) {
         starts.insert(0, (1, if starts.is_empty() { title.to_string() } else { "Front matter".into() }));
     }
-    let style = "<style>body{font-family:Georgia,serif;max-width:46em;margin:2em auto;line-height:1.5}nav{font:0.9em sans-serif;border-bottom:1px solid #ddd;padding-bottom:.5em}nav a{margin-right:1em}h2{font:600 0.9em sans-serif;color:#666;border-top:1px solid #ddd;padding-top:1em}</style>";
+    let style = format!("<meta name=\"viewport\" content=\"width=device-width\"><style>{STYLE}</style>");
     let file = |i: usize| format!("section{:02}.html", i + 1);
     let mut out = Vec::new();
     let mut index = format!("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{t}</title>{style}</head><body>\n<h1>{t}</h1>\n<ol>\n", t = html_escape(title));
@@ -221,12 +302,7 @@ pub fn to_html_sections(doc: &Document, title: &str) -> Vec<(String, String)> {
         }
         nav.push_str("</nav>\n");
         let mut html = format!("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{}</title>{style}</head><body>\n{nav}<h1>{}</h1>\n", html_escape(name), html_escape(name));
-        for p in *start..=end {
-            html.push_str(&format!("<h2>Page {p}</h2>\n"));
-            for l in page_lines(doc, p) {
-                html.push_str(&format!("<p>{}</p>\n", html_escape(&l)));
-            }
-        }
+        html.extend(pages.iter().filter(|(p, _)| (*start..=end).contains(p)).map(|p| p.1.as_str()));
         html.push_str(&nav);
         html.push_str("</body></html>\n");
         out.push((file(i), html));
@@ -284,17 +360,45 @@ fn rtf_escape(s: &str) -> String {
     out
 }
 
-/// The text layer as RTF, which Word, LibreOffice and WordPad open. One page per page.
+/// The document as RTF, which Word, LibreOffice and WordPad open: headings, whole paragraphs,
+/// tables and figures, as in the Word export.
 pub fn to_rtf(doc: &Document) -> String {
+    const WIDTH: f64 = 9000.0; // of the text, in twentieths of a point
+    let Flow { blocks, figures, drawn } = crate::office::flow(doc);
     let mut out = String::from("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\f0\\fs22\n");
-    let n = doc.get_pages().len() as u32;
-    for (p, lines) in (1..).zip(crate::text::by_page(1..=n, |p| page_lines(doc, p))) {
-        for l in lines {
-            out.push_str(&rtf_escape(&l));
-            out.push_str("\\par\n");
-        }
-        if p < n {
-            out.push_str("\\page\n");
+    for block in blocks {
+        match block {
+            Block::Text(_, Para::PageBreak) => out.push_str("\\page\n"),
+            Block::Text(t, Para::Heading1) => out.push_str(&format!("\\pard\\sb240\\sa120{{\\b\\fs28 {}}}\\par\n", prose_rtf(&t))),
+            Block::Text(t, Para::Heading2) => out.push_str(&format!("\\pard\\sb200\\sa80{{\\b {}}}\\par\n", prose_rtf(&t))),
+            Block::Text(t, _) => out.push_str(&format!("\\pard\\sa120 {}\\par\n", prose_rtf(&t))),
+            Block::Table(t) => {
+                let all = t.widths.iter().sum::<f64>().max(1.0);
+                for row in &t.rows {
+                    let (mut ends, mut cells, mut c) = (String::new(), String::new(), 0);
+                    while c < t.columns {
+                        let cell = row.iter().find(|x| x.col == c);
+                        c += cell.map_or(1, |x| x.span.max(1));
+                        ends.push_str(&format!("\\cellx{}", (t.widths.iter().take(c).sum::<f64>() / all * WIDTH).round()));
+                        for r in cell.iter().flat_map(|x| &x.runs) {
+                            let set = [(r.bold, "\\b"), (r.italic, "\\i"), (r.script > 0, "\\super"), (r.script < 0, "\\sub")].iter().filter(|s| s.0).map(|s| s.1).collect::<String>();
+                            cells.push_str(&format!("{{{set}\\fs18 {}}}", rtf_escape(&r.text)));
+                        }
+                        cells.push_str("\\cell ");
+                    }
+                    out.push_str(&format!("\\trowd\\trgaph50{ends}\n\\pard\\intbl {cells}\\row\n"));
+                }
+                out.push_str("\\pard\\par\n");
+            }
+            Block::Picture(n) => {
+                if let (Some((kind, data)), Some(a)) = (&drawn[n], figures[n].area) {
+                    let (w, h) = ((a[2] - a[0]) * 20.0, (a[3] - a[1]) * 20.0);
+                    let k = (WIDTH / w).min(1.0);
+                    let hex: String = data.iter().map(|b| format!("{b:02x}")).collect();
+                    out.push_str(&format!("\\pard\\sa120{{\\pict\\{kind}blip\\picwgoal{}\\pichgoal{} {hex}}}\\par\n", (w * k).round(), (h * k).round()));
+                }
+            }
+            Block::Page(_) => {}
         }
     }
     out.push('}');
@@ -322,6 +426,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn web_page_and_rtf_have_whole_paragraphs() {
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        let lines = ["The shear veins of the meteorite hold ringwoodite, majorite and other high-", "pressure minerals, and the grains beside them are < 5 µm wide and were trans-", "formed in the solid state while the melt was hot."];
+        crate::stamp::add_text_block(&mut doc, 1, 0.1, 0.1, &lines.map(String::from), &crate::stamp::TextStyle { size: 10.0, ..Default::default() }, 12.0).unwrap();
+        let whole = "other high-pressure minerals, and the grains beside them are ";
+        let html = to_html(&doc, "Veins");
+        assert!(html.contains(&format!("{whole}&lt; 5 µm wide and were transformed in the solid")) && html.contains("id=\"page1\""), "{html}");
+        assert_eq!(html.matches("<p>").count(), 1, "{html}");
+        let rtf = to_rtf(&doc);
+        assert!(rtf.contains(whole) && rtf.matches("\\par\n").count() == 1, "{rtf}");
+        let table = Table { rows: vec![vec![crate::tables::Cell { col: 0, span: 2, runs: vec![crate::tables::Run { text: "SiO".into(), ..Default::default() }, crate::tables::Run { text: "2".into(), script: -1, ..Default::default() }], ..Default::default() }]], header: 1, columns: 3, widths: vec![10.0; 3], ..Default::default() };
+        assert_eq!(table_html(&table), "<table>\n<tr><th colspan=\"2\">SiO<sub>2</sub></th><th></th></tr>\n</table>\n");
+    }
+
+    #[test]
     fn html_splits_at_top_level_bookmarks() {
         let mut doc = crate::pages::blank_document(200.0, 200.0);
         for i in 1..4 {
@@ -334,7 +453,7 @@ mod tests {
         assert_eq!(names, ["index.html", "section01.html", "section02.html", "section03.html"]);
         assert!(files[0].1.contains("Front matter") && files[0].1.contains("pages 3–4") && files[0].1.contains("Methods &amp; results"));
         assert!(files[2].1.contains("href=\"section01.html\"") && files[2].1.contains("href=\"section03.html\""));
-        assert!(files[3].1.contains("<h2>Page 4</h2>") && !files[3].1.contains("section04"));
+        assert!(files[3].1.contains("id=\"page4\"") && !files[3].1.contains("section04"));
     }
 
     fn s(v: &[&str]) -> Vec<String> {

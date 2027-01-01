@@ -233,6 +233,9 @@ fn welcome(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     }
                     ui.add_space(4.0);
                 }
+                if cfg!(any(mobile, feature = "demo")) && card_sized(ui, app, "📷", "Scan with the camera", "Paper into a searchable PDF", vec2(width, 72.0)) {
+                    actions::scan(app, ctx, false);
+                }
             } else {
                 ui.allocate_ui(vec2(width, 130.0), |ui| {
                     ui.horizontal(|ui| {

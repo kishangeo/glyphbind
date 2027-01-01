@@ -11,6 +11,8 @@ use crate::text::{Glyph, TextLine};
 pub struct Reference {
     /// Its number in a numbered list.
     pub number: Option<u32>,
+    /// The label of a list that has those instead of numbers, as mathematicians do: "Zim89" of "[Zim89]".
+    pub label: String,
     /// First author's surname, lower case (author–year lists).
     pub author: String,
     /// "1999", "2004a"…
@@ -25,6 +27,8 @@ pub struct Reference {
 pub struct References {
     pub entries: Vec<Reference>,
     pub numbered: bool,
+    /// The paper cites "[12]", not with raised numbers: those are powers, isotopes or addresses.
+    pub in_brackets: bool,
     /// Page and top of the "References" heading: citations are not looked for below it.
     pub start: Option<(u32, f64)>,
     /// Left edge of that heading when it stands in the right column: the left column goes on below.
@@ -41,9 +45,24 @@ pub struct Spot {
 pub(crate) fn is_heading(text: &str) -> bool {
     // Also with a section number before it ("7. References") or the gaps small capitals leave
     // ("R eferences").
-    let t = text.trim().trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ').trim_end_matches([':', '.']);
+    let t = text.trim().trim_start_matches(|c: char| c.is_ascii_digit() || ".- [【〔".contains(c)).trim_end_matches([':', '.', ']', '】', '〕', ' ', '：']);
     let t: String = t.to_lowercase().split_whitespace().collect();
     matches!(t.as_str(), "references" | "referencesandnotes" | "bibliography" | "literaturecited" | "referencescited" | "citedliterature" | "referencelist" | "supplementaryreferences" | "supplementalreferences")
+        // (As misspelt in print.)
+        || matches!(t.as_str(), "refrences" | "refernces" | "refereces" | "referances" | "referrences" | "refferences" | "referencess")
+}
+
+/// As `is_heading`, in the languages papers are written in, and words that may also head a column.
+pub(crate) fn is_foreign_heading(text: &str) -> bool {
+    let t = text.trim().trim_start_matches(|c: char| c.is_ascii_digit() || ".- [【〔".contains(c)).trim_end_matches([':', '.', ']', '】', '〕', ' ', '：']);
+    let t: String = t.to_lowercase().split_whitespace().collect();
+    const OTHERS: &str = " référence références référencesbibliographiques bibliographie literatur literaturverzeichnis literaturhinweise schrifttum quellenverzeichnis referencias referenciasbibliográficas referenciasbibliograficas \
+        bibliografía bibliografia bibliografíacitada literaturacitada referências referênciasbibliográficas referenciasbibliográficas riferimentibibliografici bibliografiaessenziale referințe referințebibliografice bibliografie \
+        литература списоклитературы библиографическийсписок библиография использованнаялитература списокиспользованнойлитературы литературы література списоклітератури списоквикористанихджерел списоквикористаноїлітератури литератураиизточници референце \
+        daftarpustaka daftarrujukan daftarreferensi rujukan pustaka kaynaklar kaynakça 参考文献 引用文献 引用・参考文献 参考文献： 參考文獻 참고문헌 인용문헌 piśmiennictwo literatura literaturacytowana bibliografija literatūra irodalom irodalomjegyzék hivatkozások \
+        kirjallisuus lähteet viitteet lähdeluettelo referenser litteratur litteraturförteckning referanser litteraturliste kildeliste källor literatuur literatuurlijst referenties منابع فهرستمنابع المراجع المصادر المصادروالمراجع المراجعوالمصادر قائمةالمراجع مراجع מקורות \
+        tàiliệuthamkhảo เอกสารอ้างอิง βιβλιογραφία viri workscited listofreferences reference literature citedreferences bibliographicreferences referencesandfurtherreading ";
+    !t.is_empty() && OTHERS.split(' ').any(|h| h == t)
 }
 
 /// The year of a whole reference: the one in brackets where it ends with such a year ("52, 1903
@@ -67,8 +86,20 @@ fn numbered_prefix(line: &str) -> Option<(u32, &str)> {
     }
     let n: u32 = t2[..digits].parse().ok()?;
     let rest = &t2[digits..];
+    // "2-Stravynski A", "8- Antony MM": a dash too, before a name.
+    let dashed = rest.strip_prefix(['-', '–', '—']).filter(|r| r.trim_start().starts_with(char::is_uppercase));
+    if let Some(name) = dashed {
+        return Some((n, name.trim_start()));
+    }
     let rest = rest.strip_prefix([']', '.', ')']).unwrap_or(rest);
     (rest.starts_with(' ') || rest.is_empty()).then_some((n, rest.trim_start()))
+}
+
+/// The label at the start of an entry, and what follows: "[Zim89] A. Zimmermann".
+fn label_of(line: &str) -> Option<(&str, &str)> {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let c = RE.get_or_init(|| regex::Regex::new(r"^\s*\[(\p{Lu}[\p{L}+]{0,7}’?\d\d[a-z]?)\]\s*(.*)$").unwrap()).captures(line)?;
+    Some((c.get(1)?.as_str(), c.get(2)?.as_str()))
 }
 
 /// The first year-like token, e.g. "1999" or "2004a".
@@ -154,7 +185,12 @@ fn column_lines(doc: &Document, page: u32) -> Vec<TextLine> {
     // A manuscript's margin line numbers are neither text nor a column of their own.
     let margin = crate::peerreview::line_numbers(doc, page);
     let numbers_a_line = |text: &str, b: &[f64; 4]| margin.iter().any(|(n, y)| (y - (b[1] + b[3]) / 2.0).abs() < 1.0 && text == n.to_string());
-    for line in crate::text::glyph_lines(&glyphs) {
+    let lines = crate::text::glyph_lines(&glyphs);
+    // Where text begins after a gap or at a line's start: many times at the same place, it is the
+    // edge of a column, however narrow the gutter (three columns 10 pt apart, as the GSA prints).
+    let begins: Vec<f64> = lines.iter().flat_map(|l| (0..l.len()).filter(|&i| i == 0 || l[i].bbox[0] - l[i - 1].bbox[2] > 0.9 * l[i].size).map(|i| l[i].bbox[0])).collect();
+    let edge = |x: f64| begins.iter().filter(|y| (*y - x).abs() <= 1.0).count() >= 8;
+    for line in lines {
         let mut start = 0;
         for i in 1..=line.len() {
             // A wide gap cuts the line; in the middle of the page a narrower one does too, since
@@ -166,7 +202,7 @@ fn column_lines(doc: &Document, page: u32) -> Vec<TextLine> {
                 let label = line[start..i].iter().map(|g| g.text.as_str()).collect::<String>();
                 let label = label.trim_end_matches(['.', ']', ')']).trim_start_matches('[');
                 let number = !label.is_empty() && label.len() <= 3 && label.chars().all(|c| c.is_ascii_digit()) && gap < line[i].size * 3.0;
-                start == 0 && numbers_a_line(label, &line[0].bbox) || !number && (gap > (line[i].size * 1.5).max(6.0) || (gap > line[i].size.min(line[i - 1].size).max(4.0) && middle(line[i].bbox[0] - gap / 2.0)))
+                start == 0 && numbers_a_line(label, &line[0].bbox) || !number && (gap > (line[i].size * 1.5).max(6.0) || (gap > line[i].size.min(line[i - 1].size).max(4.0) && middle(line[i].bbox[0] - gap / 2.0)) || (gap > 0.9 * line[i].size && edge(line[i].bbox[0])))
             };
             if cut {
                 let seg = &line[start..i];
@@ -182,7 +218,15 @@ fn column_lines(doc: &Document, page: u32) -> Vec<TextLine> {
     sizes.sort_by(f64::total_cmp);
     let median = sizes.get(sizes.len() / 2).copied().unwrap_or(10.0);
     segs.retain(|s| s.text.chars().filter(|c| c.is_alphanumeric()).count() >= 3 || s.size >= median * 0.85);
-    let starts = column_starts(segs.iter().map(|s| s.bbox[0]).collect());
+    let mut starts = column_starts(segs.iter().map(|s| s.bbox[0]).collect());
+    // The last two or three lines of a list, on top of a column of their own.
+    if let Some(&last) = starts.last() {
+        let right = segs.iter().filter(|s| (last - 2.0..last + 20.0).contains(&s.bbox[0])).map(|s| s.bbox[2]).fold(last, f64::max);
+        let beyond: Vec<f64> = segs.iter().map(|s| s.bbox[0]).filter(|x| *x > right).collect();
+        if beyond.len() >= 2 {
+            starts.push(beyond.into_iter().fold(f64::MAX, f64::min));
+        }
+    }
     let col = |x: f64| starts.iter().rposition(|s| *s <= x + 0.5).unwrap_or(0);
     segs.sort_by(|a, b| col(a.bbox[0]).cmp(&col(b.bbox[0])).then(b.bbox[3].total_cmp(&a.bbox[3])));
     segs.retain(|s| !s.text.is_empty());
@@ -259,13 +303,21 @@ fn unheaded_list(pages: &[(u32, Vec<TextLine>)]) -> Option<(u32, usize)> {
 /// "Surname, A." / "Le Bas, M.J." / "SMITH J.": how an entry of an author-year list starts.
 fn author_start() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    RE.get_or_init(|| regex::Regex::new(r"^[A-Z][\p{L}'’-]+(?:\s+[\p{L}'’-]+){0,2},?\s+(?:[A-Z]\.|[A-Z][a-z]?\.?-?[A-Z]?\.)").unwrap())
+    RE.get_or_init(|| regex::Regex::new(r"^\p{Lu}[\p{L}'’-]+(?:\s+[\p{L}'’-]+){0,2},?\s+(?:\p{Lu}\.|\p{Lu}\p{Ll}?\.?-?\p{Lu}?\.)").unwrap())
 }
 
 /// "Bodinier JL, Garrido CJ": initials without full stops, among entries that have them.
 fn bare_initials_start() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| regex::Regex::new(r"^\p{Lu}[\p{L}'’-]+(?: [\p{L}'’-]+)?,? \p{Lu}{1,3}(?:, \p{Lu}|\. (?:19|20)\d\d| \((?:19|20)\d\d)").unwrap())
+}
+
+/// Whether a reference begins with its author, one way or another.
+pub(crate) fn begins_with_author(text: &str) -> bool {
+    // ("Gratton RG and Sneden C (1991)": too close to "Sample A and Sample B" to divide a list by.)
+    static TWO: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let two = TWO.get_or_init(|| regex::Regex::new(r"^\p{Lu}[\p{L}'’-]+,? \p{Lu}{1,3},? (?:and|&) \p{Lu}[\p{L}'’-]+,? \p{Lu}{1,3}\b").unwrap());
+    [author_start(), bare_initials_start(), initials_start(), two].iter().any(|r| r.is_match(text.trim()))
 }
 
 /// "30 July 2014; accepted 22 October 2014": no reference 30.
@@ -318,14 +370,51 @@ pub fn reference_list(doc: &Document) -> References {
         lines.retain(|l| !header.is_match(l.text.trim()));
     }
     // The last heading in the document.
-    let headings: Vec<(u32, usize)> = pages.iter().rev().flat_map(|(p, lines)| (0..lines.len()).rev().filter(|i| is_heading(&lines[*i].text)).map(|i| (*p, i))).collect();
-    let list = list_after(doc, &pages, headings.first().copied());
-    if list.entries.len() >= 5 {
-        return list;
+    let headings = |is: fn(&str) -> bool| -> Vec<(u32, usize)> { pages.iter().rev().flat_map(|(p, lines)| (0..lines.len()).rev().filter(|i| is(&lines[*i].text)).map(|i| (*p, i))).collect() };
+    let headings = Some(headings(is_heading)).filter(|h| !h.is_empty()).unwrap_or_else(|| headings(is_foreign_heading));
+    let mut list = list_after(doc, &pages, headings.first().copied());
+    // Nature prints a second list after the Methods, which goes on with the numbers of the first.
+    if let Some(first) = list.entries.first().and_then(|e| e.number).filter(|n| list.numbered && *n > 5) {
+        let one = headings.iter().skip(1).take(3).map(|h| list_after(doc, &pages, Some(*h)).entries).find(|e| e.first().is_some_and(|e| e.number == Some(1)) && e.iter().any(|e| e.number == Some(first - 1)));
+        if let Some(mut one) = one {
+            one.retain(|e| e.number.is_some_and(|n| n < first));
+            one.append(&mut list.entries);
+            list.entries = one;
+        }
     }
-    // (Or one before, with a real list: "References" may also stand in a note on the supplement.)
-    let whole = |r: &References| r.entries.len() >= 10 && r.entries.iter().filter(|e| !e.year.is_empty()).count() * 10 >= r.entries.len() * 7;
-    headings.iter().skip(1).take(3).map(|h| list_after(doc, &pages, Some(*h))).find(whole).unwrap_or(list)
+    if list.entries.len() < 5 {
+        // (Or one before, with a real list: "References" may also stand in a note on the supplement.)
+        let whole = |r: &References| r.entries.len() >= 10 && r.entries.iter().filter(|e| !e.year.is_empty()).count() * 10 >= r.entries.len() * 7;
+        list = headings.iter().skip(1).take(3).map(|h| list_after(doc, &pages, Some(*h))).find(whole).unwrap_or(list);
+    }
+    if list.numbered {
+        let end = list.start.unwrap_or((u32::MAX, 0.0));
+        let body = pages.iter().flat_map(|(p, lines)| lines.iter().filter(move |l| *p < end.0 || *p == end.0 && l.bbox[1] >= end.1));
+        (list.numbered, list.in_brackets) = way_of_citing(body.map(|l| l.text.as_str()), &list, || {
+            let on_page = |p| crate::text::page_glyphs(doc, p).map_or(vec![], |glyphs| superscripts(&glyphs, p).iter().filter_map(|run| raised_numbers(run)).flatten().collect::<Vec<u32>>());
+            let all: std::collections::HashSet<u32> = crate::text::by_page(1..=n.min(end.0), on_page).into_iter().flatten().collect();
+            list.entries.iter().filter(|e| e.number.is_some_and(|n| all.contains(&n))).count()
+        });
+    }
+    list
+}
+
+/// Whether a paper with a numbered list cites by number, and that in brackets: some with one cite by
+/// name and year, "(Sharma et al., 2018)". `raised` counts the entries cited by raised numbers: those
+/// papers have numbers in brackets too, of their equations.
+fn way_of_citing<'a>(body: impl Iterator<Item = &'a str>, list: &References, raised: impl FnOnce() -> usize) -> (bool, bool) {
+    let names = References { numbered: false, ..list.clone() };
+    let (mut by_name, mut by_number) = (vec![false; list.entries.len()], vec![false; list.entries.len()]);
+    for line in body {
+        for (seen, refs) in [(&mut by_name, &names), (&mut by_number, list)] {
+            for i in citations_in(line, refs).into_iter().flat_map(|c| c.2) {
+                seen[i] = true;
+            }
+        }
+    }
+    let count = |v: &[bool]| v.iter().filter(|c| **c).count();
+    let (names, numbers, all) = (count(&by_name), count(&by_number), list.entries.len());
+    (names * 10 < all * 3 || names <= 2 * numbers, numbers * 2 >= all && numbers > 2 * raised())
 }
 
 /// The list under the heading `headed` (page, line), or one without a heading of its own.
@@ -339,10 +428,18 @@ fn list_after(doc: &Document, pages: &[(u32, Vec<TextLine>)], headed: Option<(u3
     };
     let heading = &pages[(hp - 1) as usize].1[hi];
     let start_top = heading.bbox[3];
-    let middle = crate::inspect::page_box(doc, ids[&hp], b"MediaBox").map_or(300.0, |b| (b[0] + b[2]) / 2.0);
+    let frame = |p: u32| crate::stamp::page_frame(doc, ids[&p]).0; // what is shown of the sheet
+    let middle = (frame(hp)[0] + frame(hp)[2]) / 2.0;
     let column = Some(heading.bbox[0]).filter(|x| *x > middle - 10.0);
     // Lines after the heading, without running headers and footers (top / bottom 6 % of a page).
-    let band = |p: u32| crate::inspect::page_box(doc, ids[&p], b"MediaBox").map_or((0.0, 792.0), |b| (b[1] + (b[3] - b[1]) * 0.06, b[3] - (b[3] - b[1]) * 0.06));
+    // (Of the whole sheet; 4 % of what is shown, where much of the sheet is cut off.)
+    let band = |p: u32| {
+        let f = frame(p);
+        let m = crate::inspect::page_box(doc, ids[&p], b"MediaBox").unwrap_or(f);
+        let cut = m[3] - m[1] > f[3] - f[1] + 20.0;
+        let (b, edge) = if cut { (f, 0.04) } else { (m, 0.06) };
+        (b[1] + (b[3] - b[1]) * edge, b[3] - (b[3] - b[1]) * edge)
+    };
     // A manuscript's margin line numbers are not reference numbers.
     let margin: std::collections::HashMap<u32, Vec<f64>> =
         pages.iter().filter(|(p, _)| *p >= hp).map(|(p, _)| (*p, crate::peerreview::line_numbers(doc, *p).into_iter().map(|n| n.1).collect())).collect();
@@ -369,12 +466,17 @@ fn list_after(doc: &Document, pages: &[(u32, Vec<TextLine>)], headed: Option<(u3
             let (lo, hi) = band(*p);
             // Text above a heading centred in its column, which was read after it, is not the list.
             let above = *p == hp && l.bbox[1] > start_top && l.bbox[0] < heading.bbox[2] + 20.0 && l.bbox[2] > heading.bbox[0] - 20.0;
-            l.bbox[1] > lo && l.bbox[3] < hi && !received().is_match(&l.text) && !is_line_number(*p, l) && !is_heading(&l.text) && !(above && centred)
+            l.bbox[1] > lo && l.bbox[3] < hi && !received().is_match(&l.text) && !is_line_number(*p, l) && !is_heading(&l.text) && !is_foreign_heading(&l.text) && !(above && centred)
         })
         .map(|(p, l)| (p, l.clone()))
         .collect();
     if let Some(rest) = body.first().and_then(|(_, l)| run_in_heading(&l.text)).map(str::to_string) {
         body[0].1.text = rest;
+    }
+    // The notes of the text behind a bibliography are no part of it.
+    let notes = |t: &str| matches!(t.trim().trim_end_matches([':', '.']).to_lowercase().as_str(), "notes" | "endnotes" | "end notes" | "notas" | "notas finales" | "notas finais" | "anmerkungen");
+    if let Some(end) = body.iter().position(|(_, l)| notes(&l.text)).filter(|i| *i >= 5) {
+        body.truncate(end);
     }
     // In a scan, "[5]" may have been read as "(5]" or "[5)".
     if body.iter().take(40).filter(|(_, l)| l.text.starts_with('[')).count() >= 3 {
@@ -391,6 +493,16 @@ fn list_after(doc: &Document, pages: &[(u32, Vec<TextLine>)], headed: Option<(u3
     if body.is_empty() {
         return References::default();
     }
+    let labelled = body.iter().filter(|(_, l)| label_of(&l.text).is_some()).count() >= 5;
+    if labelled {
+        // A label that hangs left of its entry was read as a line of its own.
+        while let Some(i) = body.iter().position(|(_, l)| label_of(&l.text).is_some_and(|(_, rest)| rest.is_empty())) {
+            let (p, mark) = body.remove(i);
+            let beside = |l: &TextLine| (l.bbox[1] - mark.bbox[1]).abs() < mark.size * 0.5 && l.bbox[0] > mark.bbox[0];
+            let Some(j) = body.iter().position(|(q, l)| *q == p && beside(l) && label_of(&l.text).is_none()) else { continue };
+            body[j].1.text = format!("{} {}", mark.text.trim(), body[j].1.text.trim());
+        }
+    }
     // Numbered when the first lines count 1, 2, 3…
     // (A line of a table, "3 3.073 67", is no entry.)
     let words = |t: &str| t.is_empty() || t.chars().filter(|c| c.is_alphabetic()).count() >= 3;
@@ -398,34 +510,56 @@ fn list_after(doc: &Document, pages: &[(u32, Vec<TextLine>)], headed: Option<(u3
     // A list that begins at the foot of a page may go on after a table: then all lines count.
     let reach = if body.first().is_some_and(|(_, l)| entry_number(&l.text) == Some(1)) { body.len() } else { 40 };
     let firsts: Vec<u32> = body.iter().filter(|(_, l)| !bracketed || l.text.starts_with('[')).take(reach).filter_map(|(_, l)| entry_number(&l.text)).collect();
-    let numbered = firsts.len() >= 3 && firsts.windows(2).filter(|w| w[1] == w[0] + 1).count() >= 2;
+    let numbered = !labelled && firsts.len() >= 3 && firsts.windows(2).filter(|w| w[1] == w[0] + 1).count() >= 2;
 
     let mut entries: Vec<Reference> = Vec::new();
     let push_line = |entries: &mut Vec<Reference>, l: &TextLine| {
         if let Some(e) = entries.last_mut() {
-            if doi_goes_on(&e.text, l.text.trim()) {
+            // "37, 165-" over "204."
+            let pages = || e.text.strip_suffix('-').is_some_and(|t| t.ends_with(|c: char| c.is_ascii_digit())) && l.text.trim().starts_with(|c: char| c.is_ascii_digit());
+            let line = l.text.trim();
+            if doi_goes_on(&e.text, line) || pages() {
                 // (With its hyphen, if it has one.)
-            } else if e.text.ends_with('-') {
-                e.text.pop();
-            } else {
-                e.text.push(' ');
+                e.text.push_str(line);
+                return;
             }
-            e.text.push_str(l.text.trim());
+            // Names in capitals: "KRO-" "NBERG".
+            if e.text.ends_with('-') && line.chars().take(2).filter(|c| c.is_uppercase()).count() == 2 {
+                e.text.pop();
+                e.text.push_str(line);
+                return;
+            }
+            crate::text::join_line(&mut e.text, line);
         }
     };
-    if numbered {
+    // A table or figure in the middle of a list, or behind it, goes with its caption's lines; so does
+    // what a journal prints at the end: "Manuscript received June 19, 2016", "Printed in USA".
+    static END: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let end = END.get_or_init(|| regex::Regex::new(r"(?i)^\W*(?:(?:(?:(?:revised|modified|final|original) )?(?:manuscript|version|paper|article) )?(?:version )?(?:received|accepted|revised|handled by|available online)\b.{0,60}$|(?:Fig|Figure|Table)s?\.? S\d+\b|printed in (?:the )?\p{L}+\b|e-?mail alerting services|para citar este|how to cite|cite this (?:article|paper)|como citar)").unwrap());
+    let captioned = |l: &TextLine| end.is_match(&l.text) || crate::tables::caption_label(&l.text).or_else(|| crate::figures::caption_label(&l.text)).is_some();
+    let mut aside = false;
+    if labelled {
+        for (p, l) in &body {
+            match label_of(&l.text) {
+                Some((label, rest)) => entries.push(Reference { number: None, label: label.into(), author: first_surname(rest), year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox }),
+                None => push_line(&mut entries, l),
+            }
+        }
+    } else if numbered {
         let mut next = firsts[0];
         let mut lines = 0;
         for (p, l) in &body {
-            match numbered_prefix(&l.text) {
+            aside |= captioned(l);
+            match numbered_prefix(&l.text).filter(|_| !bracketed || l.text.starts_with('[')) {
                 // Tolerate a few numbers that could not be read.
                 Some((k, rest)) if k >= next && k <= next + 3 && words(rest) => {
-                    entries.push(Reference { number: Some(k), author: first_surname(rest), year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
+                    aside = false;
+                    entries.push(Reference { number: Some(k), label: String::new(), author: first_surname(rest), year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
                     next = k + 1;
                     lines = 0;
                 }
                 // Without a heading the list shares its pages with the text, which is not part of it.
-                _ if unheaded.is_some() && lines > 8 => {}
+                _ if aside || unheaded.is_some() && lines > 8 => {}
                 _ => {
                     lines += 1;
                     push_line(&mut entries, l);
@@ -448,7 +582,23 @@ fn list_after(doc: &Document, pages: &[(u32, Vec<TextLine>)], headed: Option<(u3
         let count = |re: &regex::Regex| body.iter().filter(|(p, l)| (l.bbox[0] - left_of(*p, l.bbox[0])).abs() < 2.5 && re.is_match(l.text.trim())).count();
         let author_start = if count(initials_start()) > count(author_start()).max(2) { initials_start() } else { author_start() };
         let strict = body.iter().filter(|(_, l)| author_start.is_match(l.text.trim())).count() >= 3;
-        for (p, l) in &body {
+        // Where the entries plainly hang (their other lines are indented), or stand further apart than
+        // their lines do, that tells where they begin: "Krótki rys działalności…" has no author.
+        let indented = body.iter().filter(|(p, l)| (2.5..60.0).contains(&(l.bbox[0] - left_of(*p, l.bbox[0])))).count();
+        let hanging = indented * 4 >= body.len() && indented * 10 <= body.len() * 9;
+        let step = |i: usize| {
+            let ((p, a), (q, b)) = (body.get(i.checked_sub(1)?)?, body.get(i)?);
+            Some(a.bbox[1] - b.bbox[1]).filter(|d| p == q && *d > 0.0 && *d < 4.0 * b.size && (a.bbox[0] - b.bbox[0]).abs() < 40.0)
+        };
+        let mut steps: Vec<f64> = (1..body.len()).filter_map(step).collect();
+        steps.sort_by(f64::total_cmp);
+        let pitch = steps.get(steps.len() / 4).copied().unwrap_or(f64::MAX);
+        let wide = steps.iter().filter(|d| **d > pitch * 1.3).count();
+        let authors: Vec<f64> = (0..body.len()).filter(|i| author_start.is_match(body[*i].1.text.trim())).filter_map(step).collect();
+        let spaced = !hanging && wide >= 5 && wide * 5 >= steps.len() && authors.iter().filter(|d| **d > pitch * 1.3).count() * 10 >= authors.len() * 4;
+        // Entries that only their place tells.
+        let mut unnamed: Vec<usize> = Vec::new();
+        for (i, (p, l)) in body.iter().enumerate() {
             // The list ends at the figure captions or an appendix that may follow it.
             let t = l.text.trim().to_lowercase();
             if ["figure captions", "list of figures", "list of tables", "table captions", "appendix", "supplementary"].iter().any(|h| t.starts_with(h)) {
@@ -458,18 +608,39 @@ fn list_after(doc: &Document, pages: &[(u32, Vec<TextLine>)], headed: Option<(u3
             let at_left = (l.bbox[0] - left).abs() < 2.5 && l.text.chars().next().is_some_and(|c| c.is_uppercase());
             // (After a comma or "and" the authors go on: a manuscript's list may have no hanging indents.)
             let authors_go_on = entries.last().is_some_and(|e| year_in(&e.text).is_empty() && [",", "-", " and", " &"].iter().any(|w| e.text.ends_with(w)));
-            let starts = at_left && !authors_go_on && (!strict || author_start.is_match(l.text.trim()) || bare_initials_start().is_match(l.text.trim()));
+            let named = author_start.is_match(l.text.trim()) || bare_initials_start().is_match(l.text.trim());
+            let complete = || entries.last().is_some_and(|e| e.text.ends_with(['.', ')', ']', '/']) || e.text.ends_with(|c: char| c.is_ascii_digit()));
+            let starts = match step(i) {
+                Some(d) if spaced => at_left && (d > pitch * 1.3 && (named || complete()) || named && complete()),
+                _ if hanging && !aside => at_left && !authors_go_on && (!strict || named || complete()),
+                _ => at_left && !authors_go_on && (!strict && !aside || named),
+            };
+            let caption = captioned(l);
+            aside = caption || aside && !starts;
+            if aside {
+                continue;
+            }
             // (The one before must be complete: a year may also begin the second line of an entry.)
             let t = l.text.trim();
             let bare = t.starts_with(|c: char| c.is_ascii_digit()); // "1978. Title", the dash drawn as a line
             let again = same_author().is_match(t) && entries.last().is_some_and(|e| !year_in(&e.text).is_empty() && (!bare && e.text.ends_with('.') || e.text.trim_end_matches('.').ends_with(|c: char| c.is_ascii_digit())));
             if again {
                 let author = entries.last().map(|e| e.author.clone()).unwrap_or_default();
-                entries.push(Reference { number: None, author, year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
+                entries.push(Reference { number: None, label: String::new(), author, year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
             } else if starts || entries.is_empty() {
-                entries.push(Reference { number: None, author: first_surname(&l.text), year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
+                if !named {
+                    unnamed.push(entries.len());
+                }
+                entries.push(Reference { number: None, label: String::new(), author: first_surname(&l.text), year: String::new(), text: l.text.trim().to_string(), page: *p, bbox: l.bbox });
             } else {
                 push_line(&mut entries, l);
+            }
+        }
+        // Without a year it is the rest of the one before: "American Mineralogist, 98, 859–869." on a new page.
+        for i in unnamed.into_iter().rev().filter(|i| *i > 0) {
+            if reference_year(&entries[i].text).is_empty() && !["n.d.", "http", "(18", "(17"].iter().any(|w| entries[i].text.contains(w)) {
+                let rest = entries.remove(i).text;
+                crate::text::join_line(&mut entries[i - 1].text, &rest);
             }
         }
         // A list without hanging indents: one "entry" per line is meaningless, so give up.
@@ -491,11 +662,51 @@ fn list_after(doc: &Document, pages: &[(u32, Vec<TextLine>)], headed: Option<(u3
         close_doi_gaps(&mut e.text);
         e.year = reference_year(&e.text);
     }
+    linked_dois(doc, &body, &mut entries);
     // Without a heading, only a list whose entries mostly carry a year (not a figure's labels).
     if unheaded.is_some() && entries.iter().filter(|e| !e.year.is_empty()).count() * 10 < entries.len() * 7 {
         return References::default();
     }
-    References { entries, numbered, start: Some((hp, start_top)), column }
+    References { entries, numbered, in_brackets: false, start: Some((hp, start_top)), column }
+}
+
+/// The DOI the publisher linked an entry to, for those that print none ("[CrossRef]" in MDPI's
+/// journals, links over the whole entry in others), put at its end.
+fn linked_dois(doc: &Document, body: &[(u32, TextLine)], entries: &mut [Reference]) {
+    let mut links: Option<(u32, Vec<([f64; 4], String)>)> = None;
+    let mut k = 0;
+    for (p, l) in body {
+        if entries.get(k + 1).is_some_and(|e| e.page == *p && e.bbox == l.bbox) {
+            k += 1;
+        }
+        let Some(e) = entries.get_mut(k) else { return };
+        // (Text after the list is in no entry.)
+        let start: String = l.text.trim().chars().take(12).collect();
+        if crate::reference::reference_doi(&e.text).is_some() || !e.text.contains(start.trim_end_matches('-')) {
+            continue;
+        }
+        if links.as_ref().is_none_or(|(of, _)| of != p) {
+            let dois = crate::outline::page_links(doc, *p).into_iter().filter_map(|(r, to)| match to {
+                crate::outline::LinkTo::Web(u) if u.to_lowercase().contains("doi.org/10.") => {
+                    static ESC: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+                    let esc = ESC.get_or_init(|| regex::Regex::new("%([2-7][0-9A-Fa-f])").unwrap());
+                    let u = esc.replace_all(&u, |c: &regex::Captures| u8::from_str_radix(&c[1], 16).map_or(' ', char::from).to_string());
+                    crate::reference::find_doi(&u).map(|d| (r, d))
+                }
+                _ => None,
+            });
+            links = Some((*p, dois.collect()));
+        }
+        let on = |r: &[f64; 4]| {
+            let (x, y) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+            l.bbox[0] <= x && x <= l.bbox[2] && l.bbox[1] <= y && y <= l.bbox[3]
+        };
+        if let Some((_, d)) = links.iter().flat_map(|(_, v)| v).find(|(r, _)| on(r)) {
+            let kept = e.text.trim_end_matches(|c: char| c == ' ').trim_end_matches("[PubMed]").trim_end().trim_end_matches("[CrossRef]").trim_end().len();
+            e.text.truncate(kept);
+            e.text.push_str(&format!(" https://doi.org/{d}"));
+        }
+    }
 }
 
 /// Whether the DOI at the end of a line goes on at the start of the next ("10.1016/j.pepi." over
@@ -507,9 +718,17 @@ fn doi_goes_on(line: &str, next: &str) -> bool {
     if last.ends_with("doi.") && next.starts_with("org/") || last.ends_with("doi.org/") && next.starts_with("10.") {
         return true;
     }
+    // Springer's, set with spaces to break it at: "https:// doi. org/ 10. 1111/j. 1525-".
+    if line.ends_with('-') && next.starts_with(|c: char| c.is_ascii_digit()) && line.rfind("https:// doi. org/ 10. ").is_some_and(|i| line.len() - i < 60) {
+        return true;
+    }
     let Some(at) = last.find("10.").filter(|at| *at == 0 || last[..*at].ends_with(['/', ':'])) else { return false };
     let doi = &last[at..];
     let Some((_, name)) = doi.split_once('/') else { return more && doi == "10." && next.contains('/') };
+    // "10.1130/0091-7613(2002)030<0231:FWS>2.0.CO;2", broken before, in or after its "<…>".
+    if next.starts_with('<') && name.ends_with(|c: char| c.is_ascii_digit()) || name.contains('<') && more && (!name.contains('>') || name.ends_with('>')) {
+        return true;
+    }
     let numbers = name.split('.').filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())).count();
     match last.chars().last() {
         Some('/' | '-' | '_' | '(') => more,
@@ -521,12 +740,13 @@ fn doi_goes_on(line: &str, next: &str) -> bool {
 }
 
 /// Springer prints a reference's DOI with spaces to break it at ("https:// doi. org/ 10. 1016/j.
-/// gca. 2012. 12. 021"): closes them, up to a word that is not part of it.
+/// gca. 2012. 12. 021"): closes them, up to a word that is not part of it, or the year after it.
 fn close_doi_gaps(text: &mut String) {
     let Some(at) = text.find("https:// doi. org/ 10. ") else { return };
     let tail = text.split_off(at);
     let mut words = tail.split(' ').peekable();
-    while let Some(w) = words.next_if(|w| w.len() < 6 || !w.chars().all(char::is_alphabetic)) {
+    let year = |w: &str| w.starts_with('(') && w.trim_end_matches(['.', ',', ';']).len() == 6 && !year_in(w).is_empty();
+    while let Some(w) = words.next_if(|w| !year(w) && (w.len() < 6 || !w.chars().all(char::is_alphabetic))) {
         text.push_str(w);
     }
     for w in words {
@@ -559,6 +779,13 @@ pub(crate) fn union(gs: &[&Glyph]) -> [f64; 4] {
 
 /// Numbers in "12", "3, 5", "9–12", "27,28".
 fn number_list(inner: &str) -> Option<Vec<u32>> {
+    // (With the page meant: "[24, с. 654]", "[3, p. 12–15; 7]".)
+    static PAGE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    // Mathematicians: "[6, Section 4.2]", "[10, Theorem 1.3; 12]".
+    let page = PAGE.get_or_init(|| regex::Regex::new(r"(\d)\s*[,:]\s*(?:(?:[сcpsσ]|pp|стор|стр|pág|str|ss)\.\s*\d+(?:\s*[–-]\s*\d+)?|(?:§|(?:Section|Sect|Sec|Proposition|Prop|Theorem|Thm|Lemma|Corollary|Cor|Definition|Def|Chapter|Chap|Ch|Example|Remark|Appendix|App|Eq|Equation|Fig|Figure|Table|Page|page|Part|Kapitel|Satz)s?\b)[^;]*)").unwrap());
+    let inner = page.replace_all(inner, "$1");
+    // (Mistyped: "[13. 14, 15]".)
+    let inner = if inner.contains(',') { inner.replace(". ", ", ") } else { inner.into_owned() };
     let mut out = Vec::new();
     for part in inner.split([',', ';']) {
         let part = part.trim();
@@ -566,7 +793,7 @@ fn number_list(inner: &str) -> Option<Vec<u32>> {
             return None;
         }
         // Some of Elsevier's fonts say "e" or "^" for their dash ("[8e11]").
-        if let Some((a, b)) = part.split_once(['–', '-', '—', 'e', '^']) {
+        if let Some((a, b)) = part.split_once(['–', '-', '—', '‐', '‑', '−', 'e', '^']) {
             let (a, b): (u32, u32) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
             if b < a || b - a > 60 {
                 return None;
@@ -579,14 +806,22 @@ fn number_list(inner: &str) -> Option<Vec<u32>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// The numbers of a run found by `superscripts`.
+fn raised_numbers(run: &[&Glyph]) -> Option<Vec<u32>> {
+    let text: String = run.iter().map(|g| g.text.as_str()).collect();
+    number_list(text.trim_end_matches([',', '–', '-', '—']))
+}
+
 /// Superscript numbers on a page ("Mars¹⁻³", "fall⁵,⁶" in Nature-style papers): runs of small
 /// digits raised above the glyph just before them. Found glyph by glyph rather than per line,
 /// since a raised number can be grouped with the line above. Not unit exponents (µm², m²/s),
 /// ion charges (Fe²⁺) or the affiliation numbers of an author list.
-fn superscripts(glyphs: &[Glyph]) -> Vec<Vec<&Glyph>> {
+fn superscripts(glyphs: &[Glyph], page: u32) -> Vec<Vec<&Glyph>> {
     let mid = |g: &Glyph| (g.bbox[1] + g.bbox[3]) / 2.0;
     let digit = |g: &Glyph| !g.text.is_empty() && g.text.chars().all(|c| c.is_ascii_digit());
-    let num_part = |g: &Glyph| !g.text.is_empty() && g.text.chars().all(|c| c.is_ascii_digit() || ",–-—".contains(c));
+    let num_part = |g: &Glyph| !g.text.is_empty() && g.text.chars().all(|c| c.is_ascii_digit() || ",–-—‑".contains(c));
+    // Raised by a third to a half of the letters' size; the "3" of "SiO₃" in the line above stands higher.
+    let raised = |g: &Glyph, h: &Glyph| g.size < h.size * 0.85 && mid(g) > mid(h) + h.size * 0.12 && (g.bbox[1] + g.size * 0.2) - (h.bbox[1] + h.size * 0.2) < h.size * 0.65;
     // The glyph just left of `g`: of the same size on its baseline, or (a host) larger and lower.
     let left_of = |g: &Glyph, same_size: bool| -> Option<&Glyph> {
         glyphs
@@ -594,11 +829,12 @@ fn superscripts(glyphs: &[Glyph]) -> Vec<Vec<&Glyph>> {
             .filter(|h| !std::ptr::eq(*h, g) && !h.text.trim().is_empty())
             .filter(|h| {
                 let d = g.bbox[0] - h.bbox[2];
-                let near = d > -0.5 && d < h.size.max(g.size) * 0.3;
+                // (A citation may stand behind a space: "color. ²³,²⁴".)
+                let near = d > -0.5 && d < h.size.max(g.size) * if same_size { 0.3 } else { 0.6 };
                 near && if same_size {
                     (h.size - g.size).abs() < g.size * 0.15 && (mid(h) - mid(g)).abs() < g.size * 0.3
                 } else {
-                    g.size < h.size * 0.85 && mid(g) > mid(h) + h.size * 0.12 && g.bbox[1] < h.bbox[3]
+                    raised(g, h)
                 }
             })
             .min_by(|a, b| (g.bbox[0] - a.bbox[2]).abs().total_cmp(&(g.bbox[0] - b.bbox[2]).abs()))
@@ -606,14 +842,15 @@ fn superscripts(glyphs: &[Glyph]) -> Vec<Vec<&Glyph>> {
     let next_of = |g: &Glyph| -> Option<&Glyph> {
         glyphs
             .iter()
-            .filter(|h| !std::ptr::eq(*h, g) && (h.size - g.size).abs() < g.size * 0.15 && (mid(h) - mid(g)).abs() < g.size * 0.3)
-            .filter(|h| h.bbox[0] - g.bbox[2] > -0.5 && h.bbox[0] - g.bbox[2] < g.size * 0.3)
+            .filter(|h| !std::ptr::eq(*h, g) && !h.text.trim().is_empty() && (h.size - g.size).abs() < g.size * 0.15 && (mid(h) - mid(g)).abs() < g.size * 0.3)
+            // ("athletes⁶, ³⁴, ³⁵": with spaces behind the commas.)
+            .filter(|h| h.bbox[0] - g.bbox[2] > -0.5 && h.bbox[0] - g.bbox[2] < g.size * if g.text == "," { 0.7 } else { 0.3 })
             .min_by(|a, b| a.bbox[0].total_cmp(&b.bbox[0]))
     };
     let word_before = |host: &Glyph| -> String {
         let mut w = vec![host.text.as_str()];
         let mut cur = host;
-        while let Some(p) = left_of(cur, true).filter(|p| p.text.chars().all(char::is_alphabetic)) {
+        while let Some(p) = left_of(cur, true).filter(|p| p.text.chars().all(char::is_alphabetic) && cur.bbox[0] - p.bbox[2] < cur.size * 0.18) {
             w.push(p.text.as_str());
             cur = p;
             if w.len() > 30 {
@@ -628,12 +865,14 @@ fn superscripts(glyphs: &[Glyph]) -> Vec<Vec<&Glyph>> {
     let after = |g: &Glyph| -> Option<&Glyph> {
         glyphs
             .iter()
-            .filter(|h| !std::ptr::eq(*h, g) && !h.text.trim().is_empty() && g.size < h.size * 0.85 && mid(g) > mid(h) + h.size * 0.12 && g.bbox[1] < h.bbox[3])
+            .filter(|h| !std::ptr::eq(*h, g) && !h.text.trim().is_empty() && raised(g, h))
             .filter(|h| h.bbox[0] - g.bbox[2] > -0.5 && h.bbox[0] - g.bbox[2] < h.size * 0.5)
             .min_by(|a, b| a.bbox[0].total_cmp(&b.bbox[0]))
     };
     for g in glyphs.iter().filter(|g| digit(g)) {
-        if left_of(g, true).is_some_and(num_part) {
+        let behind_comma = || glyphs.iter().any(|h| h.text == "," && (h.size - g.size).abs() < g.size * 0.15 && (mid(h) - mid(g)).abs() < g.size * 0.5 && g.bbox[0] - h.bbox[2] > -0.5 && g.bbox[0] - h.bbox[2] < g.size * 0.7 && left_of(h, true).is_some_and(digit));
+        // (Or behind a sign: "mol⁻¹".)
+        if left_of(g, true).is_some() || behind_comma() && left_of(g, false).is_none() {
             continue; // inside a run that started earlier
         }
         let mut run = vec![g];
@@ -648,15 +887,26 @@ fn superscripts(glyphs: &[Glyph]) -> Vec<Vec<&Glyph>> {
         let line_start = host.is_none() && left_of(g, true).is_none() && !glyphs.iter().any(|h| h.bbox[2] <= g.bbox[0] + 0.5 && g.bbox[0] - h.bbox[2] < h.size * 1.5 && (mid(h) - mid(g)).abs() < h.size * 0.8 && !std::ptr::eq(h, g));
         let Some(host) = host.or_else(|| if line_start { after(run[run.len() - 1]) } else { None }) else { continue };
         let charge = next_of(run[run.len() - 1]).is_some_and(|n| !n.text.is_empty() && n.text.chars().all(|c| "+−-".contains(c)));
-        let word = if host.bbox[2] <= g.bbox[0] + 0.5 && host.text.chars().all(char::is_alphabetic) { word_before(host) } else { String::new() };
-        let unit = ["m", "cm", "mm", "km", "µm", "μm", "um", "nm", "s", "g", "kg", "l"].contains(&word.as_str());
-        if !charge && !unit {
+        let word_of = |h: &Glyph| if h.bbox[2] <= g.bbox[0] + 0.5 && h.text.chars().all(char::is_alphabetic) { word_before(h) } else { String::new() };
+        let word = word_of(host);
+        let unit = ["m", "cm", "mm", "km", "µm", "μm", "um", "nm", "s", "g", "kg", "l", "sin", "cos", "tan", "log", "ln", "exp"].contains(&word.as_str());
+        let one = run.iter().all(|g| digit(g));
+        let small = run.len() == 1;
+        // "10⁵"; "R²", "πR²", "χ²", "Å³"; "¹⁸O", "¹Department" (a citation has a space behind it, or starts a line in small letters).
+        let ten = || host.text == "0" && left_of(host, true).is_some_and(|h| h.text == "1");
+        let symbol = word.chars().count() == 1 || word.chars().any(|c| matches!(c, '\u{370}'..='\u{3ff}' | '\u{c5}' | '\u{212b}')) && word.chars().count() < 4;
+        let before_capital = || after(run[run.len() - 1]).filter(|h| line_start || h.bbox[0] - run[run.len() - 1].bbox[2] < h.size * 0.12).is_some_and(|h| h.text.starts_with(char::is_uppercase));
+        // (But "at 1350 °C²³".)
+        if !charge && !(small && (unit || symbol)) && !(one && (ten() || before_capital())) {
+            // ("heated.²": the word before the full stop.)
+            let word = if ".,;:)".contains(host.text.as_str()) { left_of(host, true).map_or(String::new(), word_of) } else { word };
             runs.push((run, word, mid(host)));
         }
     }
-    // An author list: several names on one line, each followed by its affiliation number.
+    // An author list: several names on one line, each followed by its affiliation number; not
+    // "by Apollo¹³ and Luna¹⁴", nor what stands in the other column of the page.
     let named = |y: f64| runs.iter().filter(|(_, w, m)| (m - y).abs() < 2.0 && w.starts_with(char::is_uppercase)).count();
-    let keep: Vec<bool> = runs.iter().map(|(_, _, m)| named(*m) < 2).collect();
+    let keep: Vec<bool> = runs.iter().map(|(_, w, m)| named(*m) < if page == 1 { 2 } else { 3 } || w.starts_with(char::is_lowercase)).collect();
     runs.into_iter().zip(keep).filter(|(_, k)| *k).map(|((r, _, _), _)| r).collect()
 }
 
@@ -801,8 +1051,11 @@ fn citations_in(s: &str, refs: &References) -> Vec<(usize, usize, Vec<usize>)> {
             }
         }
         let chars: Vec<char> = s.chars().collect();
+        // (In a line written from right to left the brackets are turned round: "]9[".)
+        let rtl = chars.iter().any(|c| crate::text::is_rtl(*c));
         for (ci, open) in chars.iter().enumerate() {
             let close = match open {
+                ']' if rtl => '[',
                 '[' => ']',
                 '(' => ')',
                 _ => continue,
@@ -814,8 +1067,22 @@ fn citations_in(s: &str, refs: &References) -> Vec<(usize, usize, Vec<usize>)> {
             let t = ["refs.", "refs", "ref.", "ref"].iter().find_map(|p| t.strip_prefix(p)).unwrap_or(t);
             let Some(nums) = number_list(t) else { continue };
             let idx: Vec<usize> = nums.iter().filter_map(|n| by_number(*n)).collect();
-            // "(2004)" or "(1)" style numbers that are not references are ignored.
-            if idx.len() == nums.len() && !(nums.len() == 1 && nums[0] > 1800) {
+            // "(2004)" or "(1)" style numbers that are not references are ignored. (One entry of a
+            // long list may be missing: "[2–6, 8, 9]".)
+            if (idx.len() == nums.len() || nums.len() > 2 && idx.len() * 2 > nums.len()) && !(nums.len() == 1 && nums[0] > 1800) {
+                out.push((ci, cj, idx));
+            }
+        }
+        return out;
+    }
+    // "[Zim89, p. 67]", "[DH80, Zim89]".
+    if refs.entries.iter().any(|e| !e.label.is_empty()) {
+        let chars: Vec<char> = s.chars().collect();
+        for (ci, _) in chars.iter().enumerate().filter(|(_, c)| **c == '[') {
+            let Some(cj) = chars[ci + 1..].iter().position(|c| *c == ']').map(|k| ci + 1 + k) else { continue };
+            let inner: String = chars[ci + 1..cj].iter().collect();
+            let idx: Vec<usize> = inner.split([',', ';']).filter_map(|t| refs.entries.iter().position(|e| e.label == t.trim())).collect();
+            if !idx.is_empty() {
                 out.push((ci, cj, idx));
             }
         }
@@ -892,11 +1159,11 @@ pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot>
     if refs.numbered {
         out.extend(table_citations(&glyphs, refs));
         out.extend(split_ref_word(&crate::text::glyph_lines(&glyphs), refs));
-        for run in superscripts(&glyphs) {
-            let text: String = run.iter().map(|g| g.text.as_str()).collect();
-            let Some(nums) = number_list(text.trim_end_matches([',', '–', '-', '—'])) else { continue };
+        for run in if refs.in_brackets { vec![] } else { superscripts(&glyphs, page) } {
+            let Some(nums) = raised_numbers(&run) else { continue };
             let idx: Vec<usize> = nums.iter().filter_map(|n| refs.entries.iter().position(|e| e.number == Some(*n))).collect();
-            if idx.len() == nums.len() {
+            // (Of a long run one entry may be missing from the list, as above.)
+            if idx.len() == nums.len() || nums.len() > 2 && idx.len() * 2 > nums.len() {
                 out.push(Spot { bbox: union(&run), refs: idx });
             }
         }
@@ -917,8 +1184,11 @@ pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot>
                 let (mut s, mut map) = line_string(&part);
                 let (s2, map2) = line_string(&next);
                 if s.ends_with('-') && !refs.numbered {
-                    s.pop();
-                    map.pop();
+                    // (Not that of "Peucker-" "Ehrenbrink".)
+                    if !s2.starts_with(char::is_uppercase) {
+                        s.pop();
+                        map.pop();
+                    }
                 } else if !s.ends_with(' ') {
                     s.push(' ');
                     map.push(part[part.len() - 1]);
@@ -953,6 +1223,46 @@ pub fn page_citations(doc: &Document, page: u32, refs: &References) -> Vec<Spot>
 mod tests {
     use super::*;
 
+    /// "[CrossRef]" with the DOI in its link only.
+    #[test]
+    fn dois_of_the_publishers_links_belong_to_their_entries() {
+        let mut p2 = vec![("References".to_string(), 0.1, 0.1), ("204.".to_string(), 0.12, 0.355)];
+        for i in 1..=8 {
+            let end = if i == 8 { "18, 165-" } else { "45, 11. [CrossRef]" };
+            p2.push((format!("{i}. Author, A.B.; Other, C. A title. J. Petrol. 200{i}, {end}"), 0.1, 0.1 + 0.03 * i as f64));
+        }
+        let mut doc = doc_with(&[], &p2.iter().map(|(t, x, y)| (t.as_str(), *x, *y)).collect::<Vec<_>>());
+        for i in [2, 5] {
+            let b = reference_list(&doc).entries[i].bbox;
+            let url = format!("http://dx.doi.org/10.1130/0091-7613(2002)03{i}%3C0231:FWS%3E2.0.CO;2");
+            crate::annotations::add_link(&mut doc, 2, ((b[2] - 30.0) / 500.0, 1.0 - b[3] / 700.0), (b[2] / 500.0, 1.0 - b[1] / 700.0), &crate::annotations::LinkTarget::Url(url)).unwrap();
+        }
+        let refs = reference_list(&doc);
+        assert_eq!(refs.entries.len(), 8);
+        for (i, e) in refs.entries.iter().enumerate() {
+            let doi = [2, 5].contains(&i).then(|| format!("10.1130/0091-7613(2002)03{i}<0231:FWS>2.0.CO;2"));
+            assert_eq!(crate::reference::reference_doi(&e.text), doi, "{}", e.text);
+            assert_eq!(e.text.contains("18, 165-204."), i == 7, "{}", e.text);
+        }
+    }
+
+    /// The list ends two lines into the right column.
+    #[test]
+    fn the_last_lines_of_a_list_stand_in_a_column_of_their_own() {
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        let style = crate::stamp::TextStyle { size: 9.0, ..Default::default() };
+        let mut put = |x: f64, y: f64, t: &str| crate::stamp::add_text_at(&mut doc, 1, x / 600.0, y / 800.0, t, &style).unwrap();
+        for i in 0..8 {
+            put(50.0, 80.0 + 24.0 * i as f64, &format!("Author{i} AB (200{i}) The title of a paper on minerals"));
+            put(58.0, 92.0 + 24.0 * i as f64, &format!("that goes on. J Petrol {i}:1–9"));
+        }
+        put(320.0, 80.0, "pelitic rocks of the allochthon. US Geol");
+        put(320.0, 92.0, "Surv Prof Pap 1113");
+        let lines: Vec<String> = column_lines(&doc, 1).into_iter().map(|l| l.text).collect();
+        assert_eq!(lines.len(), 18);
+        assert!(lines[15].ends_with("7:1–9") && lines[16].starts_with("pelitic"), "{lines:?}");
+    }
+
     #[test]
     fn dois_go_on_over_a_line() {
         for (a, b) in [
@@ -964,6 +1274,10 @@ mod tests {
             ("52:1–45. https://doi.org/10.1111/maps.", "12912."),
             ("52:1–45. https://doi.", "org/10.1111/maps.12912."),
             ("doi:10.1126/science.273", ".5281.1528."),
+            ("8:493–506. https:// doi. org/ 10. 1111/j. 1525-", "1314. 1990. tb00482. x"),
+            ("doi:10.1130/0091-7613(2002)030", "<0231:FWS>2.0.CO;2."),
+            ("doi:10.1130/0091-7613(1997)025<0731:", "MSAALI>2.3.CO;2."),
+            ("doi:10.1130/0091-7613(1998)026<0543:DSAOTR>", "2.3.CO;2."),
         ] {
             assert!(doi_goes_on(a, b), "{a} {b}");
         }
@@ -1009,6 +1323,30 @@ mod tests {
         assert_eq!(reference_list(&doc).entries.iter().map(|e| (e.author.clone(), e.year.clone())).collect::<Vec<_>>(), [("byrne", "2015"), ("chen", "2000"), ("fritz", "2017"), ("kubo", "2010")].map(|(a, y)| (a.to_string(), y.to_string())));
     }
 
+    /// A bibliography parted by white space, its heading misspelt, with the notes of the text behind it.
+    #[test]
+    fn a_bibliography_ends_at_the_notes() {
+        let mut doc = crate::pages::blank_document(600.0, 800.0);
+        let style = crate::stamp::TextStyle { size: 10.0, ..Default::default() };
+        let mut y = 80.0;
+        let mut put = |t: &str, step: f64| {
+            crate::stamp::add_text_at(&mut doc, 1, 72.0 / 600.0, y / 800.0, t, &style).unwrap();
+            y += step;
+        };
+        put("REFRENCES", 14.0);
+        for (i, name) in ["Berger, John", "Castells, Manuel", "Coupland, Douglas", "Franck, Georg", "Halpin, Harry", "Lefebvre, Henri", "Winner, Langdon"].iter().enumerate() {
+            put(&format!("{name}, The space of flows and the space of places in"), 12.0);
+            put(&format!("Rethinking Technology. London: Penguin, 200{i}."), 19.0);
+        }
+        put("Endnotes", 12.0);
+        for i in 1..20 {
+            put(&format!("{i} Steven Levy, Google throws open doors, Wired, accessed 2013."), 12.0);
+        }
+        let refs = reference_list(&doc);
+        assert_eq!(refs.entries.iter().map(|e| e.author.as_str()).collect::<Vec<_>>(), ["berger", "castells", "coupland", "franck", "halpin", "lefebvre", "winner"]);
+        assert!(refs.entries.iter().all(|e| e.text.ends_with('.') && !e.text.contains("Levy")));
+    }
+
     #[test]
     fn a_list_as_science_prints_it() {
         // The list, a note on the supplement with a line "References", and the sheet added to downloads.
@@ -1044,6 +1382,7 @@ mod tests {
     fn doi_gaps_are_closed() {
         for (a, b) in [
             ("Acta 107:299–315. https:// doi. org/ 10. 1016/j. gca. 2012. 12. 021", "Acta 107:299–315. https://doi.org/10.1016/j.gca.2012.12.021"),
+            ("Early View 1, 1\u{2013}16. https:// doi. org/ 10. 1111/ maps. 13716 (2021).", "Early View 1, 1\u{2013}16. https://doi.org/10.1111/maps.13716 (2021)."),
             ("Science 271. https:// doi. org/ 10. 1126/ scien ce. 271. 5255. 1570 Accessed 3 May", "Science 271. https://doi.org/10.1126/science.271.5255.1570 Accessed 3 May"),
             ("Sci Rep 8. https://doi.org/10.1038/s41598-018-28191-6 (open access)", "Sci Rep 8. https://doi.org/10.1038/s41598-018-28191-6 (open access)"),
         ] {
@@ -1070,6 +1409,7 @@ mod tests {
         assert_eq!(year_in("pressure of 12000 bar"), "");
         assert_eq!(year_in("Chao – Fahey ‐ 1961 ‐"), "1961");
         assert!(is_heading("References") && is_heading("REFERENCES AND NOTES") && !is_heading("References were checked"));
+        assert!(["6. Bibliografia", "[参考文献]", "DAFTAR PUSTAKA", "СПИСОК ЛИТЕРАТУРЫ", "KAYNAKÇA", "Reference:"].iter().all(|h| is_foreign_heading(h)) && !is_foreign_heading("Literatura polska") && !is_foreign_heading("12"));
         assert!(is_heading("7. References") && !is_heading("References (31-35)") && is_heading("R EFERENCES CITED"));
     }
 
@@ -1187,11 +1527,21 @@ mod tests {
         let st = crate::stamp::TextStyle { size: 6.0, margin: 0.0, ..Default::default() };
         crate::stamp::add_text_at(&mut doc, 1, 0.1 + 57.5 / 500.0, 0.096, "1,3", &st).unwrap();
         crate::stamp::add_text_at(&mut doc, 1, 0.1 + 39.5 / 500.0, 0.196, "2", &st).unwrap();
+        // No citations: "10³", "R²"; but one behind a space is: "colour. ²".
+        for (text, width, y, number) in [("grew by 10", 44.5, 0.46, "3"), ("so that R", 36.5, 0.5, "2"), ("colour. of", 30.5, 0.54, "2")] {
+            crate::stamp::add_text_at(&mut doc, 1, 0.1, y + 0.004, text.trim_end_matches(" of"), &crate::stamp::TextStyle { size: 9.0, margin: 0.0, ..Default::default() }).unwrap();
+            crate::stamp::add_text_at(&mut doc, 1, 0.1 + width / 500.0, y, number, &st).unwrap();
+        }
         let refs = reference_list(&doc);
         let spots = page_citations(&doc, 1, &refs);
         let mut got: Vec<Vec<usize>> = spots.iter().map(|s| s.refs.clone()).collect();
         got.sort();
-        assert_eq!(got, vec![vec![0, 1], vec![0, 2], vec![1], vec![2]], "{spots:?}");
+        assert_eq!(got, vec![vec![0, 1], vec![0, 2], vec![1], vec![1], vec![2]], "{spots:?}");
+        assert_eq!(number_list("6, Section 4.2"), Some(vec![6]));
+        assert_eq!(number_list("7, Theorem 1.3; 12"), Some(vec![7, 12]));
+        assert_eq!(number_list("13. 14, 15"), Some(vec![13, 14, 15]));
+        assert_eq!(number_list("0.5"), None);
+        assert_eq!(citations_in(".تسا یرورض ]1[ و ]2,3[", &refs).iter().map(|c| c.2.clone()).collect::<Vec<_>>(), [vec![0], vec![1, 2]]);
     }
 
     #[test]
@@ -1215,7 +1565,7 @@ mod tests {
         assert_eq!(first_surname("El Goresy A., Chen M."), "el goresy");
         assert_eq!(first_surname("van der Bogert C. H."), "van der bogert");
         assert_eq!((first_surname("O’Keefe J. D."), first_surname("Le T."), first_surname("Golub' A. P.")), ("o'keefe".into(), "le".into(), "golub".into()));
-        let entry = |author: &str, year: &str| Reference { number: None, author: author.into(), year: year.into(), text: String::new(), page: 2, bbox: [0.0; 4] };
+        let entry = |author: &str, year: &str| Reference { number: None, label: String::new(), author: author.into(), year: year.into(), text: String::new(), page: 2, bbox: [0.0; 4] };
         let refs = References { entries: vec![entry("ma", "2015"), entry("hu", "2016"), entry("de carli", "2004")], ..Default::default() };
         let found = |s: &str| citations_in(s, &refs).into_iter().map(|c| c.2[0]).collect::<Vec<_>>();
         assert_eq!(found("(Ma et al. 2015; Hu and Sharp 2016; DeCarli et al., 2004)"), [0, 1, 2]);
@@ -1234,6 +1584,36 @@ mod tests {
         let spots = page_citations(&doc, 1, &reference_list(&doc));
         assert_eq!(spots.iter().map(|s| s.refs[0]).collect::<Vec<_>>(), [0, 0], "{spots:?}");
         assert!(spots[1].bbox[3] < spots[0].bbox[3] && spots[1].bbox[2] < 250.0);
+    }
+
+    #[test]
+    fn entries_that_hang_stand_apart_or_have_labels() {
+        assert!(begins_with_author("Gratton RG and Sneden C (1991) Abundances") && !begins_with_author("Sample A and the others"));
+        let list = |lines: &[(&str, f64, f64)]| reference_list(&doc_with(&[("Text", 0.1, 0.1)], lines));
+        let texts = |r: &References| r.entries.iter().map(|e| e.text.chars().take(9).collect::<String>()).collect::<Vec<_>>();
+        // The second and fifth have no author.
+        let hang = list(&[("References", 0.1, 0.05), ("Gromski M., Stan opieki, 1923, nr 7. Wydawnictwo", 0.1, 0.08), ("Akademickie, Warszawa.", 0.14, 0.1), ("Kronika krajowa, Opieka 1930, nr 11.", 0.1, 0.12), ("Rusin A., Porzuceni i powierzeni. Dom, 1931, nr", 0.1, 0.14), ("Socjalnego, Katowice.", 0.14, 0.16),
+            ("Krakowski B., Stan i potrzeby, 1925, nr 7.", 0.1, 0.18), ("Ognisko dla matek w Lublinie, Opieka 1923, nr 4,", 0.1, 0.2), ("s. 194.", 0.14, 0.22)]);
+        assert_eq!(texts(&hang), ["Gromski M", "Kronika k", "Rusin A.,", "Krakowski", "Ognisko d"]);
+        // Each entry a little below the last; "Technology. A Reader" is no author.
+        let apart = list(&[("References", 0.1, 0.05), ("Castells, Manuel, Space of Flows. In Rethinking", 0.1, 0.08), ("Technology. A Reader, 450-456. Routledge, 2007.", 0.1, 0.1), ("Coupland, Douglas, Microserfs. Flamingo, 1995.", 0.1, 0.13), ("Franck, Georg, Mentaler Kapitalismus: Eine", 0.1, 0.16), ("Geistes. Wien, 2005.", 0.1, 0.18),
+            ("Berger, John, Ways of Seeing, Penguin, 2008.", 0.1, 0.21), ("Burke, Edmund, A Philosophical Enquiry into", 0.1, 0.24), ("Sublime. Routledge, 1958.", 0.1, 0.26), ("Hale, Jonathan, Building. Verso, 1999.", 0.1, 0.29)]);
+        assert_eq!(texts(&apart), ["Castells,", "Coupland,", "Franck, G", "Berger, J", "Burke, Ed", "Hale, Jon"]);
+        let dashed = list(&[("References", 0.1, 0.05), ("1- Sadock HS. Synopsis of psychiatry; 2007.", 0.1, 0.08), ("2-Stravynski A. Cognitive causes, 2004.", 0.1, 0.1), ("3- Acarturk C. Economic costs, 2009.", 0.1, 0.12), ("Table 7: Results of iterations", 0.1, 0.14), ("4 3 6 1 0,51", 0.1, 0.16)]);
+        assert_eq!((dashed.numbered, dashed.entries.len(), dashed.entries[1].author.as_str(), dashed.entries[2].text.ends_with("2009.")), (true, 3, "stravynski", true), "{dashed:?}");
+        let labels = list(&[("References", 0.1, 0.05), ("[And72] P. Andrews. General models, 1972.", 0.1, 0.08), ("[AtC06]", 0.1, 0.1), ("C. Areces. Hybrid logics, 2006.", 0.2, 0.1), ("[Zim89]", 0.1, 0.12), ("E. Zimmermann. Intensional logic, 1989.", 0.2, 0.12), ("[DH80] D. Dowty. Montague, 1980.", 0.1, 0.14), ("[Gal75] D. Gallin. Modal logic, 1975.", 0.1, 0.16)]);
+        assert_eq!(labels.entries.iter().map(|e| (e.label.as_str(), e.year.as_str())).collect::<Vec<_>>(), [("And72", "1972"), ("AtC06", "2006"), ("Zim89", "1989"), ("DH80", "1980"), ("Gal75", "1975")]);
+        assert_eq!(citations_in("in [Zim89, p. 67] and [DH80, Gal75], not [x]", &labels).into_iter().map(|c| c.2).collect::<Vec<_>>(), [vec![2], vec![3, 4]]);
+    }
+
+    #[test]
+    fn a_numbered_list_may_be_cited_by_name() {
+        let entry = |n: u32, author: &str, year: &str| Reference { number: Some(n), label: String::new(), author: author.into(), year: year.into(), text: String::new(), page: 9, bbox: [0.0; 4] };
+        let refs = References { entries: vec![entry(1, "geng", "2021"), entry(2, "sharma", "2018"), entry(3, "zheng", "2017"), entry(4, "nyman", "2018")], numbered: true, ..Default::default() };
+        assert_eq!(way_of_citing(["as shown by Geng et al. (2021) in case (2)", "were studied (Sharma et al., 2018; Zheng et al. 2017)."].into_iter(), &refs, || 0), (false, false));
+        assert_eq!(way_of_citing(["as shown by Geng et al. [1]", "were studied [2,3] by Nyman (2018) [4]."].into_iter(), &refs, || 1), (true, true));
+        // Raised numbers, with an equation's or a list's beside them.
+        assert_eq!(way_of_citing(["of the minerals1–3 that were heated.4", "follows from (1) and (2)"].into_iter(), &refs, || 4), (true, false));
     }
 
     #[test]

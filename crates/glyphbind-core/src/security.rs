@@ -140,12 +140,12 @@ fn saved_size(doc: &mut Document, compact: bool) -> usize {
     crate::save_bytes(doc, compact).map(|b| b.len()).unwrap_or(0)
 }
 
-/// Drops unreferenced and empty objects and Flate-compresses uncompressed streams.
+/// Keeps equal fonts and pictures once, drops unreferenced and empty objects and Flate-compresses uncompressed streams.
 /// Sizes compare the plain layout before with the compact (object-stream) layout
 /// that saving then uses.
 pub fn optimize_document(doc: &mut Document) -> OptimizeReport {
     let bytes_before = saved_size(doc, false);
-    let mut removed_objects = doc.prune_objects().len();
+    let mut removed_objects = crate::pages::share_equal_parts(doc) + doc.prune_objects().len();
     removed_objects += doc.delete_zero_length_streams().len();
     doc.compress();
     doc.renumber_objects();
