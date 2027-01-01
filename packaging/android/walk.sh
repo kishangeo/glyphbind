@@ -100,7 +100,7 @@ adb shell am start -n "$PKG/.MainActivity"; sleep 6; shot back-in-the-app
 adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.threebutton; sleep 25
 adb shell am start -n "$PKG/.MainActivity"; sleep 8; shot after-destroyed
 # The file read last is on the start page (under the four cards); it is fetched again from where it came.
-at 100 781 10; shot recent-opened
+at 100 808 10; shot recent-opened
 if adb logcat -d | grep "ANR in $PKG"; then echo "Glyphbind hung" | tee -a "$OUT/problems.txt"; exit 1; fi
 # A page is scanned with the camera (the emulator's shows a drawn room). The other navigation bar
 # closes the activity once more: the app is called back to its start page.
