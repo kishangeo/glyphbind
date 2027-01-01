@@ -255,19 +255,24 @@ fn dragging_selects_text_ctrl_c_copies_and_the_page_does_not_move() {
 
 #[test]
 fn right_click_menu_selects_all_text_and_highlights() {
-    let mut h = Harness::new();
-    h.open_paper("b.pdf", &["Seifertite forms from cristobalite", "Stishovite occurs in melt veins"]);
-    let (_, img) = h.app.page_rect.unwrap();
-    h.right_click(img.center());
-    assert!(h.ctx.any_popup_open(), "no menu after right-click");
-    h.click_text("Select all text on this page", None);
-    assert_eq!(selected(&h.app), "Seifertite forms from cristobalite\nStishovite occurs in melt veins");
-    // With a selection the menu offers the text actions: highlight it.
-    let (a, _) = h.line_ends(0);
-    h.right_click(a);
-    h.click_text("Highlight", None);
-    assert_eq!(h.app.annotations.iter().filter(|a| a.subtype == "Highlight").count(), 1, "{:?}", h.app.status_message);
-    assert!(h.app.is_dirty());
+    // (With a finger the card beside the text is there as well, behind the menu.)
+    for touch in [false, true] {
+        crate::ui::TOUCH_TEST.set(touch);
+        let mut h = Harness::new();
+        h.open_paper("b.pdf", &["Seifertite forms from cristobalite", "Stishovite occurs in melt veins"]);
+        let (_, img) = h.app.page_rect.unwrap();
+        h.right_click(img.center());
+        assert!(h.ctx.any_popup_open(), "no menu after right-click");
+        h.click_text("Select all text on this page", None);
+        assert_eq!(selected(&h.app), "Seifertite forms from cristobalite\nStishovite occurs in melt veins");
+        // With a selection the menu offers the text actions: highlight it.
+        let (a, _) = h.line_ends(0);
+        h.right_click(a);
+        h.click_text("🖊  Highlight", None); // (the menu's, not the card's)
+        assert_eq!(h.app.annotations.iter().filter(|a| a.subtype == "Highlight").count(), 1, "{:?}", h.app.status_message);
+        assert!(h.app.is_dirty());
+    }
+    crate::ui::TOUCH_TEST.set(false);
 }
 
 #[test]
