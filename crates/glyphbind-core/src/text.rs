@@ -3326,7 +3326,12 @@ pub fn locate_hit(glyphs: &[Glyph], query: &str, opts: SearchOptions, hit: &crat
 
 /// The boxes, one per line, of the characters `m` of the page's text without its spaces.
 fn match_boxes(glyphs: &[Glyph], flat: &[(char, usize)], m: (usize, usize)) -> Vec<[f64; 4]> {
-    let hit: Vec<&Glyph> = glyphs[flat[m.0].1..=flat[m.1 - 1].1].iter().collect();
+    let mut at: Vec<usize> = flat[m.0..m.1].iter().map(|c| c.1).collect();
+    at.dedup();
+    // With the signs passed over between two of them (the bar of "R3̄c"). Hebrew and Arabic letters
+    // stand in the file in any order.
+    let passed = at.windows(2).filter(|w| w[0] < w[1]).map(|w| w[0] + 1..w[1]).filter(|r| glyphs[r.clone()].iter().all(|g| g.text.chars().all(|c| c.is_whitespace() || is_over(c))));
+    let hit: Vec<&Glyph> = at.iter().copied().chain(passed.flatten()).map(|i| &glyphs[i]).collect();
     group_lines(&hit).into_iter().map(|l| l.bbox).collect()
 }
 
@@ -3882,6 +3887,32 @@ mod tests {
         assert_eq!(as_written(&["\u{fee1}", "لا", "\u{feb3}"]), "سلام");
         assert_eq!(as_written(&["\u{fee1}", "\u{fefc}", "\u{feb3}"]), "سلام");
         assert_eq!("\u{fe8d}\u{fea9}\u{feb0}\u{fee9}\u{feed}\u{fef2}\u{fe91}".chars().map(arabic_letter).collect::<String>(), "ادزهويب");
+    }
+
+    /// Files draw Arabic words from either end, and the words of a line in any order.
+    #[test]
+    fn right_to_left_words_are_marked_however_they_are_drawn() {
+        let mut ops = String::new();
+        // "مقاله پژوهشی" and "صفر": the letters of each word from the left, the right word first.
+        for (w, x) in [("هلاقم", 300.0), ("یشهوژپ", 262.0), ("رفص", 240.0)] {
+            let hex: String = w.encode_utf16().map(|u| format!("{u:04X}")).collect();
+            ops += &format!("1 0 0 1 {x} 700 Tm <{hex}> Tj ");
+        }
+        let mut d = page("", dictionary! { "Type" => "Font", "Subtype" => "Type0" });
+        let map = d.add_object(Stream::new(dictionary! {}, b"1 beginbfrange <0000> <FFFF> <0000> endbfrange".to_vec()));
+        let wide = d.add_object(dictionary! { "Type" => "Font", "Subtype" => "CIDFontType2", "DW" => 500 });
+        let font = d.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "Lotus", "Encoding" => "Identity-H", "ToUnicode" => map, "DescendantFonts" => vec![wide.into()] });
+        let pid = d.get_pages()[&1];
+        let c = d.add_object(Stream::new(dictionary! {}, format!("BT /F1 10 Tf {ops}ET").into_bytes()));
+        let p = d.get_object_mut(pid).unwrap().as_dict_mut().unwrap();
+        p.set("Contents", c);
+        p.set("Resources", dictionary! { "Font" => dictionary! { "F1" => font } });
+        assert_eq!(page_text(&d, 1).trim(), "مقاله پژوهشی صفر");
+        let g = page_glyphs(&d, 1).unwrap();
+        for (w, from, to) in [("پژوهشی", 262.0, 292.0), ("صفر", 240.0, 255.0), ("مقاله پژوهشی", 262.0, 325.0), ("وهش", 267.0, 282.0)] {
+            let b = find_on_page(&g, w);
+            assert!(b.len() == 1 && (b[0][0] - from).abs() < 0.1 && (b[0][2] - to).abs() < 0.1, "{w}: {b:?}");
+        }
     }
 
     /// The hidden text of a scan, as Tesseract writes it: word after word from the right, in a mirror.
