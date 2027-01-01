@@ -760,15 +760,25 @@ pub(crate) fn line_string<'a>(line: &[&'a Glyph]) -> (String, Vec<&'a Glyph>) {
     let mut s = String::new();
     let mut map = Vec::new();
     let visible = crate::text::word_gap(line);
+    let mut starts = Vec::new();
     for (i, g) in line.iter().enumerate() {
         if i > 0 && g.starts_word(line[i - 1], crate::text::gap_before(line, i), visible) {
+            starts.push(s.len());
             s.push(' ');
             map.push(line[i - 1]);
         }
+        starts.push(s.len());
         for c in g.text.chars() {
             s.push(c);
             map.push(*g);
         }
+    }
+    // Arabic, Persian and Hebrew: as they are read, not from left to right.
+    if s.contains(crate::text::is_rtl) {
+        let parts: Vec<&str> = starts.iter().zip(starts.iter().skip(1).chain([&s.len()])).map(|(a, b)| &s[*a..*b]).collect();
+        let before: Vec<usize> = parts.iter().scan(0, |n, p| { let at = *n; *n += p.chars().count(); Some(at) }).collect();
+        map = crate::text::reading_order(&parts).into_iter().flat_map(|i| map[before[i]..before[i] + parts[i].chars().count()].to_vec()).collect();
+        s = crate::text::as_written(&parts);
     }
     (s, map)
 }

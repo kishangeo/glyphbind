@@ -2210,24 +2210,25 @@ fn redact(ui: &mut Ui, app: &mut GlyphbindApp) {
 }
 
 fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
-    hint(ui, app, "Compares the text of the open document (old) with another version (new), page by page.");
+    hint(ui, app, "Compares the open document with an earlier version of it, word by word: what came in is green, what is gone is red and struck through. Text that only moved to another line or page is no change.");
     if primary(ui, app, "⚖ Compare with another PDF…").clicked() {
         let ctx = ctx.clone();
         crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]), move |app, path| {
             let Some(s) = &app.session else { return };
-            let old = s.document.clone();
+            let new = s.document.clone();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             app.compare_with = name.clone();
             app.spawn_job(&ctx, "Comparing", move || match glyphbind_core::DocumentSession::open(&path) {
-                Ok(new) => JobResult::Compare(name, glyphbind_core::convert::compare_documents(&old, &new.document)),
+                Ok(old) => JobResult::Compare(name, glyphbind_core::convert::compare_documents(&old.document, &new)),
                 Err(e) => JobResult::Status(format!("⚠ Could not open {name}: {e}")),
             });
         });
     }
-    if wide(ui, "🖼 Visual comparison…").on_hover_text("Compares the rendered pages pixel by pixel").clicked() {
+    if wide(ui, "🖼 Visual comparison…").on_hover_text("Compares the pages as pictures; each with the page of the other file that has the same text").clicked() {
         let ctx = ctx.clone();
         crate::dialog::pick_file(app, crate::dialog::FileDialog::new().add_filter("PDF documents", &["pdf"]), move |app, path| {
-            let Some(snap) = app.render.clone() else { return };
+            let (Some(snap), Some(s)) = (app.render.clone(), &app.session) else { return };
+            let doc = s.document.clone();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let n = app.page_count();
             app.spawn_job(&ctx, "Comparing pages", move || {
@@ -2237,13 +2238,21 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     Err(e) => return JobResult::Status(format!("⚠ {e}")),
                 };
                 // ponytail: at most 200 pages, at 1 px per point, to bound memory.
-                let pages = n.min(other.page_count() as u32).min(200);
+                let same = match glyphbind_core::DocumentSession::open(&path) {
+                    Ok(o) => glyphbind_core::convert::same_pages(&doc, &o.document),
+                    Err(_) => (1..=n).map(|p| Some(p).filter(|p| *p <= other.page_count() as u32)).collect(),
+                };
                 let mut out = Vec::new();
                 let (mut before, mut after) = (snap.painter(), other.painter());
-                for p in 1..=pages {
-                    if let (Ok(a), Ok(b)) = (before.page(p, 1.0), after.page(p, 1.0)) {
+                for (p, q) in (1..=n.min(200)).zip(same) {
+                    let Ok(b) = before.page(p, 1.0) else { continue };
+                    let Some(q) = q else {
+                        out.push((p, None, 1.0, b));
+                        continue;
+                    };
+                    if let Ok(a) = after.page(q, 1.0) {
                         let (img, share) = glyphbind_core::pixels::visual_diff(&a, &b);
-                        out.push((p, share, img));
+                        out.push((p, Some(q), share, img));
                     }
                 }
                 JobResult::Visual(name, out)
@@ -2253,17 +2262,21 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
     if !app.visual.is_empty() {
         section(ui, &format!("Visual differences vs {}", app.compare_with));
         let mut show = None;
-        for (i, (p, share, _)) in app.visual.iter().enumerate() {
+        for (i, (p, other, share, _)) in app.visual.iter().enumerate() {
             crate::ui::row(ui, |ui| {
-                let txt = if *share == 0.0 { format!("Page {p}: identical") } else { format!("Page {p}: {:.2}% changed", share * 100.0) };
+                let at = match other {
+                    Some(q) if q != p => format!("Page {p} (there {q})"),
+                    _ => format!("Page {p}"),
+                };
+                let txt = if other.is_none() { format!("{at}: not in the other file") } else if *share == 0.0 { format!("{at}: identical") } else { format!("{at}: {:.2}% changed", share * 100.0) };
                 ui.colored_label(if *share == 0.0 { theme::ok(ui) } else { theme::warn(ui) }, txt);
-                if *share > 0.0 && crate::ui::small(ui, "Show").on_hover_text("Show").clicked() {
+                if *share > 0.0 && other.is_some() && crate::ui::small(ui, "Show").on_hover_text("Show").clicked() {
                     show = Some(i);
                 }
             });
         }
         if let Some(i) = show {
-            let (_, _, img) = &app.visual[i];
+            let img = &app.visual[i].3;
             let tex = ctx.load_texture("visual_diff", egui::ColorImage::from_rgba_unmultiplied([img.width as usize, img.height as usize], &img.rgba), egui::TextureOptions::LINEAR);
             app.visual_shown = Some((i, tex));
         }
@@ -2291,7 +2304,7 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         return;
     }
     let mut go = None;
-    let mut find: Option<(u32, String)> = None;
+    let mut find: Option<(u32, glyphbind_core::convert::Change)> = None;
     for d in result {
         egui::CollapsingHeader::new(RichText::new(format!("Page {} — {} change(s)", d.page, d.changes.len())).strong())
             .id_salt(("cmp", d.page))
@@ -2301,17 +2314,23 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
                     go = Some(d.page);
                 }
                 for c in &d.changes {
-                    match c {
-                        glyphbind_core::convert::Change::Removed(t) => {
-                            ui.colored_label(theme::danger(ui), format!("− {t}")).on_hover_text("Only in the other file");
-                        }
-                        glyphbind_core::convert::Change::Added(t) => {
-                            // Click: go to the line on this document's page, outlined.
-                            if ui.add(egui::Label::new(RichText::new(format!("+ {t}")).color(theme::ok(ui))).sense(egui::Sense::click())).on_hover_text("Click to show it on the page").clicked() {
-                                find = Some((d.page, t.clone()));
-                            }
-                        }
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    let plain = |color| egui::TextFormat::simple(font.clone(), color);
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append(&format!("{} ", c.before), 0.0, plain(ui.visuals().weak_text_color()));
+                    if !c.removed.is_empty() {
+                        let red = theme::danger(ui);
+                        job.append(&glyphbind_core::convert::shortened(&c.removed), 0.0, egui::TextFormat { strikethrough: egui::Stroke::new(1.0, red), ..plain(red) });
+                        job.append(" ", 0.0, plain(red));
                     }
+                    if !c.added.is_empty() {
+                        job.append(&format!("{} ", glyphbind_core::convert::shortened(&c.added)), 0.0, plain(theme::ok(ui)));
+                    }
+                    job.append(&c.after, 0.0, plain(ui.visuals().weak_text_color()));
+                    if ui.add(egui::Label::new(job).sense(egui::Sense::click())).on_hover_text(format!("Click to show it on the page (page {} of the other file)", c.old_page)).clicked() {
+                        find = Some((d.page, c.clone()));
+                    }
+                    ui.add_space(4.0);
                 }
             });
     }
@@ -2320,16 +2339,17 @@ fn compare(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             app.select_page(p);
         }
     }
-    if let Some((p, text)) = find {
+    if let Some((p, c)) = find {
         if p <= app.page_count() {
             app.select_page(p);
             let glyphs = app.glyphs(p);
-            // The whole line, else its longest word run.
-            let hits = glyphbind_core::text::find_on_page(&glyphs, text.trim());
-            let hits = if hits.is_empty() { glyphbind_core::text::find_on_page(&glyphs, text.split_whitespace().take(5).collect::<Vec<_>>().join(" ").as_str()) } else { hits };
+            // With the words around it, else what of it stands on one page.
+            let first = |t: &str| t.split_whitespace().take(5).collect::<Vec<_>>().join(" ");
+            let phrases = [format!("{} {} {}", c.before, c.added, c.after), format!("{} {}", c.before, c.added), format!("{} {}", c.added, c.after), first(&c.added), c.before.clone(), c.after.clone()];
+            let hits = phrases.iter().filter(|t| t.trim().chars().count() > 1).map(|t| glyphbind_core::text::find_on_page(&glyphs, t.trim())).find(|h| !h.is_empty()).unwrap_or_default();
             match hits.into_iter().reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) {
                 Some(b) => app.show_place(p, b),
-                None => app.status_message = "That line could not be found on the page".into(),
+                None => app.status_message = "That place could not be found on the page".into(),
             }
         }
     }
@@ -2451,7 +2471,8 @@ fn recognize(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             all
         }
     };
-    if primary(ui, app, &format!("🔤 Recognize text ({} page(s))", pages.len())).clicked() && !pages.is_empty() && (all_seen || app.ocr_which == OcrPages::Current) {
+    let press = ui.add_enabled_ui(!pages.is_empty(), |ui| primary(ui, app, &format!("🔤 Recognize text ({} page(s))", pages.len())).on_disabled_hover_text("Every page has text already")).inner;
+    if press.clicked() && (all_seen || app.ocr_which == OcrPages::Current) {
         start_ocr(ctx, app, pages);
     }
     if let Some(p) = &app.ocr_progress {

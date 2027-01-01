@@ -169,6 +169,11 @@ impl Table {
         number_in(&c.text(), self.commas).filter(|_| !c.text().contains(',') || !lists())
     }
 
+    /// The number before the percent sign of a cell ("12.5%", "12,5 %"), and its decimals.
+    pub fn percent(&self, c: &Cell) -> Option<(f64, usize)> {
+        number_in(c.text().strip_suffix('%')?.trim_end(), self.commas).map(|(v, d, _)| (v, d))
+    }
+
     /// Rows of plain text, empty strings where there is no cell.
     pub fn grid(&self) -> Vec<Vec<String>> {
         self.rows
@@ -385,7 +390,8 @@ impl<'g> Line<'g> {
         self.text_of(i..self.words.len())
     }
     fn text_of(&self, words: std::ops::Range<usize>) -> String {
-        self.words[words].iter().map(|w| w.glyphs.iter().map(|g| g.text.as_str()).collect::<String>()).collect::<Vec<_>>().join(" ")
+        let text = self.words[words.clone()].iter().map(|w| w.glyphs.iter().map(|g| g.text.as_str()).collect::<String>()).collect::<Vec<_>>().join(" ");
+        if text.contains(crate::text::is_rtl) { from_right(&self.words[words]) } else { text }
     }
     /// A line of running text: words close together, most of them in letters.
     fn prose(&self) -> bool {
@@ -435,8 +441,19 @@ fn face(doc: &Document, id: ObjectId) -> (bool, bool) {
     (bold, italic)
 }
 
+/// Words of Arabic, Persian or Hebrew in the order in which they are read.
+fn from_right(words: &[Word]) -> String {
+    let parts: Vec<&str> = words.iter().enumerate().flat_map(|(i, w)| (i > 0).then_some(" ").into_iter().chain(w.glyphs.iter().map(|g| g.text.as_str()))).collect();
+    crate::text::as_written(&parts)
+}
+
 /// Words as runs of one style each; `line` is the line they stand in.
 fn runs_of(words: &[Word], line: &Line, faces: &mut Faces) -> Vec<Run> {
+    // Arabic, Persian and Hebrew in the order in which they are read, as one piece.
+    if words.iter().flat_map(|w| &w.glyphs).any(|g| g.text.contains(crate::text::is_rtl)) {
+        let (bold, italic) = words.iter().flat_map(|w| &w.glyphs).next().map_or((false, false), |g| faces.of(g));
+        return vec![Run { text: from_right(words), bold, italic, script: 0 }];
+    }
     let mut out: Vec<Run> = Vec::new();
     let size = words.iter().flat_map(|w| &w.glyphs).map(|g| g.size).fold(0.0, f64::max).max(line.size * 0.9);
     for (i, w) in words.iter().enumerate() {
@@ -619,6 +636,15 @@ pub(crate) fn page_tables(doc: &Document, page: u32, glyphs: &[Glyph], sure: boo
                 }
                 t.members.iter_mut().for_each(|m| *m = side.from[*m]);
                 t.area = turned_back(t.area, side.dir);
+                // A caption in two languages, each claiming the table under it: one table with both.
+                let same = |o: &Table| o.rows.len() == t.rows.len() && o.columns == t.columns && o.area.iter().zip(&t.area).all(|(a, b)| (a - b).abs() < 2.0);
+                if let Some(i) = out.iter().position(same) {
+                    let other = out.remove(i);
+                    if other.label != t.label {
+                        let between = Run { text: " / ".into(), ..Run::default() };
+                        t.caption = other.caption.into_iter().chain([between]).chain(t.caption).collect();
+                    }
+                }
                 out.push(t);
             }
         }
@@ -1243,9 +1269,11 @@ fn numeric(t: &str) -> bool {
 /// table: they are columns. Not the space of "1 099", "25 600.5" or "24.2± 4.57".
 fn part_tight(lines: &[Line], cut: &mut [Vec<(usize, usize)>]) {
     let value = |t: &str| numeric(t) && t.contains(|c: char| c.is_ascii_digit()) && !t.starts_with(['±', '(']) && !t.ends_with(['±', '×', '–', '-', '/', ',']);
+    // ("12.5", and "12,5" but not "12,500")
+    let point = |t: &str| t.contains('.') || t.split_once(',').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && b.len() != 3 && b.chars().all(|c| c.is_ascii_digit()));
     let thousands = |a: &str, b: &str| {
-        let (whole, digits) = (b.split('.').next().unwrap_or(b), a.trim_start_matches(|c: char| !c.is_ascii_digit()));
-        whole.len() == 3 && whole.chars().all(|c| c.is_ascii_digit()) && digits.len() <= 3 && !a.contains('.')
+        let (whole, digits) = (b.split(['.', ',']).next().unwrap_or(b), a.trim_start_matches(|c: char| !c.is_ascii_digit()));
+        whole.len() == 3 && whole.chars().all(|c| c.is_ascii_digit()) && digits.len() <= 3 && !point(a)
     };
     // Every such space: its line, the word after it, from where to where, and whether it can part two
     // columns (nothing known where a name, "120 NNO", stands among the numbers of the second one).
@@ -1258,7 +1286,7 @@ fn part_tight(lines: &[Line], cut: &mut [Vec<(usize, usize)>]) {
             // (In a cell of numbers only, or with a name at its end.)
             let cell = cut[k].iter().find(|(a, b)| (*a..=*b).contains(&i)).copied().unwrap_or((i, i));
             let parts = match value(&t[i]) {
-                true if t[cell.0..cell.1].iter().all(|t| value(t)) => Some(!thousands(&t[i - 1], &t[i]) && (t[i - 1].contains('.') || t[i].contains('.'))),
+                true if t[cell.0..cell.1].iter().all(|t| value(t)) => Some(!thousands(&t[i - 1], &t[i]) && (point(&t[i - 1]) || point(&t[i]))),
                 false if cell.1 == i && t[i].starts_with(|c: char| c.is_uppercase()) && t[cell.0..i].iter().all(|t| value(t)) => None,
                 _ => continue,
             };
@@ -1897,6 +1925,9 @@ mod tests {
             c.push_str(&format!("50 {y} m 340 {y} l S "));
         }
         assert_eq!(page_with(&c)[0].grid()[0], ["Index", "{1013}", "{1012}", "{1011}", "{1010}", "{1122}"]);
+        // The caption in two languages: one table, under both.
+        let found = page_with(&(put(50, 712, "Tabla 1. Orientaciones de las lamelas") + &c));
+        assert_eq!(found.iter().map(|t| (t.label.as_str(), t.rows.len())).collect::<Vec<_>>(), [("Table 1", 6)]);
         let mut c = put(50, 700, "Table 3. Correlations") + &put(130, 676, "Attribution Attribution Stability Instability") + &put(135, 665, "internal") + &put(177, 665, "external") + &put(50, 650, "Academic success");
         for (x, t) in [(141, "0.42"), (184, "0.25"), (223, "0.36"), (260, "0.18")] {
             c.push_str(&put(x, 650, t));

@@ -255,6 +255,9 @@ pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
             }
         }
         let encoding = d.get_font_encoding(doc).ok();
+        // (lopdf drops the whole /Differences, without a word, for one name it does not know: "uni00AD".)
+        let names = if matches!(encoding, Some(lopdf::Encoding::OneByteEncoding(_))) { crate::text::different_names(doc, &d) } else { HashMap::new() };
+        let before: Vec<Object> = d.get(b"Widths").ok().and_then(|w| crate::inspect::deref(doc, w).as_array().ok()).cloned().unwrap_or_default();
         let upem = face.units_per_em().max(1) as f64;
         let scale = |v: f64| (v * 1000.0 / upem).round() as i64;
         // (From code 0: journals keep "fi" and "fl" below 32, and without a width the next letters fell on them.)
@@ -263,11 +266,20 @@ pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
                 let gid = if symbolic {
                     char::from_u32(0xF000 + code).and_then(|c| face.glyph_index(c)).or_else(|| char::from_u32(code).and_then(|c| face.glyph_index(c)))
                 } else {
-                    let text = encoding.as_ref().and_then(|e| e.bytes_to_string(&[code as u8]).ok()).unwrap_or_else(|| (code as u8 as char).to_string());
+                    let text = match names.get(&(code as u8)) {
+                        Some(n) if n == b"minus" => "−".to_string(),
+                        Some(n) => crate::text::glyph_name_to_text(n).unwrap_or_default(),
+                        None if !names.is_empty() => crate::text::win_ansi_char(code as u8).map(String::from).unwrap_or_default(),
+                        None => encoding.as_ref().and_then(|e| e.bytes_to_string(&[code as u8]).ok()).unwrap_or_else(|| (code as u8 as char).to_string()),
+                    };
                     let ligature = [("ff", 'ﬀ'), ("fi", 'ﬁ'), ("fl", 'ﬂ'), ("ffi", 'ﬃ'), ("ffl", 'ﬄ')].iter().find(|(s, _)| *s == text).map(|(_, c)| *c);
                     ligature.or_else(|| text.chars().next()).and_then(|c| face.glyph_index(c))
                 };
-                Object::Integer(scale(face.glyph_hor_advance(gid.unwrap_or(GlyphId(0))).unwrap_or(0) as f64))
+                // (A letter that this font does not have keeps its room.)
+                match before.get((code - first) as usize) {
+                    Some(w) if gid.is_none() => w.clone(),
+                    _ => Object::Integer(scale(face.glyph_hor_advance(gid.unwrap_or(GlyphId(0))).unwrap_or(0) as f64)),
+                }
             })
             .collect();
         let bb = face.global_bounding_box();
@@ -357,6 +369,24 @@ mod tests {
         let font = doc.objects.values().filter_map(|o| o.as_dict().ok()).find(|d| d.has(b"BaseFont")).unwrap();
         assert_eq!(font.get(b"FirstChar").unwrap().as_i64().unwrap(), 0);
         assert!((500..620).contains(&font.get(b"Widths").unwrap().as_array().unwrap()[2].as_i64().unwrap()));
+    }
+
+    /// Codes of the file's own, one of them under a name that lopdf does not know.
+    #[test]
+    fn own_codes_keep_their_width() {
+        let mut doc = page_with_font("Times-Roman");
+        for d in doc.objects.values_mut().filter_map(|o| o.as_dict_mut().ok()).filter(|d| d.has(b"BaseFont")) {
+            d.set("FirstChar", 0);
+            d.set("LastChar", 4);
+            d.set("Widths", vec![722.into(), 278.into(), 333.into(), 564.into(), 123.into()]);
+            d.set("Encoding", dictionary! { "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding", "Differences" => vec![0.into(), "A".into(), "lslash".into(), "uni00AD".into(), "minus".into(), "nosuchletter".into()] });
+        }
+        if embed_missing_fonts(&mut doc).embedded.is_empty() {
+            return; // no such font on this system
+        }
+        let font = doc.objects.values().filter_map(|o| o.as_dict().ok()).find(|d| d.has(b"BaseFont")).unwrap();
+        let widths: Vec<i64> = font.get(b"Widths").unwrap().as_array().unwrap().iter().map(|w| w.as_i64().unwrap()).collect();
+        assert!(widths.iter().zip([722, 278, 333, 564, 123]).all(|(a, b)| (a - b).abs() < 3), "{widths:?}");
     }
 
     /// Times-Roman that names no encoding: code 174 is "fi", 177 an en dash; 127 is a letter of its own.

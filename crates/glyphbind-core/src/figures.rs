@@ -41,7 +41,7 @@ pub(crate) fn in_english(line: &str) -> Option<(String, String, bool)> {
     let word = WORD.get_or_init(|| {
         let figure = "figuras?|figure?n|figur|figuur|abbildung|abb|рисунок|рис|малюнок|мал|слика|сл(?: ?\\.)|slika|sl(?:\\.)|obrázek|obrázok|obr|rysunek|rys|rycina|ryc|şekil|gambar|gr[áa]fic[oa]s?|joonis|kuva|kuvio|bild|imagen?|imagem|σχήμα|σχημα|εικόνα|εικονα|hình|图|圖|図|그림|شکل|شكل|الشكل";
         let table = "tablas?|tabelas?|tabella|tableau|tabelle|tabell|tabel|tabulka|tabuľka|tablo|tablica|taulukko|таблица|таблиця|табліца|табела|табл|πίνακας|πινακας|çizelge|quadros?|cuadros?|bảng|表|표|جدول|الجدول";
-        regex::Regex::new(&format!(r"(?i)^\s*((?:({figure})|{table}) ?\.?)\s*(?:(?:nr|no|n[°º]|№)\.?\s*)?(\d{{1,3}})(.*)$")).unwrap()
+        regex::Regex::new(&format!(r"(?i)^\s*((?:({figure})|{table}) ?\.?)\s*(?:(?:nr|no|n[°º]|№|رقم|شماره)\.?\s*)?(\d{{1,3}}|[(（]\s*\d{{1,3}}\s*[)）])(.*)$")).unwrap()
     });
     if let Some(c) = word.captures(line) {
         let printed = c[1].trim_end().replace(" .", ".");
@@ -49,7 +49,11 @@ pub(crate) fn in_english(line: &str) -> Option<(String, String, bool)> {
         if printed.starts_with(char::is_lowercase) {
             return None;
         }
-        let number: String = c[3].chars().map(plain_digit).collect();
+        // ("جدول (1)" and "表(1)"; in other languages a number in brackets is a mention.)
+        if c[3].starts_with(['(', '（']) && printed.contains(|c: char| c.is_lowercase() || c.is_uppercase()) {
+            return None;
+        }
+        let number: String = c[3].chars().filter(|c| c.is_numeric()).map(plain_digit).collect();
         let rest: String = c[4].chars().map(plain_digit).collect();
         // Letters without capitals begin a title behind a space ("图1 结构", not "图1所示").
         let title = rest.starts_with(char::is_whitespace) && rest.trim_start().starts_with(|c: char| c.is_alphabetic() && !c.is_lowercase() && !c.is_uppercase());
@@ -64,7 +68,7 @@ pub(crate) fn in_english(line: &str) -> Option<(String, String, bool)> {
 pub(crate) fn mentions_in_english(text: &str) -> String {
     static RES: std::sync::OnceLock<[regex::Regex; 4]> = std::sync::OnceLock::new();
     let [figure, table, figure_after, table_after] = RES.get_or_init(|| {
-        let near = r"\s*(?:(?:nr|no|n[°º]|№)\.?\s*)?[-–]?\s*(\p{Nd}|$)";
+        let near = r"\s*(?:(?:nr|no|n[°º]|№|رقم|شماره)\.?\s*)?[-–]?\s*(?:[(（]\s*)?(\p{Nd}|$)";
         [
             format!(r"(?i)(?:\b(?:figure?|figur(?:as?|en|i|ile|y|ze|er)|figuur|abb\.?|abbildung(?:en)?|рис\.|рисун\p{{L}}+|мал\.|малюн\p{{L}}+|сл\.|слиц\p{{L}}+|слик\p{{L}}+|sl\.|slik\p{{L}}+|slic\p{{L}}+|obr\.|obráz\p{{L}}+|rys\.|rysun\p{{L}}+|ryc\.|rycin\p{{L}}+|şekil\p{{L}}*|gambar|gr[áa]fic[oa]s?|jooni\p{{L}}+|kuvio\p{{L}}*|σχήμα\p{{L}}*|εικόν\p{{L}}+|hình)|图|圖|図|그림|شکل|الشكل|شكل)\.?{near}|\b(?-i:Image[nm]?|Bild|Kuva)\s*(\d)"),
             format!(r"(?i)(?:\b(?:table|tab\.|tabl[ao]s?|tabel\p{{L}}*|tableaux?|tabul(?:k|ie)\p{{L}}*|tablic\p{{L}}+|taulu\p{{L}}+|табл\.|таблиц\p{{L}}*|табел\p{{L}}+|πίνακ\p{{L}}+|çizelge\p{{L}}*|quadros?|cuadros?|bảng)|表|표|جدول|الجدول)\.?{near}"),
@@ -863,6 +867,11 @@ mod tests {
         for line in ["Рис. 1 показывает", "图1所示的结构", "рис. 3. При обсуждении", "Figura 2 muestra que", "Tabela 1. Falantes", "Figurative 3 Words"] {
             assert_eq!(caption_label(line), None, "{line}");
         }
+        // Arabic and Persian set the number in brackets.
+        assert_eq!(in_english("جدول ( 1): عدد أفراد").map(|e| (e.0, e.2)), Some(("Table 1: عدد أفراد".into(), true)));
+        assert_eq!(in_english("شکل شماره ۲ نمودار").map(|e| (e.0, e.2)), Some(("Fig. 2. نمودار".into(), false)));
+        assert_eq!(in_english("Figura (1) muestra"), None);
+        assert_eq!(mentions_in_english("في الجدول رقم (3)"), "في Table 3)");
         assert_eq!(mentions_in_english("(рис. 1), la Tabla 2, 如图3所示, Table-4, a 5. ábrán, w tabeli nr 6, figura nr. 7, tablets 8, the image"), "(Fig. 1), la Table 2, 如 Fig. 3所示, Table 4, a Fig. 5, w Table 6, Fig. 7, tablets 8, the image");
         assert_eq!(caption_label("Figures are shown"), None);
         assert_eq!(caption_label("Fig. 8). In fact, SEETalk2012"), None);

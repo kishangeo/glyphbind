@@ -2,7 +2,7 @@
 //! builds never have it). `GLYPHBIND_DEMO` sets up one screen once the document is shown, e.g.
 //! `tool=Organize;dark=1;page=3;palette=redact`. Keys: size (WxH), tool, dark, page, zoom, left (0/1), bars (with touch: "top,bottom"),
 //! grid (thumbnail scale), palette (Ctrl+K query), search (sidebar), manual_search, full_check (1),
-//! compare (path of the newer version), highlight (words, comma-separated), status, hand (1),
+//! compare (path of the older version), highlight (words, comma-separated), status, hand (1),
 //! calib ("50 µm@fx0 fy0 fx1 fy1", the scale bar's ends), view ("fx fy" at the top-left),
 //! touch (1: as on a phone, with its bars and its keyboard's room),
 //! area (outline points "fx fy,fx fy,…", closed), recent ("path:page|…"), tick (recent indices).
@@ -109,9 +109,9 @@ pub fn apply(app: &mut GlyphbindApp, ctx: &egui::Context) {
         }
     }
     if let (Some(path), Some(s)) = (value("compare"), app.session.as_ref()) {
-        if let Ok(new) = glyphbind_core::DocumentSession::open(&path) {
+        if let Ok(old) = glyphbind_core::DocumentSession::open(&path) {
             app.compare_with = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            app.compare_result = Some(glyphbind_core::convert::compare_documents(&s.document, &new.document));
+            app.compare_result = Some(glyphbind_core::convert::compare_documents(&old.document, &s.document));
         }
     }
     // calib=50 µm@fx0 fy0 fx1 fy1: calibrate the shown page as Calibrate does, the bar's ends as

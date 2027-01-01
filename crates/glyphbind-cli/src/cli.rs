@@ -202,7 +202,8 @@ enum Commands {
         #[arg(long)]
         attachments: bool,
     },
-    /// Line-by-line differences between two versions; exit code 1 when they differ
+    /// Differences between two versions, word by word: [-taken out-] {+put in+}, as in git's word
+    /// diff, long passages shortened (the report has all); exit code 1 when they differ
     /// (`diff` works too, e.g. `git difftool -x "glyphbind diff"`)
     #[command(alias = "diff")]
     Compare {
@@ -1289,7 +1290,7 @@ fn run(cli: Cli) -> Res {
             eprintln!("{} match(es)", hits.len());
         }
         Commands::Compare { old, new, report } => {
-            use glyphbind_core::convert::Change;
+            use glyphbind_core::convert::shortened;
             let diffs = glyphbind_core::convert::compare_documents(&open(&old)?.document, &open(&new)?.document);
             if let Some(path) = &report {
                 std::fs::write(path, glyphbind_core::convert::compare_report_html(&old.display().to_string(), &new.display().to_string(), &diffs))?;
@@ -1298,10 +1299,9 @@ fn run(cli: Cli) -> Res {
             for d in &diffs {
                 println!("── page {} ──", d.page);
                 for c in &d.changes {
-                    match c {
-                        Change::Removed(t) => println!("- {t}"),
-                        Change::Added(t) => println!("+ {t}"),
-                    }
+                    let gone = if c.removed.is_empty() { String::new() } else { format!("[-{}-] ", shortened(&c.removed)) };
+                    let come = if c.added.is_empty() { String::new() } else { format!("{{+{}+}} ", shortened(&c.added)) };
+                    println!("{} {gone}{come}{}", c.before, c.after);
                 }
             }
             eprintln!("{} page(s) differ", diffs.len());

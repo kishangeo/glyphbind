@@ -416,7 +416,7 @@ fn is_note(text: &str) -> bool {
 
 /// The page numbers, as (page, line): the numbers at the top or the foot of the pages that count
 /// along with them.
-fn page_numbers(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashSet<(u32, String)> {
+pub(crate) fn page_numbers(pages: &[(u32, Vec<TextLine>)]) -> std::collections::HashSet<(u32, String)> {
     let mut found: std::collections::HashMap<i64, std::collections::HashSet<(u32, String)>> = Default::default();
     for (page, lines) in pages {
         let top = lines.iter().map(|l| l.bbox[3]).fold(f64::MIN, f64::max);
@@ -1086,6 +1086,13 @@ pub fn tables_xlsx(tables: &[Table]) -> Result<Vec<u8>> {
                     merged.push(format!("{place}:{}{at}", col_name(col + c.span - 1)));
                 }
                 match t.number(c) {
+                    // "12.5%" is 0.125 shown as a percentage.
+                    None if t.percent(c).is_some() => {
+                        let (v, decimals) = t.percent(c).unwrap_or_default();
+                        most = most.max(decimals);
+                        let format = if decimals == 0 { 9 } else { 203 + decimals as u32 };
+                        data.push_str(&format!(r#"<c r="{place}" s="{}"><v>{:.*}</v></c>"#, style((c.runs.first().map_or(0, face), format, lines, side)), decimals + 2, v / 100.0));
+                    }
                     Some((v, decimals, grouped)) => {
                         most = most.max(decimals);
                         let format = match (grouped, decimals as u32) {
@@ -1116,8 +1123,8 @@ pub fn tables_xlsx(tables: &[Table]) -> Result<Vec<u8>> {
             ),
         ));
     }
-    let formats: String = (1..=most).map(|d| format!(r##"<numFmt numFmtId="{}" formatCode="0.{2}"/><numFmt numFmtId="{}" formatCode="#,##0.{2}"/>"##, 163 + d, 183 + d, "0".repeat(d))).collect();
-    let formats = if most > 0 { format!(r#"<numFmts count="{}">{formats}</numFmts>"#, most * 2) } else { formats };
+    let formats: String = (1..=most).map(|d| format!(r##"<numFmt numFmtId="{}" formatCode="0.{3}"/><numFmt numFmtId="{}" formatCode="#,##0.{3}"/><numFmt numFmtId="{}" formatCode="0.{3}%"/>"##, 163 + d, 183 + d, 203 + d, "0".repeat(d))).collect();
+    let formats = if most > 0 { format!(r#"<numFmts count="{}">{formats}</numFmts>"#, most * 3) } else { formats };
     let fonts: String = FACES.iter().map(|f| format!(r#"<font>{f}<sz val="11"/><name val="Times New Roman"/></font>"#)).collect();
     let line = |side: &str, yes: bool| if yes { format!(r#"<{side} style="thin"><color auto="1"/></{side}>"#) } else { format!("<{side}/>") };
     let borders: String = (0..4).map(|b| format!("<border><left/><right/>{}{}</border>", line("top", b & 1 > 0), line("bottom", b & 2 > 0))).collect();
@@ -1478,6 +1485,16 @@ mod tests {
         let z = to_pptx(&[page.clone(), page]).unwrap();
         assert!(unzip(&z, "ppt/slides/slide2.xml").contains(r#"r:embed="rId2""#));
         assert!(unzip(&z, "ppt/presentation.xml").contains(r#"<p:sldSz cx="9144000" cy="11833411"/>"#), "{}", unzip(&z, "ppt/presentation.xml"));
+    }
+
+    #[test]
+    fn percentages_are_numbers_in_excel() {
+        let cell = |(col, t): (usize, &str)| crate::tables::Cell { col, span: 1, runs: vec![Run { text: t.into(), ..Run::default() }], ..Default::default() };
+        let rows = [["Share", "Error"], ["12.5%", "7 %"], ["−0.07%", "5–7%"]].map(|r| r.into_iter().enumerate().map(cell).collect()).to_vec();
+        let book = tables_xlsx(&[Table { rows, columns: 2, header: 1, ..Table::default() }]).unwrap();
+        let (sheet, styles) = (unzip(&book, "xl/worksheets/sheet1.xml"), unzip(&book, "xl/styles.xml"));
+        assert!(["<v>0.125</v>", "<v>0.07</v>", "<v>-0.0007</v>", "5–7%"].iter().all(|v| sheet.contains(v)), "{sheet}");
+        assert!(styles.contains(r#"numFmtId="204" formatCode="0.0%""#) && styles.contains(r#"<xf numFmtId="9""#), "{styles}");
     }
 
     #[test]

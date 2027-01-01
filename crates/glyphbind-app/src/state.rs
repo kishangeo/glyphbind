@@ -499,7 +499,7 @@ pub enum JobResult {
     /// Skew angle (degrees) found per page.
     Deskew(Vec<(u32, f64)>),
     /// Per page: share of changed pixels and the overlay image.
-    Visual(String, Vec<(u32, f64, glyphbind_core::render::RenderedPage)>),
+    Visual(String, Vec<(u32, Option<u32>, f64, glyphbind_core::render::RenderedPage)>),
     /// A PDF made from an Office file or web page.
     Created(Result<PathBuf, String>),
     /// Revocation results, one per signature; `true` = read from the file's own validation data.
@@ -1041,7 +1041,8 @@ pub struct GlyphbindApp {
     pub scripts: Vec<(String, String)>,
     pub script_edits: Vec<String>,
     pub new_script: String,
-    pub visual: Vec<(u32, f64, glyphbind_core::render::RenderedPage)>,
+    /// Page, the page of the other file with the same text, share of changed pixels, picture.
+    pub visual: Vec<(u32, Option<u32>, f64, glyphbind_core::render::RenderedPage)>,
     pub visual_shown: Option<(usize, egui::TextureHandle)>,
     /// Trusted certificates (DER), kept in the user's settings folder.
     pub trusted: Vec<Vec<u8>>,
@@ -2476,7 +2477,7 @@ impl GlyphbindApp {
                     self.status_message = if diffs.is_empty() {
                         format!("No text differences with {name}")
                     } else {
-                        format!("{changes} changed line(s) on {} page(s) compared with {name}", diffs.len())
+                        format!("{changes} change(s) on {} page(s) compared with {name}", diffs.len())
                     };
                     self.compare_result = Some(diffs);
                 }
@@ -2662,7 +2663,7 @@ impl GlyphbindApp {
                     self.folder_searched = Some(searched);
                 }
                 JobResult::Visual(name, pages) => {
-                    let changed = pages.iter().filter(|p| p.1 > 0.0).count();
+                    let changed = pages.iter().filter(|p| p.2 > 0.0).count();
                     self.status_message = format!("Visual comparison with {name}: {changed} of {} page(s) differ", pages.len());
                     self.compare_with = name;
                     self.visual = pages;

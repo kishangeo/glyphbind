@@ -128,7 +128,7 @@ fn spread_ligatures(s: String) -> String {
 }
 
 /// The character of a WinAnsi code (None for control codes and unused slots).
-fn win_ansi_char(b: u8) -> Option<char> {
+pub(crate) fn win_ansi_char(b: u8) -> Option<char> {
     const HIGH: [u16; 32] = [
         0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017D, 0, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
     ];
@@ -137,6 +137,32 @@ fn win_ansi_char(b: u8) -> Option<char> {
         0x80..=0x9F => char::from_u32(HIGH[(b - 0x80) as usize] as u32).filter(|c| *c != '\0'),
         _ => None,
     }
+}
+
+/// The names that a simple font's /Differences gives to its codes.
+pub(crate) fn different_names(doc: &Document, dict: &Dictionary) -> HashMap<u8, Vec<u8>> {
+    let mut names = HashMap::new();
+    if let Ok(Ok(diffs)) = dict.get(b"Encoding").map(|e| deref(doc, e)).and_then(Object::as_dict).map(|e| e.get(b"Differences").map(|d| deref(doc, d))) {
+        if let Ok(list) = diffs.as_array() {
+            let mut code = 0i64;
+            for item in list {
+                match deref(doc, item) {
+                    Object::Integer(c) => code = *c,
+                    Object::Name(n) => {
+                        // Matplotlib names its glyphs by number ("uni00000013"), which is no
+                        // character; their codes are the characters.
+                        let numbered = glyph_name_to_text(n).is_some_and(|t| t.chars().any(char::is_control));
+                        if (0..256).contains(&code) && !numbered {
+                            names.insert(code as u8, n.clone());
+                        }
+                        code += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    names
 }
 
 /// Unicode text for a glyph name (Adobe Glyph List conventions): uniXXXX, uXXXX[XX],
@@ -518,29 +544,7 @@ fn load_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> Font<'a> {
             tall = em;
         }
     }
-    let mut names = HashMap::new();
-    if !two_byte {
-        if let Ok(Ok(diffs)) = dict.get(b"Encoding").map(|e| deref(doc, e)).and_then(Object::as_dict).map(|e| e.get(b"Differences").map(|d| deref(doc, d))) {
-            if let Ok(list) = diffs.as_array() {
-                let mut code = 0i64;
-                for item in list {
-                    match deref(doc, item) {
-                        Object::Integer(c) => code = *c,
-                        Object::Name(n) => {
-                            // Matplotlib names its glyphs by number ("uni00000013"), which is no
-                            // character; their codes are the characters.
-                            let numbered = glyph_name_to_text(n).is_some_and(|t| t.chars().any(char::is_control));
-                            if (0..256).contains(&code) && !numbered {
-                                names.insert(code as u8, n.clone());
-                            }
-                            code += 1;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
+    let mut names = if two_byte { HashMap::new() } else { different_names(doc, dict) };
     let unicode = dict
         .get(b"ToUnicode")
         .ok()
@@ -2238,7 +2242,7 @@ pub(crate) fn is_rtl(c: char) -> bool {
 
 /// The order in which the parts of a line, given from left to right, are read when it has letters
 /// written from right to left: those backwards, but Latin words and numbers among them forwards.
-fn reading_order(parts: &[&str]) -> Vec<usize> {
+pub(crate) fn reading_order(parts: &[&str]) -> Vec<usize> {
     let rtl: Vec<bool> = parts.iter().map(|p| p.contains(is_rtl)).collect();
     let latin: Vec<bool> = parts.iter().zip(&rtl).map(|(p, r)| !r && p.contains(char::is_alphabetic)).collect();
     let number: Vec<bool> = parts.iter().map(|p| p.contains(char::is_numeric)).collect();
@@ -2283,7 +2287,7 @@ fn reading_order(parts: &[&str]) -> Vec<usize> {
 }
 
 /// The text of a line from its parts, given from left to right, as it is written and typed.
-fn as_written(parts: &[&str]) -> String {
+pub(crate) fn as_written(parts: &[&str]) -> String {
     let order = reading_order(parts);
     // (Brackets among Latin words, which are read forwards, stay.)
     let forwards = |i: usize| i > 0 && order[i - 1] + 1 == order[i] || order.get(i + 1).is_some_and(|k| *k == order[i] + 1);

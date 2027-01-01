@@ -646,7 +646,7 @@ for Acrobat and other readers. It does not run them itself.
   field, e.g. for an examiner. The Certificates tool lists empty signature fields, and
   **✍ Sign "…"** signs in that field with your digital ID.
 - **View signed version** (for a signature followed by later changes) opens the document
-  exactly as it was signed, in a new tab. **Compare with current** lists the text changed
+  exactly as it was signed, in a new tab. **Compare with current** lists the words changed
   since. **Clear all signatures** removes the signatures but keeps empty signature fields to
   sign again.
 - Trust list, Windows' certificate authorities, revocation checks (asks the certificate authority's OCSP
@@ -701,10 +701,18 @@ Windows, which asks for the card's PIN itself. On the command line: `glyphbind s
 
 ## 8. Compare
 
-**Save report…** writes an HTML summary of every changed line (removed in red, added in green).
+Compare two versions of a paper: open the newer one and pick the earlier one.
 
-Compare two versions: a text comparison page by page (added and removed lines) and a
-visual comparison that overlays the pages and marks the pixels that differ.
+- **Text**: every change word by word, with a few words around it: what was taken out is red and
+  struck through, what was put in is green. Click a change to see it on the page. Text that only
+  moved to another line, column or page is no change, so a paragraph added on page 1 is one change
+  and not a list of every line behind it. A manuscript and its typeset version can be compared as
+  well. Running heads are compared once; page numbers and the line numbers of manuscripts are left
+  out, and so are differences of spacing in formulas.
+- **Visual comparison** overlays the pages and marks the pixels that differ. Pages that belong
+  together are laid over each other also where a page was added or removed before them.
+
+**Save report…** writes an HTML summary of every change (removed in red, added in green).
 
 ## 9. Library: search all your PDFs
 
@@ -1178,8 +1186,8 @@ LaTeX, which you can edit, copy, or copy as display math (`\[ … \]`). On the c
 fractions of the page from the top left), or give a picture file instead of the PDF.
 Check the result against the page before using it.
 
-**Compare → click a change**: an added or changed line in the comparison list is outlined on the
-page when you click it.
+**Compare → click a change**: a change in the comparison list is outlined on the page when you
+click it.
 
 **Accessibility → Full check**: when figures have no alternate text, a numbered button for
 each one is listed; click it to go to its page with the figure outlined.

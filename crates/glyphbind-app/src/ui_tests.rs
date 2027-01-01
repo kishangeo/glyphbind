@@ -570,6 +570,20 @@ fn comparison_table_links_values_to_pages() {
 }
 
 #[test]
+fn a_change_between_two_versions_is_shown_on_the_page() {
+    let mut h = Harness::new();
+    let old = h.open_paper("old.pdf", &["The grains are 12 wide and lie in", "a vein of the meteorite found there."]);
+    h.open_paper("new.pdf", &["The grains are 14 wide and", "lie in a vein of the meteorite found there."]);
+    let old = glyphbind_core::DocumentSession::open(&old).unwrap().document;
+    h.app.compare_result = Some(glyphbind_core::convert::compare_documents(&old, &h.app.session.as_ref().unwrap().document));
+    h.app.tool = crate::state::Tool::Compare;
+    h.frames(4);
+    h.click_text("The grains are 12 14 wide and lie in a", None);
+    h.frames(2);
+    assert!(h.app.cite_flash.as_ref().is_some_and(|f| f.0 == 1), "{}", h.app.status_message);
+}
+
+#[test]
 fn grain_sizes_of_a_folder() {
     let mut h = Harness::new();
     // Two micrographs: dark grains of radius 8 px on grey, 0.5 µm per pixel typed in.

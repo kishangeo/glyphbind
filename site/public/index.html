@@ -236,10 +236,10 @@
           <p>Glyphbind finds the scale bar on SEM and BSE images, then measures lengths and areas, counts grains and saves the statistics as CSV, for one image or a whole folder. No other PDF editor does this.</p>
         </article>
         <article class="cell cell-tall reveal">
-          <img src="/assets/shots/compare.webp" width="1376" height="899" alt="Compare panel listing added and removed lines between two versions of a paper" loading="lazy">
+          <img src="/assets/shots/compare.webp" width="1376" height="899" alt="Compare panel listing the words taken out and put in between two versions of a paper" loading="lazy">
           <div class="cell-text">
             <h3>Review and revise with confidence</h3>
-            <p>Check a reference list for unknown DOIs and retracted papers, and a manuscript for missing captions, undefined abbreviations and inconsistent units. Compare versions line by line, read exact data out of vector plots, and jump between LaTeX and the PDF with SyncTeX.</p>
+            <p>Check a reference list for unknown DOIs and retracted papers, and a manuscript for missing captions, undefined abbreviations and inconsistent units. Compare versions word by word, read exact data out of vector plots, and jump between LaTeX and the PDF with SyncTeX.</p>
           </div>
         </article>
         <article class="cell cell-wide reveal">
@@ -306,8 +306,8 @@
           <img src="/assets/shots/library.webp" width="1376" height="899" alt="Library panel in the dark theme" loading="lazy">
           <span>Library</span>
         </button>
-        <button class="shot reveal" data-full="/assets/shots/compare.webp" data-caption="Compare two versions: added lines in green, removed lines in red.">
-          <img src="/assets/shots/compare.webp" width="1376" height="899" alt="Compare panel listing changed lines" loading="lazy">
+        <button class="shot reveal" data-full="/assets/shots/compare.webp" data-caption="Compare two versions: words put in are green, words taken out are red.">
+          <img src="/assets/shots/compare.webp" width="1376" height="899" alt="Compare panel listing changed words" loading="lazy">
           <span>Compare versions</span>
         </button>
         <button class="shot reveal" data-full="/assets/shots/organize.webp" data-caption="Organize: every page in a grid. Drag to reorder, select several, rotate or delete.">
@@ -519,12 +519,12 @@
       </div>
       <div class="terminal reveal" role="region" aria-label="Command line examples">
 <pre><span class="prompt">$</span> glyphbind compare paper-v1.pdf paper-v2.pdf
-2 page(s) differ
 ── page 1 ──
-<span class="add">+ ... The ringwoodite band at 879</span>
-<span class="del">- ... The ringwoodite band at 877</span>
+vein. The ringwoodite band at <span class="del">[-877-]</span> <span class="add">{+879+}</span> cm⁻¹ is strongest near the
+in back-scattered electron mode at <span class="del">[-15-]</span> <span class="add">{+20+}</span> kV. Raman maps were
 ── page 2 ──
-<span class="add">+ Wadsleyite was not found in the vein margins; ...</span>
+and magnesiowüstite is stable at <span class="del">[-17–20-]</span> <span class="add">{+18–20+}</span> GPa and about 2000 °C.
+2 page(s) differ
 
 <span class="prompt">$</span> git difftool -x "glyphbind diff" HEAD~1 -- report.pdf
 
