@@ -1336,13 +1336,17 @@ impl<'a> Walker<'a, '_> {
                 Object::String(bytes, _) => {
                     let step = if font.is_some_and(|f| f.two_byte) { 2 } else { 1 };
                     let mut kept = Vec::new();
+                    let m = mul(tm, &st.ctm);
+                    let mirrored = st.mode == 3 && m[0] * m[3] < m[1] * m[2] && m[0] < 0.7 * m[0].hypot(m[1]);
+                    let mut moved = if mirrored { places_in_mirror(&bytes.chunks(step).map(|c| font.map_or_else(String::new, |f| f.decode(c))).collect::<Vec<_>>()) } else { Vec::new() }.into_iter();
                     for code_bytes in bytes.chunks(step) {
                         let code = code_bytes.iter().fold(0u32, |acc, b| acc * 256 + *b as u32);
                         let w0 = font.map_or(500.0, |f| f.width(code));
                         let text = font.map_or_else(|| (code as u8 as char).to_string(), |f| f.decode(code_bytes));
                         let trm = mul(&mul(&[fs * st.th, 0.0, 0.0, fs, 0.0, st.rise], tm), &st.ctm);
                         let tall = font.map_or(1.0, |f| f.tall);
-                        let pts = [(0.0, -0.2 * tall), (w0 / 1000.0, -0.2 * tall), (w0 / 1000.0, 0.8 * tall), (0.0, 0.8 * tall)].map(|(x, y)| apply(&trm, x, y));
+                        let on = moved.next().unwrap_or(0) as f64 * w0 / 1000.0;
+                        let pts = [(0.0, -0.2 * tall), (w0 / 1000.0, -0.2 * tall), (w0 / 1000.0, 0.8 * tall), (0.0, 0.8 * tall)].map(|(x, y)| apply(&trm, x + on, y));
                         let bb = bbox_of(&pts);
                         let scale = (trm[2] * trm[2] + trm[3] * trm[3]).sqrt() * tall;
                         let word_space = if step == 1 && code == 32 { st.tw } else { 0.0 };
@@ -1366,7 +1370,7 @@ impl<'a> Walker<'a, '_> {
                         } else {
                             kept.extend_from_slice(code_bytes);
                             let len = (trm[0] * trm[0] + trm[1] * trm[1]).sqrt().max(1e-9);
-                            let dir = if fs * st.th < 0.0 { (-trm[0] / len, -trm[1] / len) } else { (trm[0] / len, trm[1] / len) };
+                            let dir = if (fs * st.th < 0.0) != mirrored { (-trm[0] / len, -trm[1] / len) } else { (trm[0] / len, trm[1] / len) };
                             // (Letters that the frame's edge runs through count as seen.)
                             let cropped = st.clip.is_some_and(|c| !intersects(&c, &bb));
                             self.glyphs.push(Glyph { text, bbox: bb, size: scale, dir, op: self.top, font: font.and_then(|f| f.id), code: code_bytes.to_vec(), width: w0, space_before: false, space_after: false, invisible: st.mode == 3, cropped });
@@ -1386,6 +1390,23 @@ impl<'a> Walker<'a, '_> {
         }
         (out, changed)
     }
+}
+
+/// Tesseract writes the hidden text of an Arabic, Persian or Hebrew scan as seen in a mirror: every
+/// word from its right end on. So do the Latin words and numbers among them, which are printed from
+/// the left: by how many letters each of theirs is moved to stand over its picture.
+// ponytail: all letters of a word are taken as equally wide, as in Tesseract's font; and a page shown
+// upside down (/Rotate 180) is not seen as a mirror.
+fn places_in_mirror(word: &[String]) -> Vec<isize> {
+    let mut out = vec![0; word.len()];
+    let printed = |k: &usize| word[*k].contains(char::is_alphanumeric) && !word[*k].contains(is_rtl);
+    let mut from = 0;
+    while let Some(a) = (from..word.len()).find(printed) {
+        let b = (a..word.len()).take_while(|k| !word[*k].contains(is_rtl)).filter(printed).last().unwrap_or(a);
+        (a..=b).for_each(|k| out[k] = (a + b) as isize - 2 * k as isize);
+        from = b + 1;
+    }
+    out
 }
 
 fn bbox_of(pts: &[(f64, f64); 4]) -> [f64; 4] {
@@ -1486,6 +1507,18 @@ pub fn glyphs_and_cropped(doc: &Document, page: u32) -> Result<(Vec<Glyph>, Vec<
     Ok((seen, cropped))
 }
 
+/// Whether two glyphs stand on different lines.
+fn off_line(a: &Glyph, b: &Glyph) -> bool {
+    let (x, y) = (b.center().0 - a.center().0, b.center().1 - a.center().1);
+    (y * a.dir.0 - x * a.dir.1).abs() > a.size * 0.5
+}
+
+/// Whether the writing goes on from `a` to `b` to the left, as Arabic and Hebrew do.
+fn runs_left(a: &Glyph, b: &Glyph) -> bool {
+    let (x, y) = (b.center().0 - a.center().0, b.center().1 - a.center().1);
+    (a.text.contains(is_rtl) || b.text.contains(is_rtl)) && x * a.dir.0 + y * a.dir.1 < 0.0
+}
+
 /// Marks the spaces between glyphs, and makes maths letters and accents plain.
 fn finish(glyphs: &mut Vec<Glyph>) {
     // American Mineralogist and the GSA's journals set a space of no width after a joined "fi" or
@@ -1510,6 +1543,27 @@ fn finish(glyphs: &mut Vec<Glyph>) {
     for (i, g) in glyphs.iter_mut().enumerate() {
         g.space_before = i > 0 && parted[i - 1];
         g.space_after = parted.get(i).copied().unwrap_or(false);
+    }
+    // Arabic and Hebrew: what the file has before a letter may stand on its right. There the place
+    // of the space counts.
+    if glyphs.iter().any(|g| g.text.contains(is_rtl)) {
+        // How far the space `k` is from the glyph `i`, when it stands on that side of it.
+        let space_at = |i: usize, k: Option<usize>, right: bool| {
+            let (g, b) = (&glyphs[i], &glyphs[k.filter(|k| blank.get(*k) == Some(&true))?]);
+            let f = Frame::of(&[g]);
+            let (at, of) = (f.span(b), f.span(g));
+            (!off_line(g, b) && right == (at.0 + at.1 > of.0 + of.1)).then(|| if right { at.0 - of.1 } else { of.0 - at.1 })
+        };
+        let sides: Vec<(bool, bool)> = (0..glyphs.len())
+            .map(|i| {
+                let (g, last, next) = (&glyphs[i], space_at(i, i.checked_sub(1), true), space_at(i, Some(i + 1), false));
+                let near = |d: Option<f64>| d.is_some_and(|d| d < g.size * 0.15);
+                (g.space_before && last.is_none() || near(next), g.space_after && next.is_none() || near(last))
+            })
+            .collect();
+        for (g, (before, after)) in glyphs.iter_mut().zip(sides) {
+            (g.space_before, g.space_after) = (before, after);
+        }
     }
     for g in glyphs.iter_mut() {
         if g.text.chars().any(|c| plain_letter(c) != c) {
@@ -3300,18 +3354,15 @@ fn matches(glyphs: &[Glyph], query: &str, opts: SearchOptions) -> (Vec<(char, us
     if needle.is_empty() {
         return (flat, out);
     }
-    let off_line = |a: &Glyph, b: &Glyph| {
-        let (x, y) = (b.center().0 - a.center().0, b.center().1 - a.center().1);
-        (y * a.dir.0 - x * a.dir.1).abs() > a.size * 0.5
-    };
     // From the end of one glyph to the start of the other, along the line.
     let between = |a: &Glyph, b: &Glyph| {
         let along = |g: &Glyph, end: bool| {
             let half = ((g.bbox[2] - g.bbox[0]) * a.dir.0.abs() + (g.bbox[3] - g.bbox[1]) * a.dir.1.abs()) / 2.0;
             g.center().0 * a.dir.0 + g.center().1 * a.dir.1 + if end { half } else { -half }
         };
-        along(b, false) - along(a, true)
+        if runs_left(a, b) { along(a, false) - along(b, true) } else { along(b, false) - along(a, true) }
     };
+    let space_between = |a: &Glyph, b: &Glyph| if runs_left(a, b) { a.space_before || b.space_after } else { a.space_after || b.space_before };
     // The hyphen of a word broken at a line end ("ringwood-" / "ite") may be passed over.
     let breaks = |k: usize| k > 0 && k + 1 < flat.len() && flat[k].0 == '-' && flat[k - 1].0.is_alphabetic() && flat[k + 1].0.is_alphabetic() && off_line(&glyphs[flat[k].1], &glyphs[flat[k + 1].1]);
     let ends_at = |i: usize| {
@@ -3333,7 +3384,7 @@ fn matches(glyphs: &[Glyph], query: &str, opts: SearchOptions) -> (Vec<(char, us
         }
         let (i, j) = (flat[k - 1].1, flat[k].1);
         let (a, b) = (&glyphs[i], &glyphs[j]);
-        i == j || (j == i + 1 && !a.space_after && !b.space_before && !off_line(a, b) && between(a, b) < a.size * 0.15)
+        i == j || ((j == i + 1 || i == j + 1 && runs_left(a, b)) && !space_between(a, b) && !off_line(a, b) && between(a, b) < a.size * 0.15)
     };
     // "crystals" is not in "crystal structure": a hit that goes over a space the query does not
     // have, and starts or ends inside a word, is none. (In "speci fi c" and "A B S T R A C T" the
@@ -3341,7 +3392,7 @@ fn matches(glyphs: &[Glyph], query: &str, opts: SearchOptions) -> (Vec<(char, us
     let across = |i: usize, end: usize| {
         let space = |k: &usize| {
             let (a, b) = (&glyphs[flat[k - 1].1], &glyphs[flat[*k].1]);
-            flat[k - 1].0.is_alphanumeric() && flat[*k].0.is_alphanumeric() && flat[k - 1].1 != flat[*k].1 && !off_line(a, b) && (a.space_after || b.space_before || between(a, b) > a.size * 0.2)
+            flat[k - 1].0.is_alphanumeric() && flat[*k].0.is_alphanumeric() && flat[k - 1].1 != flat[*k].1 && !off_line(a, b) && (space_between(a, b) || between(a, b) > a.size * 0.2)
         };
         end - i == needle.len() && (joined(i) || joined(end)) && (i + 1..end).any(|k| space(&k) && !spaces.contains(&(k - i)))
     };
@@ -3831,6 +3882,42 @@ mod tests {
         assert_eq!(as_written(&["\u{fee1}", "لا", "\u{feb3}"]), "سلام");
         assert_eq!(as_written(&["\u{fee1}", "\u{fefc}", "\u{feb3}"]), "سلام");
         assert_eq!("\u{fe8d}\u{fea9}\u{feb0}\u{fee9}\u{feed}\u{fef2}\u{fe91}".chars().map(arabic_letter).collect::<String>(), "ادزهويب");
+    }
+
+    /// The hidden text of a scan, as Tesseract writes it: word after word from the right, in a mirror.
+    #[test]
+    fn mirrored_text_of_a_scan_is_read_as_written() {
+        let map = Stream::new(dictionary! {}, b"1 beginbfrange <0000> <FFFF> <0000> endbfrange".to_vec());
+        let mut words = String::new();
+        let mut x = 500.0;
+        for w in ["توجد", "olivine", "المعادن", "2024", "في", "(Fe-Mg)", "الصدمة."] {
+            let hex: String = w.encode_utf16().map(|u| format!("{u:04X}")).collect();
+            words += &format!("-1 0.004 0.004 1 {x} 700 Tm <{hex}0020> Tj ");
+            x -= (w.chars().count() + 1) as f64 * 5.0;
+        }
+        let mut d = page("", dictionary! { "Type" => "Font", "Subtype" => "Type0" });
+        let map = d.add_object(map);
+        let wide = d.add_object(dictionary! { "Type" => "Font", "Subtype" => "CIDFontType2", "DW" => 500 });
+        let font = dictionary! { "Type" => "Font", "Subtype" => "Type0", "BaseFont" => "GlyphLessFont", "Encoding" => "Identity-H", "ToUnicode" => map, "DescendantFonts" => vec![wide.into()] };
+        let font = d.add_object(font);
+        let pid = d.get_pages()[&1];
+        let c = d.add_object(Stream::new(dictionary! {}, format!("BT 3 Tr /F1 10 Tf {words}ET").into_bytes()));
+        let p = d.get_object_mut(pid).unwrap().as_dict_mut().unwrap();
+        p.set("Contents", c);
+        p.set("Resources", dictionary! { "Font" => dictionary! { "F1" => font } });
+        assert_eq!(page_text(&d, 1).trim(), "توجد olivine المعادن 2024 في (Fe-Mg) الصدمة.");
+        for w in ["المعادن", "olivine", "2024", "Fe-Mg", "الصدمة"] {
+            assert_eq!(crate::inspect::search_text(&d, w, 5).len(), 1, "{w}");
+        }
+        let g = page_glyphs(&d, 1).unwrap();
+        let whole = |w: &str| matches(&g, w, SearchOptions { whole_words: true, ..Default::default() }).1.len();
+        assert_eq!((whole("المعادن"), whole("معادن"), whole("في"), whole("olivine"), whole("vine")), (1, 0, 1, 1, 0));
+        // "oli" stands at the left of "olivine", as in the picture, and is taken out there.
+        let (word, part) = (find_on_page(&g, "olivine")[0], find_on_page(&g, "oli")[0]);
+        assert!((word[0] - part[0]).abs() < 0.1 && part[2] < word[2] - 15.0, "{word:?} {part:?}");
+        remove_text(&mut d, 1, &[[part[0] + 0.5, part[1] + 0.5, part[2] - 0.5, part[3] - 0.5]]).unwrap();
+        let left = page_text(&d, 1);
+        assert!(left.contains("vine") && !left.contains("oli"), "{left}");
     }
 
     /// Joined letters and glyph names that other readers take apart.

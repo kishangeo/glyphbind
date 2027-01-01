@@ -115,7 +115,8 @@ pub fn bottom_bar(ctx: &Context, root: &mut egui::Ui, app: &mut GlyphbindApp) {
                 ui.set_width(260.0);
                 // (Sideways a phone is lower than the list.)
                 let height = ctx.content_rect().height() - 90.0;
-                egui::ScrollArea::vertical().max_height(height).show(ui, |ui| tool_list(ui, ctx, app));
+                // (A popup is 400 high unless told otherwise, and the last tools were below its edge.)
+                egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).show(ui, |ui| tool_list(ui, ctx, app));
             });
         });
     });

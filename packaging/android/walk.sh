@@ -35,8 +35,9 @@ tool production 332 716
 tool optimize 188 762
 tool export 332 762
 tool inspect 188 808
-at 123 863 4; shot tool-comment
-at 288 863 4; shot tool-fill-sign
+at 103 863 4; shot tool-highlight
+at 171 863 4; shot tool-comment
+at 309 863 4; shot tool-fill-sign
 adb shell input keyevent 4; sleep 3; shot after-back
 swipe 200 600 200 250; shot after-scroll
 at 41 863 4; shot pages
@@ -102,3 +103,7 @@ adb shell am start -n "$PKG/.MainActivity"; sleep 8; shot after-destroyed
 at 77 728 8; shot recent-opened
 if adb logcat -d | grep "ANR in $PKG"; then echo "Glyphbind hung" | tee -a "$OUT/problems.txt"; exit 1; fi
 adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural; sleep 8
+# A page is scanned with the camera (the emulator's shows a drawn room).
+at 371 863; at 188 375 8; shot camera
+at 205 827 8; shot camera-taken
+at 205 827 15; shot scanned
