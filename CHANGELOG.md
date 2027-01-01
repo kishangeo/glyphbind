@@ -5,7 +5,7 @@ Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 Each version: `## X.Y.Z - YYYY-MM-DD`, then one line per change starting with `- `. The website's
 "Release notes" section and the GitHub release page are made from this file.
 
-## Unreleased
+## 0.8.0 - 2027-01-01
 - Word count in the status bar, as in Word: the words of the document, and "39 of 518 words" while text is selected. It counts by itself after every change.
 - Phones and tablets, selecting text: touch and hold a word to select it, drag the two round handles to widen it, and use the card above it (copy, highlight in four colours, underline, strike out, note, select all, edit the text, read aloud, look up). Before, only the menu of the right mouse button came.
 - Phones and tablets: a magnifier over your finger shows the word and the letters you are choosing, and the two handles lean away from the text, so a short word in small print stays visible.

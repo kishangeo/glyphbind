@@ -33,7 +33,7 @@
     "applicationCategory": "BusinessApplication",
     "applicationSubCategory": "PDF editor",
     "operatingSystem": "Windows 10, Windows 11, macOS 11+, Linux, Android 8+",
-    "softwareVersion": "0.7.1",
+    "softwareVersion": "0.8.0",
     "license": "https://opensource.org/licenses/MIT",
     "isAccessibleForFree": true,
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -56,7 +56,7 @@
       <button class="menu-btn" type="button" aria-expanded="false" aria-controls="main-nav">Menu</button>
       <nav id="main-nav" aria-label="Main">
         <a href="#spotlight">Research tools</a>
-        <a href="#new">New in 0.7.1</a>
+        <a href="#new">New in 0.8.0</a>
         <a href="#gallery">Gallery</a>
         <a href="#features">All features</a>
         <a href="#cli">Command line</a>
@@ -79,7 +79,7 @@
         </div>
         <p id="primary-note" class="note"></p>
         <!-- VERSION:start (written by site/build.mjs from CHANGELOG.md) -->
-        <p class="version-line">Version 0.7.1, 30 December 2026. <a href="#new">What's new</a></p>
+        <p class="version-line">Version 0.8.0, 1 January 2027. <a href="#new">What's new</a></p>
         <!-- VERSION:end -->
       </div>
       <figure class="hero-shot reveal">
@@ -204,14 +204,14 @@
 
     <!-- What changed in the latest version, in plain words. -->
     <section id="new" class="wrap section">
-      <h2 class="reveal">New in 0.7.1</h2>
-      <p class="section-lead reveal">Words, tables and references are read more accurately, and files keep their look when they are converted or made smaller.</p>
+      <h2 class="reveal">New in 0.8.0</h2>
+      <p class="section-lead reveal">Text is selected by touch on phones and tablets, versions are compared word by word, and papers in more languages are read right.</p>
       <ul class="news reveal">
-        <li><strong>Whole words</strong><span>"Significant" and "flows" in American Mineralogist and GSA papers were read in two pieces. They are now found, exported and redacted whole.</span></li>
-        <li><strong>Tables printed as pictures</strong><span>Export tables reads them too, with a note that the numbers should be checked.</span></li>
-        <li><strong>Reference lists as BibTeX</strong><span>Books, chapters, theses and abstracts get their own fields. Entries without any went from 16 % to 1.4 %.</span></li>
-        <li><strong>PDF/A</strong><span>Papers from Elsevier and other journals pass the app's check after converting.</span></li>
-        <li><strong>Micrographs keep their tones</strong><span>Making a file smaller no longer darkens pictures that have a colour profile.</span></li>
+        <li><strong>Select text by touch</strong><span>On a phone or tablet, hold a word and drag the two handles. Then copy, highlight or add a note from the card above it.</span></li>
+        <li><strong>Word-by-word compare</strong><span>Each change shows what was taken out and what was put in. Text that only moved to another line or page no longer counts.</span></li>
+        <li><strong>Word count</strong><span>The status bar counts the words of the document, and of your selection while text is selected.</span></li>
+        <li><strong>More languages</strong><span>Tested on 390 open papers in more than 20 languages. Arabic, Persian and Hebrew are copied and exported in reading order.</span></li>
+        <li><strong>Corrected values</strong><span>Tables with decimal commas, and scale bars cut in two by their label, could give wrong numbers. Export or measure such files again.</span></li>
       </ul>
     </section>
 
@@ -539,10 +539,68 @@ and magnesiowüstite is stable at <span class="del">[-17–20-]</span> <span cla
       <h2 class="reveal">Release notes</h2>
       <!-- RELEASES:start -->
       <article class="release latest reveal">
-        <header><h3>0.7.1 <span class="tag">Latest</span></h3><time datetime="2026-12-30">30 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.7.1">Downloads for 0.7.1</a></header>
+        <header><h3>0.8.0 <span class="tag">Latest</span></h3><time datetime="2027-01-01">1 January 2027</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.8.0">Downloads for 0.8.0</a></header>
+        <ul>
+          <li>Word count in the status bar, as in Word: the words of the document, and "39 of 518 words" while text is selected. It counts by itself after every change.</li>
+          <li>Phones and tablets, selecting text: touch and hold a word to select it, drag the two round handles to widen it, and use the card above it (copy, highlight in four colours, underline, strike out, note, select all, edit the text, read aloud, look up). Before, only the menu of the right mouse button came.</li>
+          <li>Phones and tablets: a magnifier over your finger shows the word and the letters you are choosing, and the two handles lean away from the text, so a short word in small print stays visible.</li>
+          <li>Phones and tablets: the bar at the bottom has six tabs (Pages, Highlight, Comment, Edit, Fill &amp; Sign, Tools), and Tools begins with "Scan a page", "Select all text", "Read aloud" and "Word count". Two fingers move and zoom the page while a drawing or highlighting tool is on, and a short buzz tells that a word was taken. A plain highlight no longer asks for your name first; a note still does.</li>
+          <li>Phones: "Scan with the camera" makes a PDF with searchable text from photos of pages (on the iPhone and iPad with Apple's document scanner, which finds the edges). Photos taken sideways are turned upright.</li>
+          <li>Recognize text: <strong>All scans</strong> also reads pages again whose hidden text came with the scan; the new text replaces the old one (recognizing a page twice used to double its words). Pages in a script that needs its own language (Russian, Korean, Arabic …) are noticed, and the list of languages opens. On the command line: <code>ocr --again</code>.</li>
+          <li>Computers: double click selects a word, triple click a line, Ctrl+A the text of the page. The page menu has "Recognize text (OCR)" for a page that is a picture.</li>
+          <li>Selecting and copying over two columns no longer takes the page number, the running head or the copyright line along. In 22 of 48 papers checked one of them stood between the columns, often in the middle of a sentence; the text export and reading aloud had it there too.</li>
+          <li>Text in other scripts and languages, tested on 390 open papers of 390 publishers in more than 20 languages: Greek, Cyrillic, Korean and Chinese fonts without a letter table, old TeX files with bitmap fonts, and doubled letters of "Microsoft Print to PDF" are read right. Arabic, Persian and Hebrew are copied, found and exported in reading order, and Word paragraphs run from right to left.</li>
+          <li>Text in two columns above references in four (Frontiers, for example) is read column by column.</li>
+          <li>Reference lists: headings in other languages ("Bibliografía", "Список литературы", "参考文献"), and more styles: medicine, humanities, engineering, Chinese journals, IOP, numbers with a dash ("2-Stravynski"), and the labels of mathematicians ("[Zim89]"). Entries are told apart by their indents and the gaps between them, not only by their authors, and a list ends at "Manuscript received …" or a table.</li>
+          <li>Reference lists: misspelt headings, lists that end at "Notes" or "Endnotes", papers whose sheet is cut to the page, and Italian, Portuguese, Indonesian and other styles of the humanities are read with their titles, journals, volumes and pages.</li>
+          <li>Check the references: citations with pages and sections ("[24, с. 654]", "[6, Section 4.2]"), numbered lists that the text cites by name, and raised numbers behind a space are understood. Powers, isotopes and addresses ("R²", "10⁵", "⁴⁰Ar") are no longer taken for citations.</li>
+          <li>Figures and tables with captions in other languages ("Рис. 3", "Tabela 2", "Şekil 1", "図4") are found, exported and checked like English ones, and sheets of the Excel file carry their names.</li>
+          <li><strong>Excel export, corrected values:</strong> numbers with a decimal comma ("1,234" in a German, Polish or Brazilian table) and with dots for thousands ("1.234.567") are read as the paper means them. Before, such a value could come out up to 1000 times too large or too small. <strong>If you exported tables from such papers, export them again.</strong></li>
+          <li>Excel export: captions after a short line, headings set tight over the numbers and grouped numbers ("1 234.50") are read right, and numbered lists are no longer taken for tables.</li>
+          <li><strong>Compare two versions</strong> goes word by word: each change shows what was taken out and put in, with a few words around it. Before, it went line by line and page by page, so one paragraph added on page 1 could list hundreds of changed lines behind it. Text that only moved to another line, column or page is no change any more, and a manuscript can be compared with its typeset version. The visual comparison lays pages over each other that belong together, also after a page was added or removed.</li>
+          <li>Compare: the open document is the newer version and the file you pick the earlier one, in the list, the report and on the page alike; the three did not agree before.</li>
+          <li>Excel export: "12.5%" is a number with a percent sign that Excel calculates with; it came as text.</li>
+          <li>Reference lists: the Russian standard ("Title // Журнал. 2011. Т. 56, № 3. С. 412–418"), books "Town: Publisher" behind a year, and names of authors in which the title was caught ("Monteiro and A Frente Polar Atlântica …") are read right, as are titles and journals in „…” (Polish, German).</li>
+          <li>Arabic, Persian and Hebrew tables come out in reading order in Excel, Word and the other table files, with their captions.</li>
+          <li>Spelling check: a passage in another language, such as a French abstract or the title of a German paper, is left out, and the app says how many words that were. A paper in Spanish gave thousands of "mistakes".</li>
+          <li><strong>Reference lists in the Brazilian style (ABNT), corrected:</strong> "Energy, v. 27, n. 8, p. 739-755, 2002" gave the journal "Energy, v. 27, n." with the issue as its volume; journal, volume and pages are right now. Books ("São Paulo: Atlas, 2013") get their publisher. Notes such as "Accessed 3 May 2020", "Acesso em", "Revisado el" or "Дата обращения" no longer end up as a journal or a year. <strong>If you exported a list from such a paper, export it again.</strong></li>
+          <li>Title of a paper (file name, citation lookup, library): journal names and labels such as "Original papers", "HEAD TO HEAD" or "Artigo de Revisão" are no longer taken for the title. Checked against the true titles of 390 papers: 36 more are right.</li>
+          <li>Damaged PDFs, and downloads that broke off, open by themselves with every page that is still in the file. The app says how many pages were found and whether any are missing, and Save asks for a new name so the damaged file stays as it is.</li>
+          <li><strong>PDF/A and Embed fonts, corrected letters:</strong> in papers that use standard fonts without including them, "fi", "fl", "–" and accented letters could turn into other signs after converting. They stay as they are now. <strong>If you converted such a paper with an earlier version, convert the original again.</strong></li>
+          <li>PDF/A and Embed fonts: papers whose fonts number their letters in their own way, with one unusual name among them, kept the look of each letter but not its place, so words ran into each other.</li>
+          <li>Pages taken out of a tagged paper (split, extract, delete): only their own tags, alternative texts and links go along. Before, the new file still held those of all other pages, hidden but readable.</li>
+          <li>Pictures, lines and letters in press colours (CMYK) keep their look in picture export, grayscale and smaller files; they came out too dark.</li>
+          <li>Merged and smaller files hold equal fonts and pictures once. Merging parts of one paper made files up to 14 times too large.</li>
+          <li>Scale bars, corrected lengths: a bar cut in two by its label in the data strip of a micrograph ("|— 10 µm —|", FEI and Thermo Fisher microscopes) was sometimes measured by one half, so every length came out more than twice too large. The whole bar counts now. <strong>If you measured on such a picture, check the length of the bar again.</strong></li>
+          <li>Scale bars, corrected units: "µm" in the blocky letters of some microscopes was read as "mm" or "nm". It is read as µm now, or not at all when in doubt.</li>
+          <li>Scale bars: concentrations over the panels of a figure ("25 µM", "10 nM") are no longer taken for lengths, and equal thin bars in panels one above another are all found; three or more of them were taken for the ticks of an axis.</li>
+          <li>Scale bars: labels typed on the page are matched to their bar in more figures: with the bar tight under the label, panels side by side, white bars on coloured maps, black bars on dark micrographs, and gray bars with a white outline.</li>
+          <li>Scale bars: where two bars stand close together, each label gets its own (a "3 mm" label could get the 6 mm bar of the photo below). Fraction lines, table rules and the depth lines of a plot ("12.7 km") are no bars.</li>
+          <li>Text of pages with two columns above references in three (Elements, for example): the two columns are read one after the other, in Find, Word and all other exports.</li>
+          <li>Acknowledgments in a narrow column beside the references (journals of the AGU) are read apart from them.</li>
+          <li>Link web addresses, DOIs and e-mails: a DOI broken over two or more lines is linked whole, also over the end of a page, and no longer joined with what stands below it (ISSN, page number, next reference). A hyphen that only divides an address at the line's end is left out ("creativecom-mons.org"). An address whose end is not found gets no link. Search &amp; Redact finds the same whole addresses.</li>
+          <li>Reference list (BibTeX, reference check, Zotero): where a paper prints no DOI but links to it ("[CrossRef]" in MDPI's journals), the DOI is taken from the link. Older DOIs with "&lt;…&gt;" in them (Geology, GSA Bulletin) and Springer's with a hyphen at the line end are read whole, and the last lines of a list that stand in a column of their own go to the right entry.</li>
+          <li>Reference list (BibTeX, reference check, Zotero): a second list after the Methods, as in Nature's journals, is read together with the first; only one of the two was. Lists in three narrow columns (GSA) are no longer mixed. More books, theses, meetings, editors and teams of authors come with their own fields, and "shocked L6 chondrite" no longer names an editor.</li>
+          <li>Spelling check of the page text: it knows 1,300 terms of the earth and planetary sciences and suggests them ("wadslyite": wadsleyite), accepts British and American spelling as the paper uses them, and no longer reports pieces of divided words, footnote letters or words that stand close together in a justified line ("phaseboundary"). In 41 papers it now reports 7 words per paper (median) instead of 36, most of them real mistakes.</li>
+          <li>Words divided at the end of a line, in Word and the other exports, quotes, figure captions and references: a hyphen of the word's own stays ("high-pressure", "olivine-bearing", "partially-melted", "Fe-rich"). It was dropped; about 85 of 100 such hyphens are now kept. "NaAl-SiO4" over two lines is one formula, "J.-Y." one pair of initials.</li>
+          <li>Word export: the foot lines of journals and stamps such as "Downloaded from … by …" up the margin are left out, and a paragraph that a figure, a table or the end of a page cuts in two is joined again.</li>
+          <li>Web page, RTF and e-book exports: headings, whole paragraphs, tables and figures, as in Word; they were lines of text one under the other. A contents list keeps one entry per line, also in Word ("2. History … 128").</li>
+          <li>Headings in 25 languages ("Introducción", "Материалы и методы", "Sonuç"), with Roman numbers ("III. RESULTS") and in capitals become headings in Word, web page, RTF and e-book.</li>
+          <li>Raised and lowered letters stay so in Word, web page, RTF and e-book: "SiO₂", "Fe³⁺", "cm⁻¹", numbers of references.</li>
+          <li>Signs of the publishers' own fonts are read as printed, in Find, Word and all other exports: "&lt;" and "&gt;" came out as "b" and "N", "μm" as "mm", and "δ", "Δ", "±" or "−" as other letters or not at all. Bars and accents drawn over a letter go with it ("R3̄c", "Stöffler", "Štípská"), and Find finds such words with or without them.</li>
+          <li>First pages of journals with a narrow column beside the abstract (Elsevier, AGU, MDPI): "Article info" and "Key Points" are read first and the abstract whole after them; in about a quarter of Elsevier's papers the two were mixed. A sign set in a larger font ("μ", "&lt;", "°", "Σ") no longer lands in the line beside it ("Fe3+/ΣFe", "1200 °C").</li>
+          <li>Check the manuscript and the references: a citation that goes on after the foot of a page or a table counts, table captions under a journal's running head are found, and "fig. 14 in van der Molen and Paterson" is a figure of theirs.</li>
+          <li>LaTeX: while the compiler is still writing the PDF, the last complete version stays on the screen.</li>
+          <li>Find form fields: photos, plots and the ruled lines of a paper no longer become fields; lines with a label above, and the last line of a block, are found.</li>
+          <li>Several pages per sheet, booklets, posters, one long page and pages cut in pieces keep their links and bookmarks.</li>
+          <li>Turn sideways pages: a page of plots with upright axis titles stays as it is.</li>
+        </ul>
+      </article>
+      <article class="release reveal">
+        <header><h3>0.7.1</h3><time datetime="2026-12-30">30 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.7.1">Downloads for 0.7.1</a></header>
         <ul>
           <li>Reference lists as BibTeX (Zotero, JabRef, LaTeX): books, chapters with their book, editors and publisher, conference abstracts, theses and articles in press now come with their own fields; before, they were a note without author and title. Lists with the year at the end ("in: Eds (Eds.), Book, Publisher, Town, 2006, pp. 19–52"; "in Origin of the Earth (eds …) 231–249") are read as well. Articles with numbers in their title ("the last 530,000 years"), with article numbers ("e1501725") or with "no. 1–2" are read too. Over 296 papers, entries without any field went from 16 % to 1.4 %. Pages printed as "22,199 – 22,207" no longer come out as page 22, and "McSween Jr., H.Y." keeps his initials. A journal's running header no longer ends up inside a reference. The printed text always stays with the entry.</li>
-          <li>Export tables: a table printed as a picture is read too, with **Read from the picture** (the command line does it by itself). The document stays as it is, and the table carries a note that its numbers should be checked.</li>
+          <li>Export tables: a table printed as a picture is read too, with <strong>Read from the picture</strong> (the command line does it by itself). The document stays as it is, and the table carries a note that its numbers should be checked.</li>
           <li>Text recognition: lowered digits come out as "TiO2", not as "TiO_{2".</li>
           <li>Check references: where the text says "Chen et al. 1996" and the list has 1996a and 1996b, it says so instead of calling both never cited.</li>
           <li>Scale bars: a thin gray bar between two strokes in the data strip of a micrograph is found.</li>
@@ -559,19 +617,19 @@ and magnesiowüstite is stable at <span class="del">[-17–20-]</span> <span cla
       <article class="release reveal">
         <header><h3>0.7.0</h3><time datetime="2026-12-30">30 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.7.0">Downloads for 0.7.0</a></header>
         <ul>
-          <li>iPhone and iPad: a first test version (`Glyphbind-ios-unsigned.ipa`), with the pages, comments, measuring, editing, signing and text recognition of the Android app. Files open from and go back to Files and iCloud Drive; Share, Print, reading aloud and a hardware keyboard work the system's way. It is not in the App Store and not signed by Apple, so it must be signed with your own Apple account before an iPhone or iPad runs it. It has been tested in Apple's simulator, not yet on a real device.</li>
+          <li>iPhone and iPad: a first test version (<code>Glyphbind-ios-unsigned.ipa</code>), with the pages, comments, measuring, editing, signing and text recognition of the Android app. Files open from and go back to Files and iCloud Drive; Share, Print, reading aloud and a hardware keyboard work the system's way. It is not in the App Store and not signed by Apple, so it must be signed with your own Apple account before an iPhone or iPad runs it. It has been tested in Apple's simulator, not yet on a real device.</li>
           <li>Opening: a file opens faster (its DOI and title are looked up when they are needed, not before the first page shows), and on Windows the window opens in the middle of its screen at once instead of jumping there.</li>
-          <li>Check the manuscript reported many things that were no mistakes: figures of other papers, supplementary figures, captions it had not recognized, abbreviations explained in other words, headings, names of samples and instruments. On published papers it now reports about 0.5 points per paper instead of 10. A figure out of order is reported once, and a unit written in two ways with both spellings. Also on the command line: `glyphbind check-manuscript`.</li>
+          <li>Check the manuscript reported many things that were no mistakes: figures of other papers, supplementary figures, captions it had not recognized, abbreviations explained in other words, headings, names of samples and instruments. On published papers it now reports about 0.5 points per paper instead of 10. A figure out of order is reported once, and a unit written in two ways with both spellings. Also on the command line: <code>glyphbind check-manuscript</code>.</li>
           <li>Faster text: Find, Check references, the BibTeX list and the exports as text, HTML, RTF and Excel take about half the time or less on journal papers, and the Word export about a third less, with the same result. Several pages are read at once.</li>
           <li>Faster pages: fonts are read once for a file, not for every page, when scrolling, printing, exporting pictures and comparing.</li>
           <li>Android: what another app or the keyboard sends arrives at once.</li>
           <li>Phones and tablets: a file opened from the recent list is fetched again first, so saving no longer undoes changes made to it elsewhere (on a computer, through Drive or iCloud). Documents from a cloud are fetched beside the app, which no longer stands still meanwhile, and one that breaks off half way no longer replaces the copy on the phone. Saving back to Drive or iCloud also runs beside the app and is tried again when it fails, even after the app was closed; a copy with changes that have not arrived is never replaced. Copies of files that are no longer in the recent list are removed after 30 days, unless they hold unsaved changes.</li>
-          <li>Phones and tablets: the page you were on is kept when the system closes the app in the background, and the start page shows the files read last right under *Open a PDF*.</li>
+          <li>Phones and tablets: the page you were on is kept when the system closes the app in the background, and the start page shows the files read last right under <em>Open a PDF</em>.</li>
           <li>Tablets held upright: the page panel makes way while a tool is open; the page had shrunk to a sliver between the two.</li>
           <li>Grain sizes: grains that touch are parted at their necks, shown as dark lines in the preview (switch: "Part touching grains"). On test images with known grains the mean size is now right to about 1 %, where touching grains made it 20 to 40 % too large before. The noise of an image no longer counts as area or puts holes into grains, and 16-bit images that use only 12 bits are read at full depth.</li>
           <li>Digitize a plot: the axes are read from the tick marks themselves, not from the middle of the numbers beside them, and labels such as 10⁴ and 10⁻² are understood. Open symbols keep the colour of their outline, so series no longer run together. Plots made with matplotlib keep the colours of their markers, and their minus signs, which are drawn as shapes, are read: an axis from −4 to 0 was read as 4 to 0. A point on the frame of the plot is no longer left out, axes in powers of ten are read, and a logarithmic axis is read against its long ticks, not the small ones between them. Where a journal draws the axis numbers as shapes, not text, they are read from the look of the page. A symbol whose fill and outline are drawn one after the other counts once, not twice. Circles, squares, diamonds, triangles, stars, "+" and "×" of the same colour are series of their own, and so are several lines of one colour; "+" and "×" were left out before. Numbers with thousands commas and numbers printed sideways are read, numbers that stand close together are no longer run together, and the box you drag snaps to the frame of the plot, so a loose drag gives the same axes as an exact one.</li>
           <li>Scale bars: a strip of the picture showing under the white box of a label, the edge of a picture, or the frame of a map, is no longer taken for the bar; gray bars and bars with their label set into them ("—— 100 m ——") are found.</li>
-          <li>Count grains: every counted grain is outlined on the micrograph; the marks were drawn off the page before. Because of the same mistake, grain sizes stayed in millimetres of the page after *Find scale bar*; they are now in the unit of the bar. The perimeter is that of the outline, not of a circle of the same area.</li>
+          <li>Count grains: every counted grain is outlined on the micrograph; the marks were drawn off the page before. Because of the same mistake, grain sizes stayed in millimetres of the page after <em>Find scale bar</em>; they are now in the unit of the bar. The perimeter is that of the outline, not of a circle of the same area.</li>
           <li>Citations from Crossref: "Meteoritics &amp; Planetary Science" instead of "Meteoritics &amp;amp; Planetary Science"; papers without page numbers get their article number, and titles their subtitle. APA with more than 20 authors, groups as authors, proceedings in BibTeX and citation keys of names such as Şengör are right too.</li>
           <li>Library search by value ("20-25 GPa") also finds "1,200 K", "22 ± 2 GPa", "18, 20 and 22 GPa" and "between 20 and 25 GPa"; "um" finds µm.</li>
           <li>References: "Dyar et al. 1993a, b" (also "1993a,b", "1993a–c", "1993a and b") cites both papers, on the page and in the check of the reference list; a name divided at a line's end counts too. The line numbers of a manuscript no longer break its reference list into pieces. Most of the "never cited" reports in published papers came from this. "Trønnes" in the text is "Trönnes" in the list.</li>
@@ -618,7 +676,7 @@ and magnesiowüstite is stable at <span class="del">[-17–20-]</span> <span cla
           <li>A "Glyphbind PDF" printer (Windows), in the Print window of every program. It uses the PDF driver that is part of Windows and asks where to save.</li>
           <li>A Glyphbind menu for LibreOffice on Windows, macOS and Linux: an extension in Glyphbind's folder, added from Help: Office and printing.</li>
           <li>PDFs made from Word files get bookmarks from the headings, and web and mail addresses typed as plain text become links. Converting a PowerPoint file no longer closes a PowerPoint you have open.</li>
-          <li>Command line: `from-office`, `office-addin` and `printer`.</li>
+          <li>Command line: <code>from-office</code>, <code>office-addin</code> and <code>printer</code>.</li>
           <li>Comments carry your own name. Before the first one, the app asks for the name to put on them (or none); until now they said "Kishan Tiwari", the author of Glyphbind, unless the name had been changed in the Comment tool. The name and e-mail of a new digital ID, and the text for Add text, start empty too. If comments you made earlier carry that name, it is still in those files.</li>
           <li>Export figures finds more of them: a caption beside its figure, above it, on the facing page or beginning beside the figure and ending under it, a caption with arrows to the next page, and captions such as "FIGURE 2, Thermal", "Fig. I." or a scan's "Frg.2.".</li>
           <li>Figures are cut out better: two figures side by side are no longer joined, a figure is no longer cut off at its axis numbers, the head of the page and the journal's logo are left out, and so are tables that stand over the figure or beside it. The page number and the publisher's line at the foot no longer end up in a caption.</li>
@@ -792,7 +850,7 @@ and magnesiowüstite is stable at <span class="del">[-17–20-]</span> <span cla
           <li>Text boxes have a white background; clicking a citation scrolls to its reference; Escape closes About.</li>
           <li>Copied and exported text keeps word spaces on tightly justified lines, and text in some Type 3, Identity-H and Type 1 fonts is no longer garbled.</li>
           <li>A damaged file that puts a letter far outside the page no longer makes reading its text hang.</li>
-          <li>Command line: `scale-bars` says which picture each scale holds in.</li>
+          <li>Command line: <code>scale-bars</code> says which picture each scale holds in.</li>
         </ul>
       </article>
       <article class="release reveal">
@@ -880,16 +938,16 @@ and magnesiowüstite is stable at <span class="del">[-17–20-]</span> <span cla
         <header><h3>0.3.2</h3><time datetime="2026-12-06">6 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.2">Downloads for 0.3.2</a></header>
         <ul>
           <li>The manual's contents (bookmarks) list grain sizes, digitize a plot, read all curves, response to reviewers, Zotero and compare papers as sections of their own.</li>
-          <li>`glyphbind bench`: open, render and text times per page on your PDFs, peak memory, and the accuracy of grain sizes and plot reading on test inputs with known values, as CSV (for papers and bug reports).</li>
+          <li><code>glyphbind bench</code>: open, render and text times per page on your PDFs, peak memory, and the accuracy of grain sizes and plot reading on test inputs with known values, as CSV (for papers and bug reports).</li>
           <li>Faster edits on big files: an edit copies the document once instead of twice (the page renderer hands its copy back for undo), and the copy runs on several threads. On a 750 MB binder an edit pauses the window about 0.3 s instead of 1.4 s; autosave no longer pauses it every two minutes.</li>
-          <li>`GLYPHBIND_FRAME_LOG=file`: writes every moment the window took longer than 50 ms, with the last action, for slowness reports.</li>
-          <li>Equation to LaTeX (Local AI): drag a box around an equation to get its LaTeX; also `glyphbind equation-latex`.</li>
+          <li><code>GLYPHBIND_FRAME_LOG=file</code>: writes every moment the window took longer than 50 ms, with the last action, for slowness reports.</li>
+          <li>Equation to LaTeX (Local AI): drag a box around an equation to get its LaTeX; also <code>glyphbind equation-latex</code>.</li>
           <li>The interface library is updated (egui 0.38): smoother scrolling and text, current accessibility support.</li>
           <li>One window: a PDF opened from Explorer while Glyphbind is open becomes a tab in that window (which comes to the front) instead of a second window, and a file that is already open just shows its tab, however its path is written.</li>
           <li>Continuous scrolling is the default view; Glyphbind remembers if you switch to single pages.</li>
           <li>Changing the zoom in continuous scrolling (the zoom list, fit width or page, Ctrl+wheel, + and −) stays on the page you are reading; it used to jump to another page.</li>
           <li>Phones and narrow windows: tools open as a sheet along the bottom with the page still in sight (drag its edge to resize); the menus fold into one ☰ menu so the file's name fits; icons that drew as empty boxes on some screens now use symbols the bundled fonts have.</li>
-          <li>Windows: `glyphbind.exe` is now a small launcher for the command line inside `glyphbind-app.exe`, so the PDF engine ships once: the installed program is 35 MB smaller and the download about 13 MB smaller.</li>
+          <li>Windows: <code>glyphbind.exe</code> is now a small launcher for the command line inside <code>glyphbind-app.exe</code>, so the PDF engine ships once: the installed program is 35 MB smaller and the download about 13 MB smaller.</li>
         </ul>
       </article>
       <article class="release reveal">
@@ -901,9 +959,9 @@ and magnesiowüstite is stable at <span class="del">[-17–20-]</span> <span cla
       <article class="release reveal">
         <header><h3>0.3.0</h3><time datetime="2026-12-05">5 December 2026</time> <a class="small" href="https://github.com/kishangeo/glyphbind/releases/tag/v0.3.0">Downloads for 0.3.0</a></header>
         <ul>
-          <li>Library → Local AI → Compare papers: the papers a Library search found (up to 20) in one table, with the columns you choose (sample, method, pressure, phases …) filled in by the local model; each value names its page, is checked against that page (its numbers must be printed there) and opens it on a click; saved as CSV or as Markdown linked to the pages. Also `glyphbind compare-papers`.</li>
-          <li>Comment → Response to reviewers: paste the decision letter (or use the comments reviewers left in the PDF) and get a point-by-point response letter, each comment quoted and numbered (E.1, R1.1, R2.1) with the lines it refers to and Response / Changes to fill in, as Word or text. Also `glyphbind response-letter`.</li>
-          <li>Measure → Grain sizes of a folder: every micrograph in a folder (TIFF, PNG, JPEG, BMP), with the scale read from the microscope's data in the file (Zeiss, FEI / Thermo Fisher, Tescan) or the scale bar, the data bar left out, a preview of what counts as grain, and per image and overall count, mean ± sd, median, D10, D90 and area per cent; saved as CSV. Also `glyphbind grains FOLDER`.</li>
+          <li>Library → Local AI → Compare papers: the papers a Library search found (up to 20) in one table, with the columns you choose (sample, method, pressure, phases …) filled in by the local model; each value names its page, is checked against that page (its numbers must be printed there) and opens it on a click; saved as CSV or as Markdown linked to the pages. Also <code>glyphbind compare-papers</code>.</li>
+          <li>Comment → Response to reviewers: paste the decision letter (or use the comments reviewers left in the PDF) and get a point-by-point response letter, each comment quoted and numbered (E.1, R1.1, R2.1) with the lines it refers to and Response / Changes to fill in, as Word or text. Also <code>glyphbind response-letter</code>.</li>
+          <li>Measure → Grain sizes of a folder: every micrograph in a folder (TIFF, PNG, JPEG, BMP), with the scale read from the microscope's data in the file (Zeiss, FEI / Thermo Fisher, Tescan) or the scale bar, the data bar left out, a preview of what counts as grain, and per image and overall count, mean ± sd, median, D10, D90 and area per cent; saved as CSV. Also <code>glyphbind grains FOLDER</code>.</li>
         </ul>
       </article>
       <article class="release reveal">
@@ -958,7 +1016,7 @@ and magnesiowüstite is stable at <span class="del">[-17–20-]</span> <span cla
           <li>The reference list as BibTeX for Zotero, JabRef and LaTeX, filled in from Crossref.</li>
           <li>Measure: count grains on a micrograph (sizes, statistics, histogram, CSV) and digitize plots into CSV.</li>
           <li>Reference lists in line-numbered manuscripts are read correctly.</li>
-          <li>An offline-only build (`--features offline-only`) that can never use the internet.</li>
+          <li>An offline-only build (<code>--features offline-only</code>) that can never use the internet.</li>
           <li>Install with winget (manifests ready to submit) and Homebrew (a cask).</li>
           <li>Windows installer: uninstalling takes Glyphbind out of PATH again; Installed apps shows support and update links.</li>
           <li>Phones: the status bar no longer draws text over its message; the Android library is smaller (packed relocations).</li>

@@ -63,7 +63,7 @@ Library and references
 Automate
 - Command palette (Ctrl+K) for every command
 - A command-line tool with the same engine, recipes and watched folders
-- Compare two versions of a document line by line
+- Compare two versions of a document word by word
 
 Private by design
 Glyphbind has no account, no sign-in and no telemetry. It only connects to the internet when you use a feature that needs it (a reference look-up, a signature time stamp, a certificate check or saving a web page as PDF), and offline mode turns even those off.
@@ -71,6 +71,13 @@ Glyphbind has no account, no sign-in and no telemetry. It only connects to the i
 The user manual is built in: press F1, or Shift+F1 to search it.
 
 ## What's new in this version
+
+Version 0.8.0:
+- Compare two versions word by word: each change shows what was taken out and what was put in.
+- Word count in the status bar; double click selects a word, triple click a line.
+- Papers in Greek, Cyrillic, Arabic, Persian, Hebrew, Chinese, Japanese and Korean are read, copied and exported better.
+- Corrected values: tables with decimal commas in Excel, and scale bars that are cut in two by their label. Export or measure such files again.
+- Damaged PDFs open by themselves with every page that is still in the file.
 
 Version 0.7.1:
 - Words such as "significant" and "flows" in American Mineralogist and GSA papers are found, exported and redacted whole.
@@ -84,11 +91,6 @@ Version 0.7.0:
 - Check the manuscript reports far fewer things that are no mistakes.
 - Files open faster; Find and the exports take about half the time or less.
 
-Version 0.6.0:
-- Links in a PDF can be clicked, and bookmarks and search results open at their exact place.
-- Combining, inserting and deleting pages keeps links, bookmarks, form fields, layers and page numbers.
-- More figures, tables and references are found and exported correctly.
-
 ## Product features
 
 - Command palette (Ctrl+K) that also searches the built-in user manual
@@ -100,7 +102,7 @@ Version 0.6.0:
 - Fill and design forms with formats and calculations
 - Built-in OCR; straighten and clean scans
 - Accessibility tagging and a 32-rule check; PDF/A, PDF/X and PDF/E
-- Compare two versions of a document line by line
+- Compare two versions of a document word by word
 - Search a whole folder of PDFs; references from DOIs
 - Measure on micrographs from the scale bar
 - Command-line tool, recipes and watched folders
@@ -145,7 +147,7 @@ https://glyphbind.vercel.app/privacy
 1. screenshots/01-reading.png: Read with page thumbnails and the section path in the status bar
 2. screenshots/02-comment.png: Highlight and comment on papers and reports
 3. screenshots/03-palette.png: Every command in the Ctrl+K palette, which also searches the manual
-4. screenshots/04-compare.png: Compare two versions line by line
+4. screenshots/04-compare.png: Compare two versions word by word
 5. screenshots/05-organize.png: Organise pages in a grid
 6. screenshots/06-manual.png: The user manual is built in and searchable
 7. screenshots/07-welcome.png: Start screen in the light theme
