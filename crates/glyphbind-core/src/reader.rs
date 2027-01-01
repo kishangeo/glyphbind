@@ -115,17 +115,23 @@ impl Picture {
 
 /// Every word on a page, line by line in reading order.
 pub fn read(pic: &Picture) -> Result<Vec<Word>> {
+    Ok(read_with(pic, true)?.0)
+}
+
+/// As [`read`], with the share of the lines that could not be read (0 to 1). Of pages in a script
+/// these models do not know it was 0.67 to 0.97 (Korean, Russian, Arabic), of others 0.02 to 0.19.
+pub fn read_page(pic: &Picture) -> Result<(Vec<Word>, f32)> {
     read_with(pic, true)
 }
 
 /// Every word in a picture or a part of one: labels, scale bars.
 pub fn read_labels(pic: &Picture) -> Result<Vec<Word>> {
-    read_with(pic, false)
+    Ok(read_with(pic, false)?.0)
 }
 
-fn read_with(pic: &Picture, pages: bool) -> Result<Vec<Word>> {
+fn read_with(pic: &Picture, pages: bool) -> Result<(Vec<Word>, f32)> {
     if pic.w < 8 || pic.h < 8 {
-        return Ok(vec![]);
+        return Ok((vec![], 0.0));
     }
     let m = models(pages)?;
     let lines = in_reading_order(find_lines(m, pic)?);
@@ -153,7 +159,14 @@ fn read_with(pic: &Picture, pages: bool) -> Result<Vec<Word>> {
     let mut out: Vec<Word> = found.into_inner().unwrap()?;
     out.sort_by_key(|w| w.line); // stable: words stay in the order of their line
     out.retain(|w| w.confidence >= MIN_CONFIDENCE);
-    Ok(out)
+    // Lines long enough to be text, and how much of them is words read with some certainty.
+    let (mut all, mut sure) = (0.0, 0.0);
+    for (i, l) in lines.iter().enumerate().filter(|(_, l)| l.bbox[2] - l.bbox[0] > 6.0 * (l.bbox[3] - l.bbox[1])) {
+        let wide = |b: &[f32; 4]| b[2] - b[0];
+        all += wide(&l.bbox);
+        sure += out.iter().filter(|w| w.line == i as u32 && w.confidence >= 75.0).map(|w| wide(&w.bbox)).sum::<f32>().min(wide(&l.bbox));
+    }
+    Ok((out, if all > 0.0 { 1.0 - sure / all } else { 0.0 }))
 }
 
 /// The box drawn in to the letters themselves: a scale bar just under its label must not lie

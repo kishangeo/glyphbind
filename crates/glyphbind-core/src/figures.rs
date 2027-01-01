@@ -27,8 +27,71 @@ impl Figure {
     }
 }
 
-/// "Fig. 3", "Figure 12", "FIG. 2" at the start of a line.
+/// Digits as English prints them ("図１", "شکل ۴").
+fn plain_digit(c: char) -> char {
+    let zero = [0xFF10, 0x6F0, 0x660].into_iter().find(|z| (*z..*z + 10).contains(&(c as u32)));
+    zero.map_or(c, |z| (b'0' + (c as u32 - z) as u8) as char)
+}
+
+/// A caption in another language said in English, the word it begins with and whether it is a
+/// table's: "Рис. 1. Схема" is "Fig. 1. Схема", "2. ábra A meder" is "Fig. 2. A meder".
+pub(crate) fn in_english(line: &str) -> Option<(String, String, bool)> {
+    static WORD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static NUMBER_FIRST: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let word = WORD.get_or_init(|| {
+        let figure = "figuras?|figure?n|figur|figuur|abbildung|abb|рисунок|рис|малюнок|мал|слика|сл(?: ?\\.)|slika|sl(?:\\.)|obrázek|obrázok|obr|rysunek|rys|rycina|ryc|şekil|gambar|gr[áa]fic[oa]s?|joonis|kuva|kuvio|bild|imagen?|imagem|σχήμα|σχημα|εικόνα|εικονα|hình|图|圖|図|그림|شکل|شكل|الشكل";
+        let table = "tablas?|tabelas?|tabella|tableau|tabelle|tabell|tabel|tabulka|tabuľka|tablo|tablica|taulukko|таблица|таблиця|табліца|табела|табл|πίνακας|πινακας|çizelge|quadros?|cuadros?|bảng|表|표|جدول|الجدول";
+        regex::Regex::new(&format!(r"(?i)^\s*((?:({figure})|{table}) ?\.?)\s*(?:(?:nr|no|n[°º]|№|رقم|شماره)\.?\s*)?(\d{{1,3}}|[(（]\s*\d{{1,3}}\s*[)）])(.*)$")).unwrap()
+    });
+    if let Some(c) = word.captures(line) {
+        let printed = c[1].trim_end().replace(" .", ".");
+        // ("показано на / рис. 1, а" is a mention.)
+        if printed.starts_with(char::is_lowercase) {
+            return None;
+        }
+        // ("جدول (1)" and "表(1)"; in other languages a number in brackets is a mention.)
+        if c[3].starts_with(['(', '（']) && printed.contains(|c: char| c.is_lowercase() || c.is_uppercase()) {
+            return None;
+        }
+        let number: String = c[3].chars().filter(|c| c.is_numeric()).map(plain_digit).collect();
+        let rest: String = c[4].chars().map(plain_digit).collect();
+        // Letters without capitals begin a title behind a space ("图1 结构", not "图1所示").
+        let title = rest.starts_with(char::is_whitespace) && rest.trim_start().starts_with(|c: char| c.is_alphabetic() && !c.is_lowercase() && !c.is_uppercase());
+        return Some((format!("{} {number}{}{rest}", if c.get(2).is_some() { "Fig." } else { "Table" }, if title { "." } else { "" }), printed, c.get(2).is_none()));
+    }
+    let c = NUMBER_FIRST.get_or_init(|| regex::Regex::new(r"^\s*(\d{1,3})\s?\.?\s?(?:(ábra|pav\.|paveikslas|attēls)|táblázat|lentelė|tabula)[.:]?(\s.*)?$").unwrap()).captures(line)?;
+    let figure = c.get(2).map(|m| m.as_str().trim_end_matches('.').to_string());
+    Some((format!("{} {}.{}", if figure.is_some() { "Fig." } else { "Table" }, &c[1], c.get(3).map_or("", |m| m.as_str())), figure.clone().unwrap_or_default(), figure.is_none()))
+}
+
+/// Mentions of figures and tables said in English: "(рис. 1)", "la Tabla 2", "如图3所示", "Table-1", "a 2. ábrán".
+pub(crate) fn mentions_in_english(text: &str) -> String {
+    static RES: std::sync::OnceLock<[regex::Regex; 4]> = std::sync::OnceLock::new();
+    let [figure, table, figure_after, table_after] = RES.get_or_init(|| {
+        let near = r"\s*(?:(?:nr|no|n[°º]|№|رقم|شماره)\.?\s*)?[-–]?\s*(?:[(（]\s*)?(\p{Nd}|$)";
+        [
+            format!(r"(?i)(?:\b(?:figure?|figur(?:as?|en|i|ile|y|ze|er)|figuur|abb\.?|abbildung(?:en)?|рис\.|рисун\p{{L}}+|мал\.|малюн\p{{L}}+|сл\.|слиц\p{{L}}+|слик\p{{L}}+|sl\.|slik\p{{L}}+|slic\p{{L}}+|obr\.|obráz\p{{L}}+|rys\.|rysun\p{{L}}+|ryc\.|rycin\p{{L}}+|şekil\p{{L}}*|gambar|gr[áa]fic[oa]s?|jooni\p{{L}}+|kuvio\p{{L}}*|σχήμα\p{{L}}*|εικόν\p{{L}}+|hình)|图|圖|図|그림|شکل|الشكل|شكل)\.?{near}|\b(?-i:Image[nm]?|Bild|Kuva)\s*(\d)"),
+            format!(r"(?i)(?:\b(?:table|tab\.|tabl[ao]s?|tabel\p{{L}}*|tableaux?|tabul(?:k|ie)\p{{L}}*|tablic\p{{L}}+|taulu\p{{L}}+|табл\.|таблиц\p{{L}}*|табел\p{{L}}+|πίνακ\p{{L}}+|çizelge\p{{L}}*|quadros?|cuadros?|bảng)|表|표|جدول|الجدول)\.?{near}"),
+            r"\b(\d{1,3})\s?\.?\s?(?:ábr\p{L}+|pav\.|paveiksl\p{L}+|attēl\p{L}+)".to_string(),
+            r"\b(\d{1,3})\s?\.?\s?(?:táblázat\p{L}*|lentel\p{L}+|tabul[au]\p{L}*)".to_string(),
+        ]
+        .map(|r| regex::Regex::new(&r).unwrap())
+    });
+    let t = figure_after.replace_all(text, "Fig. $1");
+    let t = table_after.replace_all(&t, "Table $1");
+    // (With a space before it, where Chinese and Japanese set none.)
+    let said = |t: &str, re: &regex::Regex, word: &str| {
+        re.replace_all(t, |c: &regex::Captures| format!("{}{word} {}", if t[..c.get(0).map_or(0, |m| m.start())].ends_with(char::is_alphabetic) { " " } else { "" }, c.get(1).or(c.get(2)).map_or("", |m| m.as_str()))).into_owned()
+    };
+    let t = said(&said(&t, figure, "Fig."), table, "Table");
+    t.chars().map(plain_digit).collect()
+}
+
+/// "Fig. 3", "Figure 12", "FIG. 2" at the start of a line, and its like in other languages.
 pub(crate) fn caption_label(line: &str) -> Option<String> {
+    if let Some((english, word, table)) = in_english(line) {
+        return caption_label(&english).filter(|_| !table).map(|l| format!("{word} {}", number(&l)));
+    }
     // (An arrow points to a figure on the page before.)
     let t = line.trim_start_matches(|c: char| c.is_whitespace() || "◂▸◀◄▶►▲▼".contains(c));
     // (… and a comma for the full stop: "Fig, 7. Measured".)
@@ -113,7 +176,18 @@ fn panels_first(tail: &str) -> bool {
 
 /// "Fig. 3. Raman spectra" with other text before it on its line: only what no sentence goes on with.
 fn caption_inside(rest: &str) -> bool {
+    let english = in_english(rest);
+    if english.as_ref().is_some_and(|e| e.2) {
+        return false;
+    }
+    let rest = english.as_ref().map_or(rest, |e| e.0.as_str());
     rest.starts_with('F') && caption_label(rest).is_some_and(|l| rest.get(l.len()..).and_then(|r| r.trim_start().strip_prefix(['.', ':'])).unwrap_or_default().trim_start_matches([' ', '-', '—', '–']).starts_with(|c: char| c.is_uppercase() || c == 'a' || c == '('))
+}
+
+/// The lines of a page, with every caption of a figure or a table parted from the text beside it.
+pub(crate) fn caption_lines(glyphs: &[crate::text::Glyph]) -> Vec<TextLine> {
+    let table_inside = |t: &str| crate::tables::caption_label(t).is_some() && t.trim_start_matches(|c: char| !c.is_numeric()).trim_start_matches(char::is_numeric).strip_prefix(['.', ':']).is_some_and(|r| r.trim_start().starts_with(char::is_uppercase));
+    crate::text::lines_parted(glyphs, |t| caption_inside(t) || table_inside(t), |t| caption_label(t).is_some() || crate::tables::caption_label(t).is_some())
 }
 
 fn in_a_caption(l: &TextLine, captions: &[(String, String, [f64; 4])]) -> bool {
@@ -342,13 +416,21 @@ pub(crate) fn running_feet(pages: &[(u32, Vec<TextLine>)]) -> std::collections::
 }
 
 fn running(pages: &[(u32, Vec<TextLine>)], foot: bool) -> std::collections::HashMap<u32, f64> {
+    let found = running_beyond(pages, foot, &Default::default());
+    // (Again without these: the foot of the paper stands above a note such as "Changes may still
+    // occur before final publication".)
+    if foot { running_beyond(pages, foot, &found) } else { found }
+}
+
+fn running_beyond(pages: &[(u32, Vec<TextLine>)], foot: bool, known: &std::collections::HashMap<u32, f64>) -> std::collections::HashMap<u32, f64> {
     let mut seen: std::collections::HashMap<String, Vec<(u32, [f64; 4])>> = Default::default();
     for (page, lines) in pages {
+        let new = |l: &TextLine| known.get(page).is_none_or(|k| if foot { l.bbox[3] > k + 1.0 } else { l.bbox[1] < k - 1.0 });
         // (Not what is set sideways in the margin.)
-        let level = || lines.iter().filter(|l| l.bbox[3] - l.bbox[1] < 3.0 * l.size.max(8.0));
+        let level = || lines.iter().filter(|l| l.bbox[3] - l.bbox[1] < 3.0 * l.size.max(8.0) && new(l));
         let top = level().map(|l| l.bbox[3]).fold(f64::MIN, f64::max);
         let bottom = level().map(|l| l.bbox[1]).fold(f64::MAX, f64::min);
-        for l in lines.iter().filter(|l| if foot { l.bbox[3] < bottom + 45.0 } else { l.bbox[1] > top - 30.0 }) {
+        for l in lines.iter().filter(|l| new(l) && if foot { l.bbox[3] < bottom + 45.0 } else { l.bbox[1] > top - 30.0 }) {
             let letters = |l: &TextLine| l.text.chars().filter(|c| c.is_alphabetic()).collect::<String>();
             let words = letters(l);
             // (Words that come again on their own page are a column of a table.)
@@ -357,9 +439,11 @@ fn running(pages: &[(u32, Vec<TextLine>)], foot: bool) -> std::collections::Hash
             }
         }
     }
-    let mut out = std::collections::HashMap::new();
+    let mut out = known.clone();
     for places in seen.values() {
-        for (page, b) in places.iter().filter(|(p, b)| places.iter().any(|(o, c)| o != p && (c[1] - b[1]).abs() < 2.0)) {
+        // (The second time on three pages: an axis may have the same name on two.)
+        let others = if known.is_empty() { 1 } else { 2 };
+        for (page, b) in places.iter().filter(|(p, b)| places.iter().filter(|(o, c)| o != p && (c[1] - b[1]).abs() < 2.0).count() >= others) {
             let end = out.entry(*page).or_insert(if foot { b[3] } else { b[1] });
             *end = if foot { b[3].max(*end) } else { b[1].min(*end) };
         }
@@ -557,6 +641,19 @@ pub fn find_figures(doc: &Document) -> Vec<Figure> {
     }
     // A number that comes again without a picture began a sentence.
     // ("Fig. 2a. Almost all …" too, and "Fig. 9" alone at the end of a table's title.)
+    // A caption in two languages, "Рис. 1. …" above "Fig. 1. …", is one figure.
+    let foreign = |f: &Figure| in_english(&f.caption).is_some();
+    let mut k = 0;
+    while k < out.len() {
+        let twin = (0..k).find(|j| out[*j].page == out[k].page && number(&out[*j].label) == number(&out[k].label) && foreign(&out[*j]) != foreign(&out[k]));
+        if let Some(j) = twin {
+            let other = out.remove(k);
+            out[j].area = out[j].area.or(other.area);
+            out[j].caption = format!("{} {}", out[j].caption.trim_end(), other.caption);
+        } else {
+            k += 1;
+        }
+    }
     let plain = |f: &Figure| number(&f.label).trim_end_matches(char::is_lowercase).to_string();
     let shown: Vec<(String, u32, usize)> = out.iter().filter(|f| f.area.is_some()).map(|f| (plain(f), f.page, f.caption.len())).collect();
     out.retain(|f| {
@@ -754,6 +851,28 @@ mod tests {
         assert_eq!(caption_label("FIG. 2. Diffraction pattern").as_deref(), Some("FIG. 2"));
         assert_eq!(caption_label("Fig. 7 Phase transition model").as_deref(), Some("Fig. 7"));
         assert_eq!(caption_label("Fig. 3 shows the melt vein"), None);
+        for (line, label) in [
+            ("Рис. 1. Схема модели", "Рис. 1"),
+            ("Рис . 3 . Вопросы врачей", "Рис. 3"),
+            ("Abbildung 1: Propositionale Phasenordnung", "Abbildung 1"),
+            ("Figura 2 – Evolução", "Figura 2"),
+            ("Şekil 1 Linoleik asitin", "Şekil 1"),
+            ("图 ２ 反应时间的影响", "图 2"),
+            ("شکل 4- اثرات متقابل", "شکل 4"),
+            ("1. ábra A főcsatorna", "ábra 1"),
+            ("1 pav. „Stotis ir eiti“", "pav 1"),
+        ] {
+            assert_eq!(caption_label(line).as_deref(), Some(label), "{line}");
+        }
+        for line in ["Рис. 1 показывает", "图1所示的结构", "рис. 3. При обсуждении", "Figura 2 muestra que", "Tabela 1. Falantes", "Figurative 3 Words"] {
+            assert_eq!(caption_label(line), None, "{line}");
+        }
+        // Arabic and Persian set the number in brackets.
+        assert_eq!(in_english("جدول ( 1): عدد أفراد").map(|e| (e.0, e.2)), Some(("Table 1: عدد أفراد".into(), true)));
+        assert_eq!(in_english("شکل شماره ۲ نمودار").map(|e| (e.0, e.2)), Some(("Fig. 2. نمودار".into(), false)));
+        assert_eq!(in_english("Figura (1) muestra"), None);
+        assert_eq!(mentions_in_english("في الجدول رقم (3)"), "في Table 3)");
+        assert_eq!(mentions_in_english("(рис. 1), la Tabla 2, 如图3所示, Table-4, a 5. ábrán, w tabeli nr 6, figura nr. 7, tablets 8, the image"), "(Fig. 1), la Table 2, 如 Fig. 3所示, Table 4, a Fig. 5, w Table 6, Fig. 7, tablets 8, the image");
         assert_eq!(caption_label("Figures are shown"), None);
         assert_eq!(caption_label("Fig. 8). In fact, SEETalk2012"), None);
         assert_eq!(caption_label("Fig. 2D, Fig. 3, and Table 1)."), None);

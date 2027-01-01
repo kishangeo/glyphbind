@@ -6,7 +6,7 @@
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
 
 use crate::error::{GlyphbindError, Result};
-use crate::inspect::{inherited_attr, page_box};
+use crate::inspect::{deref, inherited_attr, page_box};
 
 /// A page as a Form XObject drawn upright from (0, 0): (form, width, height).
 pub(crate) fn page_form(doc: &mut Document, pid: ObjectId) -> Result<(ObjectId, f64, f64)> {
@@ -62,6 +62,62 @@ pub(crate) fn prepared(doc: &Document) -> Result<(Document, Vec<(ObjectId, f64, 
     Ok((d, forms))
 }
 
+/// The links, bookmarks and named places of `doc` on the new sheets. `drawn`: page of `doc`
+/// (from 0), the sheet it is on, and the matrix its form was drawn with there.
+pub(crate) fn keep_places(d: &mut Document, doc: &Document, forms: &[(ObjectId, f64, f64)], drawn: &[(usize, ObjectId, [f64; 6])]) -> Result<()> {
+    let real = |v: f64| Object::Real(v as f32);
+    let old: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    let mut maps: std::collections::HashMap<ObjectId, Vec<crate::outline::Place>> = Default::default();
+    for (i, page, m) in drawn {
+        let (form, _, h) = forms[*i];
+        // From the old page's coordinates: the form's own matrix, then the one it is drawn with.
+        let f: Vec<f64> = d.get_object(form)?.as_stream()?.dict.get(b"Matrix")?.as_array()?.iter().filter_map(|v| v.as_float().ok()).map(f64::from).collect();
+        let corner = (m[4], m[5] + h * m[3]);
+        let m = [f[0] * m[0], f[1] * m[3], f[2] * m[0], f[3] * m[3], f[4] * m[0] + m[4], f[5] * m[3] + m[5]];
+        let size = page_box(d, *page, b"MediaBox").map_or((0.0, 0.0), |b| (b[2], b[3]));
+        let mut links = Vec::new();
+        for a in crate::annotations::page_annots(doc, old[*i]) {
+            let Ok(mut a) = deref(doc, &a).as_dict().cloned() else { continue };
+            if a.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Link") {
+                continue;
+            }
+            let mut here = true;
+            for key in [b"Rect".as_slice(), b"QuadPoints"] {
+                let Some(v) = a.get(key).ok().and_then(|v| deref(doc, v).as_array().ok()) else { continue };
+                let v: Vec<f64> = v.iter().filter_map(|v| deref(doc, v).as_float().ok()).map(f64::from).collect();
+                let v: Vec<f64> = v.chunks_exact(2).flat_map(|p| [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]]).collect();
+                if key == b"Rect" && v.len() == 4 {
+                    here = (0.0..=2.0 * size.0).contains(&(v[0] + v[2])) && (0.0..=2.0 * size.1).contains(&(v[1] + v[3]));
+                }
+                a.set(key, v.into_iter().map(real).collect::<Vec<_>>());
+            }
+            a.remove(b"P");
+            a.remove(b"StructParent");
+            if here {
+                links.push(Object::from(d.add_object(a)));
+            }
+        }
+        if !links.is_empty() {
+            let page = d.get_dictionary_mut(*page)?;
+            let mut all = page.get(b"Annots").and_then(Object::as_array).cloned().unwrap_or_default();
+            all.extend(links);
+            page.set("Annots", all);
+        }
+        let whole = drawn.iter().filter(|o| o.0 == *i || o.1 == *page).count() == 1;
+        maps.entry(old[*i]).or_default().push(crate::outline::Place { page: *page, m, size, corner, whole });
+    }
+    // Page numbers and the opening view stay where every page is still one.
+    let keys = [b"Outlines".as_slice(), b"Dests", b"OpenAction", b"PageLabels"];
+    let same = drawn.len() == old.len() && maps.values().flatten().all(|p| p.whole);
+    for key in &keys[..if same { 4 } else { 2 }] {
+        if let Ok(v) = doc.catalog()?.get(key) {
+            d.catalog_mut()?.set(*key, v.clone());
+        }
+    }
+    crate::outline::move_places(d, &maps);
+    Ok(())
+}
+
 pub(crate) fn finish(mut d: Document, sheets: Vec<ObjectId>) -> Result<Document> {
     crate::pages::rebuild_page_tree(&mut d, &sheets)?;
     Ok(d)
@@ -90,7 +146,7 @@ pub fn n_up(doc: &Document, cols: u32, rows: u32, sheet_size: Option<(f64, f64)>
     let (margin, gap) = (18.0, 6.0);
     let cw = (sw - 2.0 * margin - gap * (cols - 1) as f64) / cols as f64;
     let ch = (sh - 2.0 * margin - gap * (rows - 1) as f64) / rows as f64;
-    let mut sheets = Vec::new();
+    let (mut sheets, mut drawn) = (Vec::new(), Vec::new());
     for chunk in forms.chunks((cols * rows) as usize) {
         let mut placed = Vec::new();
         let mut frames = String::new();
@@ -103,8 +159,11 @@ pub fn n_up(doc: &Document, cols: u32, rows: u32, sheet_size: Option<(f64, f64)>
             }
             placed.push((*id, m));
         }
-        sheets.push(sheet(&mut d, sw, sh, &placed, "", &frames));
+        let (page, first) = (sheet(&mut d, sw, sh, &placed, "", &frames), sheets.len() * (cols * rows) as usize);
+        drawn.extend(placed.iter().enumerate().map(|(i, p)| (first + i, page, p.1)));
+        sheets.push(page);
     }
+    keep_places(&mut d, doc, &forms, &drawn)?;
     finish(d, sheets)
 }
 
@@ -115,15 +174,18 @@ pub fn booklet(doc: &Document) -> Result<Document> {
     let (mut d, forms) = prepared(doc)?;
     let (pw, ph) = forms.iter().fold((0.0f64, 0.0f64), |a, f| (a.0.max(f.1), a.1.max(f.2)));
     let n = forms.len().div_ceil(4) * 4;
-    let get = |i: usize| forms.get(i).copied();
-    let mut sheets = Vec::new();
+    let (mut sheets, mut drawn) = (Vec::new(), Vec::new());
     for s in 0..n / 4 {
         // Front: last and first; back: second and second-to-last.
         for (l, r) in [(n - 1 - 2 * s, 2 * s), (2 * s + 1, n - 2 - 2 * s)] {
-            let placed: Vec<_> = [(l, 0.0), (r, pw)].iter().filter_map(|(i, x)| get(*i).map(|(id, w, h)| (id, fit(w, h, *x, 0.0, pw, ph)))).collect();
-            sheets.push(sheet(&mut d, 2.0 * pw, ph, &placed, "", ""));
+            let on: Vec<_> = [(l, 0.0), (r, pw)].iter().filter_map(|(i, x)| forms.get(*i).map(|(id, w, h)| (*i, *id, fit(*w, *h, *x, 0.0, pw, ph)))).collect();
+            let placed: Vec<_> = on.iter().map(|p| (p.1, p.2)).collect();
+            let page = sheet(&mut d, 2.0 * pw, ph, &placed, "", "");
+            drawn.extend(on.iter().map(|p| (p.0, page, p.2)));
+            sheets.push(page);
         }
     }
+    keep_places(&mut d, doc, &forms, &drawn)?;
     finish(d, sheets)
 }
 
@@ -136,7 +198,7 @@ pub fn poster(doc: &Document, scale: f64, tile: (f64, f64), overlap: f64) -> Res
     let (mut d, forms) = prepared(doc)?;
     let (tw, th) = tile;
     let (stepx, stepy) = (tw - overlap, th - overlap);
-    let mut sheets = Vec::new();
+    let (mut sheets, mut drawn) = (Vec::new(), Vec::new());
     for (pi, (id, w, h)) in forms.iter().enumerate() {
         let (bw, bh) = (w * scale, h * scale);
         let cols = ((bw - overlap) / stepx).ceil().max(1.0) as usize;
@@ -147,10 +209,14 @@ pub fn poster(doc: &Document, scale: f64, tile: (f64, f64), overlap: f64) -> Res
                 let (ox, oy) = (c as f64 * stepx, bh - th - r as f64 * stepy);
                 let label = format!("BT /Lbl 7 Tf 0.4 g 4 4 Td (Page {} - row {} of {}, column {} of {}) Tj ET\n", pi + 1, r + 1, rows, c + 1, cols);
                 let clip = format!("q 0 0 {tw:.3} {th:.3} re W n\n");
-                sheets.push(sheet(&mut d, tw, th, &[(*id, [scale, 0.0, 0.0, scale, -ox, -oy])], &clip, &format!("Q\n{label}")));
+                let m = [scale, 0.0, 0.0, scale, -ox, -oy];
+                let page = sheet(&mut d, tw, th, &[(*id, m)], &clip, &format!("Q\n{label}"));
+                drawn.push((pi, page, m));
+                sheets.push(page);
             }
         }
     }
+    keep_places(&mut d, doc, &forms, &drawn)?;
     finish(d, sheets)
 }
 

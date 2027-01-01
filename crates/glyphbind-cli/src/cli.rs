@@ -202,7 +202,8 @@ enum Commands {
         #[arg(long)]
         attachments: bool,
     },
-    /// Line-by-line differences between two versions; exit code 1 when they differ
+    /// Differences between two versions, word by word: [-taken out-] {+put in+}, as in git's word
+    /// diff, long passages shortened (the report has all); exit code 1 when they differ
     /// (`diff` works too, e.g. `git difftool -x "glyphbind diff"`)
     #[command(alias = "diff")]
     Compare {
@@ -429,6 +430,9 @@ enum Commands {
         /// Languages joined with +, main language first (e.g. deu+eng)
         #[arg(long, default_value = "eng")]
         lang: String,
+        /// Read scans that have a hidden text again too, and replace that text
+        #[arg(long)]
+        again: bool,
     },
     /// OCR languages: list them (no subcommand), add or remove
     Languages {
@@ -1059,11 +1063,15 @@ fn open(input: &Path) -> Result<DocumentSession, Box<dyn std::error::Error>> {
     if !input.is_file() {
         return Err(format!("{}: file not found", input.display()).into());
     }
-    DocumentSession::open(input).map_err(|e| match e {
+    let s = DocumentSession::open(input).map_err(|e| match e {
         // These already name the file.
-        glyphbind_core::error::GlyphbindError::InvalidArgument(m) => m.into(),
-        e => format!("{}: {e}", input.display()).into(),
-    })
+        glyphbind_core::error::GlyphbindError::InvalidArgument(m) => m,
+        e => format!("{}: {e}", input.display()),
+    })?;
+    if s.repaired {
+        eprintln!("{} {}.", input.display(), glyphbind_core::edittools::repair_note(&s.document));
+    }
+    Ok(s)
 }
 
 /// `*` and `?` in file names, expanded here because PowerShell and cmd do not do it.
@@ -1282,7 +1290,7 @@ fn run(cli: Cli) -> Res {
             eprintln!("{} match(es)", hits.len());
         }
         Commands::Compare { old, new, report } => {
-            use glyphbind_core::convert::Change;
+            use glyphbind_core::convert::shortened;
             let diffs = glyphbind_core::convert::compare_documents(&open(&old)?.document, &open(&new)?.document);
             if let Some(path) = &report {
                 std::fs::write(path, glyphbind_core::convert::compare_report_html(&old.display().to_string(), &new.display().to_string(), &diffs))?;
@@ -1291,10 +1299,9 @@ fn run(cli: Cli) -> Res {
             for d in &diffs {
                 println!("── page {} ──", d.page);
                 for c in &d.changes {
-                    match c {
-                        Change::Removed(t) => println!("- {t}"),
-                        Change::Added(t) => println!("+ {t}"),
-                    }
+                    let gone = if c.removed.is_empty() { String::new() } else { format!("[-{}-] ", shortened(&c.removed)) };
+                    let come = if c.added.is_empty() { String::new() } else { format!("{{+{}+}} ", shortened(&c.added)) };
+                    println!("{} {gone}{come}{}", c.before, c.after);
                 }
             }
             eprintln!("{} page(s) differ", diffs.len());
@@ -1590,18 +1597,25 @@ fn run(cli: Cli) -> Res {
             s.save_as(&output)?;
             println!("{} → {} bytes{}", before, std::fs::metadata(&output)?.len(), if fast_web_view { " (Fast Web View)" } else { "" });
         }
-        Commands::Ocr { input, output, lang } => {
+        Commands::Ocr { input, output, lang, again } => {
+            use glyphbind_core::ocr::{text_layer, TextLayer};
             let tess = glyphbind_core::ocr::engine_for(&lang)?;
             let mut s = open(&input)?;
-            let pages: Vec<u32> = (1..=s.document.get_pages().len() as u32).filter(|p| glyphbind_core::ocr::needs_ocr(&s.document, *p)).collect();
+            let wanted = |t: TextLayer| t == TextLayer::None || again && t == TextLayer::Hidden;
+            let pages: Vec<u32> = (1..=s.document.get_pages().len() as u32).filter(|p| wanted(text_layer(&s.document, *p))).collect();
+            let seen = glyphbind_core::library::Progress::default();
             if !pages.is_empty() {
                 let snap = glyphbind_core::render::RenderSnapshot::from_document(&s.document)?;
-                for (p, pdf) in glyphbind_core::ocr::recognize_pages(&tess, &snap, &pages, &lang, &Default::default())? {
+                for (p, pdf) in glyphbind_core::ocr::recognize_pages(&tess, &snap, &pages, &lang, &seen)? {
                     glyphbind_core::ocr::apply_ocr_layer(&mut s.document, p, &pdf)?;
                 }
             }
             s.save_as(output)?;
             println!("Recognised {} page(s).", pages.len());
+            let unread = seen.unread.into_inner();
+            if unread > 0 {
+                eprintln!("{unread} page(s) could hardly be read. If they are in Russian, Korean, Arabic or another script, say which with --lang (see `glyphbind languages`).");
+            }
         }
         Commands::Languages { command } => {
             use glyphbind_core::ocr::{download_language, language_name, remove_language, tesseract_languages, BUILT_IN_LANGUAGES, LANGUAGES};
@@ -1722,7 +1736,7 @@ fn run(cli: Cli) -> Res {
             use glyphbind_core::spell::{check_document, default_language, PageCheck, Place};
             let s = open(&input)?;
             let lang = lang.unwrap_or_else(default_language);
-            let found = check_document(&s.document, &lang, PageCheck { page_text, capitalised: names })?;
+            let (found, other) = check_document(&s.document, &lang, PageCheck { page_text, capitalised: names })?;
             for m in &found {
                 let place = match &m.place {
                     Place::Comment { page, .. } => format!("page {page} (comment)"),
@@ -1732,6 +1746,9 @@ fn run(cli: Cli) -> Res {
                 println!("{place}\t{}\t{}", m.word, m.suggestions.join(", "));
             }
             println!("{} possible mistake(s) ({lang}).", found.len());
+            if other > 0 {
+                println!("{other} word(s) in passages that are no {lang} text, or badly read, were not checked.");
+            }
         }
         Commands::Barcode { input, output, text, kind, page } => {
             let mut s = open(&input)?;
@@ -2398,7 +2415,10 @@ fn run(cli: Cli) -> Res {
         Commands::Repair { input, output } => {
             let (mut d, repaired) = glyphbind_core::edittools::repair(&std::fs::read(&input)?)?;
             d.save(&output)?;
-            println!("{} {} page(s) saved.", if repaired { "Repaired:" } else { "The file was readable;" }, d.get_pages().len());
+            match repaired {
+                true => println!("{} {}.", input.display(), glyphbind_core::edittools::repair_note(&d)),
+                false => println!("The file was readable; {} page(s) saved.", d.get_pages().len()),
+            }
         }
         Commands::ExtractPhotos { input, folder, page, dpi } => {
             let s = open(&input)?;

@@ -236,7 +236,7 @@ fn dragging_selects_text_ctrl_c_copies_and_the_page_does_not_move() {
     assert_eq!(selected(&h.app), "Seifertite forms from cristobalite");
     // The floating toolbar is shown, and the page stays exactly where it was.
     h.frame();
-    assert!(h.find_text("chars", None).is_some(), "floating selection toolbar missing");
+    assert!(h.find_text("4 words", None).is_some(), "floating selection toolbar missing");
     assert_eq!(h.app.page_rect.unwrap().1, before, "the page moved when text was selected");
     // Ctrl+C (egui turns it into a Copy event) puts the text on the clipboard.
     let out = h.frame_with(vec![Event::Copy], Modifiers::COMMAND);
@@ -255,19 +255,24 @@ fn dragging_selects_text_ctrl_c_copies_and_the_page_does_not_move() {
 
 #[test]
 fn right_click_menu_selects_all_text_and_highlights() {
-    let mut h = Harness::new();
-    h.open_paper("b.pdf", &["Seifertite forms from cristobalite", "Stishovite occurs in melt veins"]);
-    let (_, img) = h.app.page_rect.unwrap();
-    h.right_click(img.center());
-    assert!(h.ctx.any_popup_open(), "no menu after right-click");
-    h.click_text("Select all text on this page", None);
-    assert_eq!(selected(&h.app), "Seifertite forms from cristobalite\nStishovite occurs in melt veins");
-    // With a selection the menu offers the text actions: highlight it.
-    let (a, _) = h.line_ends(0);
-    h.right_click(a);
-    h.click_text("Highlight", None);
-    assert_eq!(h.app.annotations.iter().filter(|a| a.subtype == "Highlight").count(), 1, "{:?}", h.app.status_message);
-    assert!(h.app.is_dirty());
+    // (With a finger the card beside the text is there as well, behind the menu.)
+    for touch in [false, true] {
+        crate::ui::TOUCH_TEST.set(touch);
+        let mut h = Harness::new();
+        h.open_paper("b.pdf", &["Seifertite forms from cristobalite", "Stishovite occurs in melt veins"]);
+        let (_, img) = h.app.page_rect.unwrap();
+        h.right_click(img.center());
+        assert!(h.ctx.any_popup_open(), "no menu after right-click");
+        h.click_text("Select all text on this page", None);
+        assert_eq!(selected(&h.app), "Seifertite forms from cristobalite\nStishovite occurs in melt veins");
+        // With a selection the menu offers the text actions: highlight it.
+        let (a, _) = h.line_ends(0);
+        h.right_click(a);
+        h.click_text("🖊  Highlight", None); // (the menu's, not the card's)
+        assert_eq!(h.app.annotations.iter().filter(|a| a.subtype == "Highlight").count(), 1, "{:?}", h.app.status_message);
+        assert!(h.app.is_dirty());
+    }
+    crate::ui::TOUCH_TEST.set(false);
 }
 
 #[test]
@@ -461,7 +466,7 @@ fn floating_toolbar_highlights_and_ctrl_z_undoes() {
     h.drag(a, b);
     h.frame();
     // The 🖊 button of the floating toolbar (near the top of the page area).
-    let bar = h.find_text("chars", None).expect("no floating toolbar");
+    let bar = h.find_text("4 words", None).expect("no floating toolbar");
     let strip = Rect::from_min_max(Pos2::new(bar.min.x, bar.min.y - 10.0), Pos2::new(bar.min.x + 400.0, bar.max.y + 10.0));
     h.click_text("🖊", Some(strip));
     assert_eq!(h.app.annotations.iter().filter(|a| a.subtype == "Highlight").count(), 1);
@@ -562,6 +567,20 @@ fn comparison_table_links_values_to_pages() {
     h.click_text("p. 1 ⚠", None);
     h.frame();
     assert_eq!(h.app.selected_page, 1);
+}
+
+#[test]
+fn a_change_between_two_versions_is_shown_on_the_page() {
+    let mut h = Harness::new();
+    let old = h.open_paper("old.pdf", &["The grains are 12 wide and lie in", "a vein of the meteorite found there."]);
+    h.open_paper("new.pdf", &["The grains are 14 wide and", "lie in a vein of the meteorite found there."]);
+    let old = glyphbind_core::DocumentSession::open(&old).unwrap().document;
+    h.app.compare_result = Some(glyphbind_core::convert::compare_documents(&old, &h.app.session.as_ref().unwrap().document));
+    h.app.tool = crate::state::Tool::Compare;
+    h.frames(4);
+    h.click_text("The grains are 12 14 wide and lie in a", None);
+    h.frames(2);
+    assert!(h.app.cite_flash.as_ref().is_some_and(|f| f.0 == 1), "{}", h.app.status_message);
 }
 
 #[test]
@@ -1563,6 +1582,27 @@ fn reloads_a_recompiled_pdf_and_forward_search_finds_the_line() {
     assert_eq!(h.app.page_count(), 3, "{}", h.app.status_message);
     assert_eq!(h.app.selected_page, 2);
     assert!((h.app.zoom - 1.5).abs() < 1e-6);
+    // Half of the next version, while the compiler is still writing: the last whole one stays.
+    glyphbind_core::pages::insert_blank_page(&mut doc, 3, 612.0, 792.0).unwrap();
+    doc.save(&path).unwrap();
+    let whole = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &whole[..whole.len() * 6 / 10]).unwrap();
+    for _ in 0..3 {
+        poll(&mut h);
+    }
+    assert_eq!(h.app.page_count(), 3, "{}", h.app.status_message);
+    std::fs::write(&path, &whole).unwrap();
+    for _ in 0..3 {
+        poll(&mut h);
+    }
+    assert_eq!(h.app.page_count(), 4, "{}", h.app.status_message);
+    // Opened by the reader, a cut file shows what is left of it and says so.
+    let cut = h.dir.join("half.pdf");
+    std::fs::write(&cut, &whole[..whole.windows(9).rposition(|w| w == b"startxref").unwrap()]).unwrap();
+    h.app.open_path(cut);
+    h.settle();
+    assert!(h.app.session.as_ref().unwrap().repaired);
+    assert!(h.app.status_message.starts_with("⚠ half.pdf was damaged and has been repaired: 4 pages."), "{}", h.app.status_message);
 }
 
 #[test]
@@ -2185,8 +2225,12 @@ fn find_goes_from_match_to_match() {
         // Every hit in turn, then round to the first: the marked place is the word, and in view.
         let mut seen = Vec::new();
         for _ in 0..4 {
-            for _ in 0..12 {
+            // (Longer where the page is drawn slowly, as in Android's emulator.)
+            for k in 0..400 {
                 h.frame();
+                if k >= 12 && h.app.jump_to.is_none() {
+                    break;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             let (page, r, _) = h.app.cite_flash.expect("no place shown");
@@ -2324,7 +2368,7 @@ fn highlight_with_a_note_opens_the_note_for_typing() {
     h.open_paper("hn.pdf", &["Ringwoodite forms polycrystalline aggregates"]);
     let lines = glyphbind_core::text::select_between(&h.app.glyphs(1), (0.0, 842.0), (595.0, 0.0));
     assert!(!lines.is_empty());
-    h.app.text_selection = Some(crate::state::TextSelection { page: 1, lines });
+    h.app.text_selection = crate::state::TextSelection::of_lines(1, lines);
     let ctx = h.ctx.clone();
     crate::ui::viewer::apply_selection(&ctx, &mut h.app, crate::ui::viewer::SelAction::Note);
     let a = &h.app.annotations[0];
@@ -3172,4 +3216,210 @@ fn tool_panels_leave_room_for_the_page() {
     // Wide on a computer only: a phone or tablet always has the narrow one.
     assert!(width(&mut h, Tool::Forms) > first + 50.0 || cfg!(mobile));
     assert!((width(&mut h, Tool::Measure) - first).abs() < 2.0);
+}
+
+/// A finger, as the system reports it: a touch and the pointer that goes with it.
+fn finger(phase: egui::TouchPhase, pos: Pos2) -> Vec<Event> {
+    let touch = Event::Touch { device_id: egui::TouchDeviceId(0), id: egui::TouchId(0), phase, pos, force: None };
+    let button = |pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    match phase {
+        egui::TouchPhase::Start => vec![touch, Event::PointerMoved(pos), button(true)],
+        egui::TouchPhase::Move => vec![touch, Event::PointerMoved(pos)],
+        _ => vec![touch, button(false), Event::PointerGone],
+    }
+}
+
+/// A finger held on a word selects it (it opened the menu of the page); moved on it selects more,
+/// and the two handles change the ends. The card beside the text copies, marks and reads it.
+#[test]
+fn a_finger_held_on_a_word_selects_it() {
+    use egui::TouchPhase::{End, Move, Start};
+    crate::ui::TOUCH_TEST.set(true);
+    for mode in [crate::state::ViewMode::Continuous, crate::state::ViewMode::Rendered] {
+        let mut h = Harness::new();
+        h.screen = Vec2::new(411.0, 860.0);
+        h.open_paper("touch.pdf", &["Olivine turns into", "ringwoodite, then more", "of the text follows"]);
+        h.app.view_mode = mode;
+        h.app.fit_width = true;
+        h.settle();
+        let selected = |h: &Harness| h.app.text_selection.as_ref().map(|s| s.text().replace('\n', " "));
+        let touch = |h: &mut Harness, phase, p: Pos2| {
+            h.frame_with(finger(phase, p), Modifiers::NONE);
+        };
+        let at = |h: &Harness, line: usize, last: bool| {
+            let (a, b) = h.line_ends(line);
+            if last { b } else { a }
+        };
+        // (A tap first: the app learns from it that there is a touch screen.)
+        touch(&mut h, Start, Pos2::new(200.0, 500.0));
+        touch(&mut h, End, Pos2::new(200.0, 500.0));
+        h.frames(8);
+        let word = at(&h, 1, false) + Vec2::new(8.0, 0.0);
+        touch(&mut h, Start, word);
+        h.frames(8);
+        assert_eq!(selected(&h).as_deref(), Some("ringwoodite"), "{mode:?}");
+        assert!(h.find_text("Copy", None).is_none(), "no card and no menu while the finger is down");
+        // The lens: the page's picture once more, in a strip above the finger.
+        let lens = |h: &Harness| h.last.as_ref().unwrap().shapes.iter().map(|s| (s.shape.visual_bounding_rect(), s.shape.texture_id())).find(|(r, t)| *t != egui::TextureId::default() && (r.height() - 56.0).abs() < 1.0).map(|(r, _)| r);
+        let seen = lens(&h).unwrap_or_else(|| panic!("{mode:?}: no lens"));
+        assert!(seen.bottom() < word.y - 40.0 && h.ctx.content_rect().contains_rect(seen), "{seen:?} for a finger at {word:?}");
+        let further = at(&h, 2, false) + Vec2::new(2.0, 0.0);
+        touch(&mut h, Move, further);
+        assert_eq!(selected(&h).as_deref(), Some("ringwoodite, then more of"));
+        touch(&mut h, End, further);
+        h.frames(3);
+        assert!(lens(&h).is_none());
+        // The word count in the status bar tells how much that is.
+        assert_eq!(crate::ui::word_label(&h.app).unwrap().split(" of ").next(), Some("4"));
+        // The second handle, dragged to the end of the line.
+        let knob = {
+            let e = h.app.text_selection.as_ref().unwrap().ends[1];
+            h.screen_of(e[2], e[1]) + Vec2::new(8.0, 12.0)
+        };
+        let way = at(&h, 2, true) - further;
+        touch(&mut h, Start, knob);
+        for k in 1..=6 {
+            touch(&mut h, Move, knob + way * (k as f32 / 6.0));
+        }
+        touch(&mut h, End, knob + way);
+        h.frames(3);
+        assert_eq!(selected(&h).as_deref(), Some("ringwoodite, then more of the text follows"));
+        // The card: everything on it is on the screen, and Copy copies.
+        for label in ["Copy", "Highlight", "Underline", "Strike out", "Note", "Select all", "Edit text", "Read aloud", "More"] {
+            // (Not the bar at the bottom, which has a "Highlight" of its own.)
+            let page = Rect::from_min_max(Pos2::new(0.0, 40.0), Pos2::new(411.0, 800.0));
+            let r = h.find_text(label, Some(page)).unwrap_or_else(|| panic!("{label}"));
+            assert!(page.contains_rect(r), "{label} at {r:?}");
+        }
+        h.click_text("Copy", None);
+        assert!(h.app.status_message.starts_with("Copied"), "{}", h.app.status_message);
+        h.click_text("Select all", None);
+        h.frames(2);
+        assert_eq!(selected(&h).as_deref(), Some("Olivine turns into ringwoodite, then more of the text follows"));
+        // Back lets the text go before anything else; a tap on the page does too.
+        let ctx = h.ctx.clone();
+        assert!(crate::ui::back(&ctx, &mut h.app) && h.app.text_selection.is_none());
+        // Held where there is no text: the menu of the page, with all of its text first.
+        let empty = Pos2::new(200.0, 500.0);
+        touch(&mut h, Start, empty);
+        h.frames(8);
+        touch(&mut h, End, empty);
+        h.frames(3);
+        assert!(h.app.text_selection.is_none() && h.find_text("Select all text on this page", None).is_some());
+    }
+    crate::ui::TOUCH_TEST.set(false);
+}
+
+/// A paper whose pages have hidden text over a scan: nothing needs recognizing, "All scans" reads
+/// them again; and pages that could hardly be read open the languages.
+#[test]
+fn scans_with_hidden_text_can_be_read_again() {
+    let mut h = Harness::new();
+    h.screen = Vec2::new(1400.0, 1800.0);
+    let png = {
+        let mut out = vec![];
+        image::DynamicImage::new_luma8(600, 800).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+        out
+    };
+    let mut scan = glyphbind_core::media::images_to_pdf(&[png.clone(), png]).unwrap();
+    let mut hidden = glyphbind_core::pages::blank_document(300.0, 400.0);
+    glyphbind_core::stamp::add_text_at(&mut hidden, 1, 0.2, 0.5, "Ringwoodite in shock veins", &Default::default()).unwrap();
+    let page = hidden.get_pages()[&1];
+    let content = hidden.get_page_content(page);
+    hidden.change_page_content(page, [b"3 Tr\n".to_vec(), content].concat()).unwrap();
+    let mut layer = vec![];
+    hidden.save_to(&mut layer).unwrap();
+    glyphbind_core::ocr::apply_ocr_layer(&mut scan, 1, &layer).unwrap();
+    let path = h.dir.join("scan.pdf");
+    scan.save(&path).unwrap();
+    h.app.open_path(path);
+    h.settle();
+    h.app.tool = crate::state::Tool::Ocr;
+    h.frames(6);
+    assert_eq!(h.app.pages_needing_ocr(), (vec![2], vec![1], true));
+    assert!(h.find_text("Recognize text (1 page(s))", None).is_some() || h.find_text("🔤 Recognize text (1 page(s))", None).is_some());
+    h.click_text("All scans", None);
+    h.frames(2);
+    assert!(h.find_text("🔤 Recognize text (2 page(s))", None).is_some());
+    h.app.ocr_which = crate::state::OcrPages::NoText;
+    h.app.hardly_read(2, 2);
+    h.frames(8);
+    assert!(h.app.status_message.contains("2 of 2 page(s) could hardly be read") && h.app.ocr_which == crate::state::OcrPages::Scans);
+    assert!(h.app.open_section.is_none(), "the languages were not opened");
+}
+
+/// Phones: the highlighter follows the text from where the finger went down to where it lifts.
+#[test]
+fn a_finger_highlights_along_the_text() {
+    use egui::TouchPhase::{End, Move, Start};
+    crate::ui::TOUCH_TEST.set(true);
+    let mut h = Harness::new();
+    h.screen = Vec2::new(411.0, 860.0);
+    h.open_paper("mark.pdf", &["one two three four", "five six seven eight"]);
+    h.app.fit_width = true;
+    // (Nobody is asked for a name before a plain mark; before a note, yes.)
+    h.app.settings.author_asked = false;
+    h.app.click_tool = ClickTool::Highlight;
+    h.settle();
+    let from = h.line_ends(0).1;
+    let to = h.line_ends(1).0 + Vec2::new(1.0, 0.0);
+    h.frame_with(finger(Start, from), Modifiers::NONE);
+    for k in 1..=6 {
+        h.frame_with(finger(Move, from + (to - from) * (k as f32 / 6.0)), Modifiers::NONE);
+    }
+    h.frame_with(finger(End, to), Modifiers::NONE);
+    h.settle();
+    // The last letter of the first line and the first of the second, not all that is between.
+    assert!(h.app.status_message.contains("2 line(s)"), "{}", h.app.status_message);
+    let r = h.app.annotations[0].rect;
+    assert!(r[3] - r[1] > 20.0, "{r:?}");
+    assert!(h.app.name_ask.is_none());
+    h.app.click_tool = ClickTool::Note;
+    h.frame();
+    assert!(h.app.name_ask.is_some());
+    crate::ui::TOUCH_TEST.set(false);
+}
+
+/// Words of the document, of the page and of the selection: counted beside the app, and again
+/// after an edit. A double click selects a word, three select the line, Ctrl+A the page.
+#[test]
+fn words_are_counted_and_selected() {
+    let mut h = Harness::new();
+    h.open_paper("count.pdf", &["One two three four", "five six"]);
+    let label = |h: &mut Harness| {
+        for _ in 0..200 {
+            h.frame();
+            if let Some(l) = crate::ui::word_label(&h.app) {
+                return l;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("never counted");
+    };
+    h.settle();
+    assert_eq!(label(&mut h), "6 words");
+    let p = h.line_ends(0).0 + Vec2::new(2.0, 0.0);
+    h.move_to(p);
+    let twice = [true, false, true, false].map(|pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+    h.frame_with(twice[..2].to_vec(), Modifiers::NONE);
+    h.frame_with(twice[2..].to_vec(), Modifiers::NONE);
+    h.frame();
+    assert_eq!(h.app.text_selection.as_ref().map(|s| s.text()).as_deref(), Some("One"));
+    assert_eq!(label(&mut h), "1 of 6 words");
+    h.frame_with(vec![Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }], Modifiers::COMMAND);
+    h.frame();
+    assert_eq!(label(&mut h), "6 of 6 words");
+    h.click_text("6 of 6 words", None);
+    h.frame();
+    h.frame();
+    for t in ["Word count", "Characters (no spaces)", "Selection", "Pages"] {
+        assert!(h.find_text(t, None).is_some(), "{t}");
+    }
+    h.app.edit(|d| glyphbind_core::stamp::add_text_block(d, 1, 0.1, 0.6, &["seven eight nine".to_string()], &Default::default(), 20.0).map(|_| String::new()));
+    h.settle();
+    for _ in 0..100 {
+        h.frame();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(label(&mut h), "9 words");
 }

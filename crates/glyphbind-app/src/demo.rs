@@ -2,7 +2,7 @@
 //! builds never have it). `GLYPHBIND_DEMO` sets up one screen once the document is shown, e.g.
 //! `tool=Organize;dark=1;page=3;palette=redact`. Keys: size (WxH), tool, dark, page, zoom, left (0/1), bars (with touch: "top,bottom"),
 //! grid (thumbnail scale), palette (Ctrl+K query), search (sidebar), manual_search, full_check (1),
-//! compare (path of the newer version), highlight (words, comma-separated), status, hand (1),
+//! compare (path of the older version), highlight (words, comma-separated), status, hand (1),
 //! calib ("50 µm@fx0 fy0 fx1 fy1", the scale bar's ends), view ("fx fy" at the top-left),
 //! touch (1: as on a phone, with its bars and its keyboard's room),
 //! area (outline points "fx fy,fx fy,…", closed), recent ("path:page|…"), tick (recent indices).
@@ -109,9 +109,9 @@ pub fn apply(app: &mut GlyphbindApp, ctx: &egui::Context) {
         }
     }
     if let (Some(path), Some(s)) = (value("compare"), app.session.as_ref()) {
-        if let Ok(new) = glyphbind_core::DocumentSession::open(&path) {
+        if let Ok(old) = glyphbind_core::DocumentSession::open(&path) {
             app.compare_with = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            app.compare_result = Some(glyphbind_core::convert::compare_documents(&s.document, &new.document));
+            app.compare_result = Some(glyphbind_core::convert::compare_documents(&old.document, &s.document));
         }
     }
     // calib=50 µm@fx0 fy0 fx1 fy1: calibrate the shown page as Calibrate does, the bar's ends as
@@ -197,6 +197,8 @@ struct Film {
     /// Steps still to come, one for each frame.
     steps: std::collections::VecDeque<Step>,
     at: egui::Pos2,
+    /// The button, or on a phone the finger, is down.
+    down: bool,
     n: u64,
     on: bool,
     saved: u32,
@@ -268,6 +270,11 @@ fn keyboard_up(ctx: &egui::Context) -> bool {
     covered.bottom > 120.0
 }
 
+/// A finger on the glass (egui holds a press for a long one only when there is one).
+fn finger(phase: egui::TouchPhase, pos: egui::Pos2) -> egui::Event {
+    egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos, force: None }
+}
+
 /// The next step of the film in place of what the mouse and keyboard did.
 pub fn play(ctx: &egui::Context, raw: &mut egui::RawInput) {
     if std::env::var_os("GLYPHBIND_PLAY").is_none() {
@@ -325,9 +332,16 @@ pub fn play(ctx: &egui::Context, raw: &mut egui::RawInput) {
         Some(Step::To(p)) => {
             f.at = p;
             raw.events = vec![egui::Event::PointerMoved(p)];
+            if f.down && crate::ui::touch() {
+                raw.events.push(finger(egui::TouchPhase::Move, p));
+            }
         }
         Some(Step::Press(pressed)) => {
             f.clicked = 0;
+            f.down = pressed;
+            if crate::ui::touch() {
+                raw.events.push(finger(if pressed { egui::TouchPhase::Start } else { egui::TouchPhase::End }, f.at));
+            }
             raw.events.push(egui::Event::PointerButton { pos: f.at, button: egui::PointerButton::Primary, pressed, modifiers });
         }
         Some(Step::Scroll(y)) => raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, y), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers }),

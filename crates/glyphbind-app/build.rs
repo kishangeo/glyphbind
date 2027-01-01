@@ -44,7 +44,7 @@ fn uikit(dir: &Path) {
     run(std::process::Command::new("xcrun").args(["ar", "rcs"]).arg(&library).arg(&object));
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=glyphbindglue");
-    for framework in ["UIKit", "Foundation", "AVFAudio", "UniformTypeIdentifiers"] {
+    for framework in ["UIKit", "Foundation", "AVFAudio", "UniformTypeIdentifiers", "VisionKit"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

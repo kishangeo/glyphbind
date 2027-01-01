@@ -275,7 +275,7 @@ pub struct SearchOptions {
 /// [`search_text`] with options. Bookmark and comment hits come first, their snippets
 /// starting with "Bookmark:" or "Comment:".
 pub fn search_with(doc: &Document, query: &str, opts: SearchOptions, limit: usize) -> Vec<SearchHit> {
-    let q = query.trim();
+    let q: String = query.trim().chars().filter(|c| !crate::text::is_over(*c)).collect();
     if q.is_empty() {
         return vec![];
     }
@@ -291,6 +291,9 @@ pub fn search_with(doc: &Document, query: &str, opts: SearchOptions, limit: usiz
             body.push_str(" ?");
         }
         body.push_str(&regex::escape(c.encode_utf8(&mut [0; 4])));
+        if c.is_alphanumeric() {
+            body.push_str("[\u{300}-\u{36f}]?"); // the bar of "R3̄c"
+        }
         before = c;
     }
     let pattern = format!("{}{}{}{}", if opts.match_case { "" } else { "(?i)" }, if opts.whole_words { r"\b" } else { "" }, body, if opts.whole_words { r"\b" } else { "" });

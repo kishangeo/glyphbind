@@ -124,8 +124,7 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
         if desktop && item(ui, true, "🌐  Create PDF from web page…", "") {
             app.web_url = Some("https://".into());
         }
-        // Scanners are driven through Windows (WIA).
-        if cfg!(windows) && item(ui, true, "📠  Scan from scanner…", "") {
+        if super::CAN_SCAN && item(ui, true, if cfg!(mobile) { "📷  Scan with the camera…" } else { "📠  Scan from scanner…" }, "") {
             actions::scan(app, ctx, false);
         }
         super::more::file_menu(ui, app);
@@ -215,12 +214,15 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             app.tool = Tool::Comment;
             app.spell_open = true;
         }
+        if item(ui, has, "🔢  Word count…", "") {
+            app.show_words = true;
+        }
         if item(ui, has, "🔍  Find…", "Ctrl+F") {
             app.left_tab = LeftTab::Search;
             app.show_left = true;
             app.focus_search = true;
         }
-        if item(ui, has, "Select all pages", "Ctrl+A") {
+        if item(ui, has, "Select all pages", "") {
             app.selection = (1..=app.page_count()).collect();
             app.tool = Tool::Organize;
         }
@@ -228,6 +230,9 @@ fn menus(ui: &mut Ui, ctx: &Context, app: &mut GlyphbindApp) {
             app.tool = Tool::Inspect;
         }
         ui.separator();
+        if item(ui, has, "🔡  Select all text on the page", "Ctrl+A") {
+            app.select_all_text(app.selected_page);
+        }
         if item(ui, has, "🔡  Select text", "") {
             app.click_tool = ClickTool::SelectText;
         }

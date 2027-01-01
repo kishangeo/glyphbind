@@ -93,6 +93,8 @@ pub struct DocumentSession {
     /// Save linearized ("Fast Web View"): the first page shows while the rest loads.
     /// Ignored for password-protected saves (linearization is written unencrypted).
     pub fast_web_view: bool,
+    /// The file was damaged and has been repaired in memory; saving asks for a new name.
+    pub repaired: bool,
     /// Different for every document opened in this process (a new one has no path to tell it apart by).
     pub id: u64,
 }
@@ -153,9 +155,12 @@ impl DocumentSession {
 
     pub fn open_with_password<P: AsRef<Path>>(path: P, password: &str) -> Result<Self> {
         let pb = path.as_ref().to_path_buf();
-        let document = match Document::load_with_password(&pb, password) {
-            Ok(d) if !d.is_encrypted() => d,
-            Ok(_) => return Err(error::GlyphbindError::PasswordRequired),
+        let mend = || edittools::repair(&std::fs::read(&pb).ok()?).ok();
+        let (document, repaired) = match Document::load_with_password(&pb, password) {
+            Ok(d) if d.is_encrypted() => return Err(error::GlyphbindError::PasswordRequired),
+            // Opened, but only by guessing at a damaged index, or without a page in it.
+            Ok(d) if d.xref_recovery == Some(lopdf::xref::XrefRecovery::Reconstructed) || d.get_pages().is_empty() => mend().unwrap_or((d, false)),
+            Ok(d) => (d, false),
             Err(e) => {
                 // A wrong (or missing) password: tell the caller to ask for one.
                 if Document::load(&pb).is_ok_and(|d| d.is_encrypted()) {
@@ -168,26 +173,26 @@ impl DocumentSession {
                 use std::io::Read;
                 let mut head = Vec::new();
                 std::fs::File::open(&pb)?.take(1024).read_to_end(&mut head)?;
+                let is_pdf = head.windows(4).any(|w| w == b"%PDF");
                 let name = pb.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                return Err(error::GlyphbindError::InvalidArgument(if head.windows(4).any(|w| w == b"%PDF") {
-                    format!("{name} is damaged or incomplete and cannot be opened ({e}).")
-                } else {
-                    format!("{name} is not a PDF file.")
-                }));
+                if !is_pdf {
+                    return Err(error::GlyphbindError::InvalidArgument(format!("{name} is not a PDF file.")));
+                }
+                mend().ok_or_else(|| error::GlyphbindError::InvalidArgument(format!("{name} is damaged or incomplete and cannot be opened ({e}).")))?
             }
         };
-        Ok(Self { path: Some(pb), document, dirty: false, protection: None, compact: true, fast_web_view: false, id: next_id() })
+        Ok(Self { path: Some(pb), document, dirty: false, protection: None, compact: true, fast_web_view: false, repaired, id: next_id() })
     }
 
     /// Opens a certificate-encrypted file with a digital ID it was encrypted for.
     pub fn open_with_id<P: AsRef<Path>>(path: P, id: &sign::DigitalId) -> Result<Self> {
         let pb = path.as_ref().to_path_buf();
         let (document, _) = certsec::open_with_id(&std::fs::read(&pb)?, id)?;
-        Ok(Self { path: Some(pb), document, dirty: false, protection: None, compact: true, fast_web_view: false, id: next_id() })
+        Ok(Self { path: Some(pb), document, dirty: false, protection: None, compact: true, fast_web_view: false, repaired: false, id: next_id() })
     }
 
     pub fn from_document(document: Document) -> Self {
-        Self { path: None, document, dirty: true, protection: None, compact: true, fast_web_view: false, id: next_id() }
+        Self { path: None, document, dirty: true, protection: None, compact: true, fast_web_view: false, repaired: false, id: next_id() }
     }
 
     pub fn save_as<P: AsRef<Path>>(&mut self, path: P) -> Result<()> {
@@ -204,6 +209,7 @@ impl DocumentSession {
         write_file(&pb, &bytes)?;
         self.path = Some(pb);
         self.dirty = false;
+        self.repaired = false;
         Ok(())
     }
 

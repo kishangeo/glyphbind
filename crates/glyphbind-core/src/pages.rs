@@ -419,9 +419,77 @@ pub(crate) fn merge_named<P: AsRef<Path>>(inputs: &[P], names: &[String]) -> Res
         let at = merged.get_pages().len() as u32;
         insert(&mut merged, other, at, Some(name))?;
     }
+    share_equal_parts(&mut merged);
     merged.renumber_objects();
     merged.compress();
     Ok(merged)
+}
+
+/// Fonts and pictures that are there more than once (a paper put together again from its pages brings
+/// each as often as it has pages) become one that all pages use. Returns how many copies went.
+pub(crate) fn share_equal_parts(doc: &mut Document) -> usize {
+    use std::collections::{HashMap, HashSet};
+    use std::hash::{Hash, Hasher};
+    // The fonts and pictures with all they are made of; nothing that belongs to a page or the tags.
+    let is = |o: &Object| match o {
+        Object::Dictionary(d) => d.get(b"Type").and_then(Object::as_name).is_ok_and(|t| t == b"Font"),
+        Object::Stream(s) => s.dict.get(b"Subtype").and_then(Object::as_name).is_ok_and(|t| t == b"Image"),
+        _ => false,
+    };
+    fn refs(o: &Object, out: &mut Vec<ObjectId>) {
+        match o {
+            Object::Reference(id) => out.push(*id),
+            Object::Array(a) => a.iter().for_each(|o| refs(o, out)),
+            Object::Dictionary(d) => d.iter().for_each(|(_, o)| refs(o, out)),
+            Object::Stream(s) => s.dict.iter().for_each(|(_, o)| refs(o, out)),
+            _ => {}
+        }
+    }
+    let mut todo: Vec<ObjectId> = doc.objects.iter().filter(|(_, o)| is(o)).map(|(id, _)| *id).collect();
+    let mut parts: HashSet<ObjectId> = HashSet::new();
+    while let Some(id) = todo.pop() {
+        let Ok(o) = doc.get_object(id) else { continue };
+        let dict = o.as_dict().or_else(|_| o.as_stream().map(|s| &s.dict)).ok();
+        let other = |d: &Dictionary| d.has(b"StructParent") || d.has(b"StructParents") || d.has(b"Parent") || d.get(b"Type").and_then(Object::as_name).is_ok_and(|t| matches!(t, b"Page" | b"Pages" | b"Annot" | b"StructElem" | b"OCG" | b"OCMD" | b"Catalog"));
+        if !dict.is_some_and(other) && parts.insert(id) {
+            refs(o, &mut todo);
+        }
+    }
+    let mut gone = 0;
+    // From the inside out: with one font file the descriptors are equal, then the fonts.
+    for _ in 0..8 {
+        let mut first: HashMap<u64, ObjectId> = HashMap::new();
+        let mut same: HashMap<ObjectId, ObjectId> = HashMap::new();
+        for (id, o) in doc.objects.iter().filter(|(id, _)| parts.contains(id)) {
+            let mut h = std::hash::DefaultHasher::new();
+            match o {
+                Object::Stream(s) => (format!("{:?}", s.dict), &s.content).hash(&mut h),
+                o => format!("{o:?}").hash(&mut h),
+            }
+            match first.entry(h.finish()) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(*id);
+                }
+                std::collections::hash_map::Entry::Occupied(e) if doc.objects.get(e.get()) == Some(o) => {
+                    same.insert(*id, *e.get());
+                }
+                _ => {}
+            }
+        }
+        if same.is_empty() {
+            break;
+        }
+        doc.traverse_objects(|o| {
+            if let Object::Reference(id) = o {
+                *id = same.get(id).copied().unwrap_or(*id);
+            }
+        });
+        gone += same.len();
+        for id in same.keys() {
+            doc.objects.remove(id);
+        }
+    }
+    gone
 }
 
 /// Trims each page's visible area by margins (pt) given in its *displayed*
@@ -832,6 +900,38 @@ mod tests {
             let dist = ((x - corner.0).powi(2) + (y - corner.1).powi(2)).sqrt();
             assert!(dist < 40.0, "rot {rot}: {dist} pt from expected corner");
         }
+    }
+
+    #[test]
+    fn equal_fonts_and_pictures_are_kept_once() {
+        use lopdf::dictionary;
+        let mut doc = Document::with_version("1.5");
+        let mut kids = Vec::new();
+        for i in 0..3 {
+            let file = doc.add_object(Stream::new(dictionary! { "Length1" => 5 }, b"glyfs".to_vec()));
+            let descriptor = doc.add_object(dictionary! { "Type" => "FontDescriptor", "FontFile2" => file });
+            let font = doc.add_object(dictionary! { "Type" => "Font", "BaseFont" => "Lucida", "FontDescriptor" => descriptor });
+            // The third picture is another one, and the words of a page belong to that page alone.
+            let picture = doc.add_object(Stream::new(dictionary! { "Subtype" => "Image", "Width" => 2 }, vec![7, if i == 2 { 9 } else { 8 }]));
+            let words = doc.add_object(Stream::new(dictionary! {}, b"BT ET".to_vec()));
+            kids.push(doc.add_object(dictionary! { "Type" => "Page", "Contents" => words, "Resources" => dictionary! { "Font" => dictionary! { "F" => font }, "XObject" => dictionary! { "I" => picture } } }));
+        }
+        let pages = doc.add_object(dictionary! { "Type" => "Pages", "Count" => 3, "Kids" => kids.iter().map(|k| (*k).into()).collect::<Vec<Object>>() });
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        // Two copies each of file, descriptor and font, and one picture.
+        assert_eq!(share_equal_parts(&mut doc), 7);
+        let of = |i: usize, kind: &[u8], name: &[u8]| doc.get_dictionary(kids[i]).unwrap().get(b"Resources").unwrap().as_dict().unwrap().get(kind).unwrap().as_dict().unwrap().get(name).unwrap().as_reference().unwrap();
+        let words = |i: usize| doc.get_dictionary(kids[i]).unwrap().get(b"Contents").unwrap().as_reference().unwrap();
+        assert!(of(0, b"Font", b"F") == of(2, b"Font", b"F") && of(0, b"XObject", b"I") == of(1, b"XObject", b"I"));
+        assert!(of(0, b"XObject", b"I") != of(2, b"XObject", b"I") && words(0) != words(1));
+        assert!(doc.objects.values().all(|o| {
+            let mut ids = Vec::new();
+            if let Ok(d) = o.as_dict() {
+                ids.extend(d.iter().filter_map(|(_, v)| v.as_reference().ok()));
+            }
+            ids.iter().all(|id| doc.objects.contains_key(id))
+        }));
     }
 
     #[test]

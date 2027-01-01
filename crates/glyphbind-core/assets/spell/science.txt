@@ -1,0 +1,155 @@
+# Terms of the earth, planetary and materials sciences that English dictionaries do not hold: minerals,
+# rocks, meteorites, textures, methods. In small letters; a plural with "s" need not be here.
+# Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
+acapulcoite accretionary acfer achondrite achondritic adakite adakitic aegirine aenigmatite aerogel ahrensite
+aillikite akaganeite akaogiite akermanite akimotoite albite albitic alkremite allabogdanite allanite
+almandine alnoite alumino aluminosilicate alunite amorphization amorphize amorphized amorphizes amorphous
+amphibole amphibolite amphibolitic amphibolitization analbite analcime anatase anatectic anatexis andalusite
+andesine andesite andesitic andradite angrite angritic anhydrite ankaramite ankaramitic ankerite annite
+anorthite anorthoclase anorthosite anorthositic anosovite antecryst anthophyllite antiferromagnetic
+antigorite antiperthite apatite apfu aphanitic aphelion aplite aragonite areology areotherm arfvedsonite
+armalcolite asimowite asteroidal asthenosphere asthenospheric astrobiological athermal aubrite aubritic
+augite augitic autolith awaruite
+backarc backscatter backscattered backscattering baddeleyite ballen barite barringerite barroisite basalt
+basaltic basanite basanitic bastnasite bcc bdl beamline beamsplitter behaviour beidellite benmoreite
+berlinite berzeliite bimineralic biotite birnessite bitikleite boehmite boninite boninitic bornite brachinite
+brachinitic breccia brecciated brecciation brewsterite breyite brianite bridgmanite bridgmanitic bronzite
+brookite brownleeite brucite buchwaldite bunsenite bytownite
+calcio calcite calcitic carbide carbonaceous carbonado carbonate carbonatite carbonatitic carnegieite
+cataclasite cataclastic cathodoluminescence celadonite celsian chabazite chalcocite chalcophile chalcopyrite
+chalypite chamosite charnockite chemographic chemoluminescence chenmingite chlorapatite chlorite chloritic
+chloritoid chondrite chondritic chondrodite chondrule chromian chromite chromitite chronometer chronometry
+chrysotile circumstellar clast clastic clinoamphibole clinochlore clinoenstatite clinoferrosilite
+clinohypersthene clinopyroxene clinopyroxenite clinozoisite cloudtongite cocrystallization coercivity coesite
+cohenite collimated collisionally columbite comendite compressibilities compressibility concordia convecting
+cordierite corundum cosmochemical cosmochemist cosmochemistry cosmochronology cosmochronometer cosmogenic
+cotectic coulsonite covellite cpx craton cratonic cristobalite cronstedtite crossite crustally cryogenic
+cryostat cryptocrystalline cryptomare cryptoperthite crystallinity crystallite crystallochemical
+crystallographic crystallographically cubanite cumulate cumulus cutoff czochralskiite
+dacite dacitic daubreelite decompressional deconvolution deconvolved dehydroxylation dendritic deviatoric
+devitrification devitrified diabase diagenesis diagenetic diamondiferous diapir diapiric diapirism diaplectic
+diaplectically diaspore diatreme dickite diffractogram diffractometer diffractometric diffractometry
+diffusionless diffusivities diffusivity diogenite diogenitic diopside diopsidic diorite dioritic
+disaggregated disordering displacive displacively divariant djerfisherite doi dolerite doleritic dolomite
+dolomitic dolostone donwilhelmsite downgoing downwelling dravite dunite dunitic dyke
+eclogite eclogitic eclogitization edenite edenitic eigenvector ejecta ejection elastically elbaite electride
+electron electronegativity emulsion endmember enstatite enstatitic epidote epitaxial epitaxially epma equant
+equigranular eringaite eskolaite eucrite eucritic euhedral eutectic eutectoid exolved exoplanet exoplanetary
+exsolution exsolve exsolved exsolves extinction extraterrestrial
+farringtonite farside fayalite fayalitic fcc feiite feldspar feldspathic feldspathoid felsic ferberite ferri
+ferric ferrihydrite ferro ferroactinolite ferroan ferroelastic ferrohedenbergite ferromagnesian
+ferromagnesite ferromagnetic ferropargasite ferropericlase ferropicrite ferropigeonite ferrosilite
+ferrotschermakite ferrous ferrowollastonite fibrolite florencite fluence fluorapatite fluorescence fluorite
+foid foidite foliation forearc formate forsterite forsteritic fractionate francolite franklinite fuchsite
+fugacities fugacity fulgurite fullerene
+gabbro gabbroic gabbronorite gahnite galena garnet garnetiferous garnetite garnetitic gedrite gehlenite
+geikielite geobarometer geobarometry geochemically geochronological geochronology geochronometer
+geochronometry geodynamic geodynamically geodynamo geotherm geothermal geothermobarometer geothermobarometry
+geothermometer geothermometry germanate gibbsite gigapascal glauconite glaucophane glimmerite gneiss gneissic
+goethite goldmanite goniometer graben granite granitic granitoid granoblastic granodiorite granodioritic
+granophyre granophyric granulite granulitic graphitic graphitization graphitize graphitized greenschist
+greigite greisen griphite grospydite grossular groutite grt grunerite
+halite halloysite hapke haplobasalt haplobasaltic haplogranite haplogranitic harzburgite harzburgitic
+hastingsite hausmannite hawaiite hawaiitic haxonite hcp hedenbergite heideite heliocentric helvite hematite
+hemleyite henritermierite hercynite heulandite hexahedrite hexaluminosilicate hibonite hiroseite hkl
+hollandite holmquistite hornblende hornblendite hornfels howardite hugoniot humite huttonite hyalophane
+hydrostaticity hydrothermally hydroxyapatite hydroxylapatite hygromagmaphile hypersthene hypervelocity
+hypidiomorphic hypocrystalline hysteresis
+iddingsite idiomorphic ignimbrite ijolite illite ilm ilmenite ilvaite impactite impactoclastic impactor
+incongruently indialite infall interatomic interdiffusion interferogram interferometer interlayered
+interplanetary interstitial intertrappean intraplate ion isentrope isentropic isobar isobaric isobarically
+isochemical isochemically isochron isocon isograd isopleth isostructural isothermal isothermally isotope
+isotopic isotopically isotropization isotropized isotypic isoviscous itabirite
+jadeite jadeitic jadeitite jarosite jeffbenite johannsenite jotunite
+kaersutite kamacite kamafugite kaolinite katoite katophorite kbar keilite kelyphite kelyphitic kerimasite
+kerogen khoharite kieserite kilobar kimberlite kimberlitic kimzeyite kirschsteinite knorringite komatiite
+komatiitic kosmochlor krinovite kuratite kushiroite kyanite kyr
+labradorite lamella lamellae lamproite lamproitic lamprophyre lamprophyric langasite latite latitic
+laumontite lawrencite lawsonite leakeite lepidocrocite lepidolite leucite leucitite leucocratic leucogranite
+leucogranitic leucosome lherzolite lherzolitic liebermannite lineshape lingunite liq liquidus lithologies
+lithology lithophile lithosphere lithospheric lizardite lodranite lonsdaleite luminescence luminescent
+lunaite
+maar macroscopically maghemite magmatic magmatism magnesian magnesio magnesioarfvedsonite magnesiochromite
+magnesioferrite magnesiohastingsite magnesiohornblende magnesiokatophorite magnesiosadanagaite
+magnesiowustite magnesiowüstite magnesite magnetite majorite majoritic manganite manganoan mantled marcasite
+marialite martensite martensitic martian maskelynite maskelynitization maskelynitized mayenite megabar
+megacryst megacrystic meimechite melanocratic melanosome melilite melilitic melilitite melilititic melting
+menzerite merrihueite merrillite merwinite mesocumulate mesoperthite mesosiderite mesostases mesostasis
+metabasalt metabasaltic metabasite metabasitic metalliferous metallogenesis metallographic metallographically
+metamict metamictization metamictized metamorphic metamorphism metamorphosed metapelite metapelitic
+metasediment metasedimentary metasomatic metasomatically metasomatism metasomatized metasome metastability
+metastable metastably meteoritic meteoritical meteoriticist meteoritics meteoroid mica micaceous
+microanalyses microanalysis microbeam microcline microcryst microcrystalline microdiamond microfault
+microfluidic microgabbro microlite microlith micrometeorite micrometeoroid microphenocryst microporosity
+microporphyritic microprobe microspectroscopy microstructural microstructure microtextural microtexture
+migmatite migmatitic migmatization millerite mineralization mineralized mineralogical mineralogically
+mineralogies mineralogy mingling misorientation modally moganite moho moissanite molybdenite monazite
+monochromatized monochromator monticellite montmorillonite monzodiorite monzogranite monzonite monzonitic
+mosaicism mugearite mugearitic mullite multianvil muscovite mylonite mylonitic mylonitization myrmekite
+myrmekitic
+nakhla nakhlite nakhlitic nanobeam nanocrystal nanocrystalline nanodiamond nanoindentation nanophase
+nanoprobe nanoscale nanotomography natrocarbonatite natrojarosite neoblast neodymium neoformed nepheline
+nephelinite nephelinitic nephrite neutron nierite niningerite nonhydrostatic nonstoichiometric norite noritic
+normative nucleosynthesis nucleosynthetic nuclide
+obduction obsidian oceanic octahedrally octahedrite oikocryst oldhamite oligoclase olivine olivinite
+omphacite omphacitic ophiolite ophiolitic ophitic opx orangeite orientational orogen orogenic orthoamphibole
+orthoclase orthocumulate orthoenstatite orthoferrosilite orthogneiss orthopyroxene orthopyroxenite osbornite
+osumilite oxybarometer oxybarometry oxyfugacity oxythermobarometer oxythermobarometry
+palagonite palagonitization paleogeographic paleomagnetic paleomagnetism pallasite pallasitic palygorskite
+panguite paracrystalline parageneses paragenesis paragenetic paragneiss paragonite paramagnetic
+parautochthonous pargasite pargasitic partitioning pegmatite pegmatitic pelite pelitic pentlandite periclase
+peridotite peridotitic perihelion perlite permafic permeability perovskite perovskitic perryite perthite
+perthitic petalite petrochemical petrogenesis petrogenetic petrographic petrographically petrography
+petrologic petrological petrologically petrologist petrology phengite phengitic phenocryst phillipsite
+phlogopite phonolite phonolitic phonon phonons phosphide phosphoran photodetector photoluminescence
+photomultiplier phyllite phyllosilicate phyric piclogite piclogitic picrite picritic picroilmenite piemontite
+piezoelectric piezothermometry pigeonite pigeonitic plagioclase planetesimal planetesimals planetological
+planetologist planetology platelet pleochroic pleochroism plessite plessitic plg plume plutonic pnictide
+poikilitic poikiloblastic poirierite polycrystal polycrystalline polyhedra polyhedral polymict polymorph
+polymorphic polymorphism polysomatic polysynthetic polytype polytypism porphyritic porphyroblast
+porphyroblastic porphyroclast porphyroclastic postcumulus postperovskite postspinel ppmw prehnite presolar
+pressurization primocryst prismatine protodiapir protoenstatite protolith protoplanet protoplanetary
+protoplume protopyroxene pseudobrookite pseudomorph pseudomorphic pseudomorphous pseudopotential
+pseudopotentials pseudorandom pseudosection pseudotachylite pseudotachylitic pseudotachylyte
+pseudowollastonite ptychography pumice pumiceous pumpellyite pycnometer pycnometry pyralspite pyrite
+pyrochlore pyroclast pyroclastic pyrolite pyrolitic pyrolusite pyrometer pyrometry pyromorphite pyrope
+pyrophanite pyrophyllite pyropic pyroxene pyroxenite pyroxenitic pyroxenoid pyroxferroite pyroxmangite
+pyrrhotite
+quartz quartzite quartzitic quartzofeldspathic quasiharmonic quasihydrostatic quenchable
+radiogenic radioisotope radiometric radionuclide rankine rarefaction rastered recrystallization recrystallize
+recrystallized recrystallizes redox reedmergnerite refractive refractory regolith reidite remagnetization
+remagnetized remanence restite restitic reversibly rhabdite rheological rheologically rheologies rheology
+rhodochrosite rhodonite rhombohedral rhyodacite rhyodacitic rhyolite rhyolitic richterite riebeckite riedel
+ringwoodite rocksalt rodingite roedderite rutilated rutile rydberg
+sadanagaite sanidine sanidinite saponite sapphirine scapolite scheelite schist schistose schlieren schorl
+schorlomite schreibersite schwertmannite scoria scoriaceous scrutinyite seafloor secco seifertite selenide
+selenographic selenology semiquantitative serpentine serpentinite serpentinization serpentinized shatter
+shergottite shergottitic shockwave shoshonite shoshonitic siderite siderophile silica silicate silicic
+silicide silicocarbonatite sillimanite sinoite sinter sintered sintering skarn skeletal skiagite slab
+smectite sodalite solidi solidus solvi solvus spectrometer spectrometry spectroscopic spectroscopy
+spessartine sphalerite spherule spherulite spherulitic spinel spinelloid spinifex srilankite stanfieldite
+staurolite stereographically stereonet stishovite stoichiometric stoichiometrically stoichiometry
+stratigraphic stromatolite strontianite stöfflerite subcalcic subchondritic subcontinental subcratonic
+subduct subducted subducting subduction subhedral sublithospheric submicrometer submicron subophitic
+subsolidus suevite suevitic supercell superchondritic supercooling superheating superliquidus supernovae
+superparamagnetic supersolidus suprasolidus syenite syenitic sylvite symplectic symplectite symplectitic
+synchrotron synchrotrons synclinal syneresis syntectonic
+taenite talc tectite tectonism tectonite tectonomagmatic tectonothermal tectosilicate tektite teleseismic
+tephra tephrite tephroite ternary terrane tessellated tetragonal tetrataenite texturally theralite
+thermobarometer thermobarometric thermobarometry thermochemical thermochronology thermocouple thermocouples
+thermoelastic thermoelasticity thermogravimetric thermoremanent tholeiite tholeiitic thorite thrusting
+tissintite titanian titanite titanomagnetite tomographic tomography tonalite tonalitic topotactic
+topotactically topotaxial topotaxy tourmaline trachyandesite trachyandesitic trachybasalt trachydacite
+trachyte trachytic tranquillityite transformational transpression transtension traveltime traveltimes
+tremolite trevorite tridymite trioctahedral troctolite troctolitic troilite trondhjemite tschermak
+tschermakite tschermakitic tuff tuffaceous tuffisite tuite turbidite twinning
+ugrandite ultrabasite ultramafic ulvospinel ulvöspinel undercooling underplated underplating undulatory
+undulose unequilibrated unmixing upwelling uraninite ureilite ureilitic ureyite uvarovite
+vapor variolitic vermiculite vesicle vesicular vesicularity vesiculated vesiculation vestan vestoid
+vesuvianite viscoelastic viscoplastic viscosities vitric vitrification vitrophyre vitrophyric vivianite
+volcanic volcaniclastic volcanism volcanogenic vug vuggy
+wadeite wadsleyite wairakite wallrock walstromite wangdaodeite websterite websteritic wehrlite wehrlitic
+whitlockite winonaite wollastonite wulfenite wurtzite wustite wüstite
+xenoblastic xenocryst xenocrystic xenolith xenolithic xenomorphic xenotherm xenotime xieite xifengite
+yakutite yamatoite yoderite yttrian
+zagamiite zeolite zeolitic zhamanshinite zinnwaldite zircon zirconia zirconolite zoisite zoned

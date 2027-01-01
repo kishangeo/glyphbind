@@ -237,34 +237,65 @@ pub fn uncompress(doc: &mut Document) -> usize {
 }
 
 /// Reads a damaged PDF (broken cross-reference table, wrong offsets, cut-off end) by finding
-/// every object in the file and rebuilding the table. Returns the document and whether it
-/// needed repair.
+/// every object in the file and rebuilding the table, and the list of pages where that is lost.
+/// Returns the document and whether it needed repair.
 pub fn repair(bytes: &[u8]) -> Result<(Document, bool)> {
-    if let Ok(d) = Document::load_mem(bytes) {
-        if !d.get_pages().is_empty() {
-            return Ok((d, false));
+    use regex::bytes::Regex;
+    // A file cut off inside a stream: end it there, so what is left of it can be read.
+    let find = |b: &[u8], what: &[u8]| b.windows(what.len()).rposition(|w| w == what);
+    let tail = &bytes[find(bytes, b"endobj").unwrap_or(0)..];
+    let cut = find(tail, b"stream").is_some_and(|i| !tail[..i].ends_with(b"end")) && find(tail, b"startxref").is_none();
+    let ended;
+    let bytes = if cut {
+        ended = [bytes, b"\nendstream\nendobj\n"].concat();
+        &ended[..]
+    } else {
+        bytes
+    };
+    if let Ok(mut d) = Document::load_mem(bytes) {
+        if d.is_encrypted() {
+            return Err(GlyphbindError::PasswordRequired);
+        }
+        if pages_whole(&d) {
+            let repaired = d.xref_recovery.is_some();
+            if repaired {
+                keep_missing_numbers(&mut d);
+            }
+            return Ok((d, repaired));
         }
     }
     // Every "N G obj" at a line start, last one of a number winning (incremental updates).
-    let re = regex::bytes::Regex::new(r"(?m)(?:^|[\r\n\s])(\d{1,10})\s+(\d{1,5})\s+obj\b").unwrap();
-    let mut offsets: std::collections::BTreeMap<u32, (u16, usize)> = std::collections::BTreeMap::new();
+    let re = Regex::new(r"(?m)(?:^|[\r\n\s])(\d{1,10})\s+(\d{1,5})\s+obj\b").unwrap();
+    let mut offsets: std::collections::BTreeMap<u32, (u16, usize)> = Default::default();
+    // Where a number first stands in the file, and its place in a compressed stream there: the
+    // order of the pages if their list is lost.
+    let mut first: HashMap<u32, (usize, usize)> = HashMap::new();
     for c in re.captures_iter(bytes) {
         let (Some(n), Some(g)) = (std::str::from_utf8(&c[1]).ok().and_then(|s| s.parse().ok()), std::str::from_utf8(&c[2]).ok().and_then(|s| s.parse().ok())) else { continue };
-        offsets.insert(n, (g, c.get(1).unwrap().start()));
+        let at = c.get(1).unwrap().start();
+        offsets.insert(n, (g, at));
+        first.entry(n).or_insert((at, 0));
     }
     if offsets.is_empty() {
         return Err(bad("No PDF objects found: this is not a PDF, or too little of it is left"));
     }
-    // The catalog: an object containing /Type /Catalog.
-    let cat_re = regex::bytes::Regex::new(r"/Type\s*/Catalog\b").unwrap();
-    let starts: Vec<(u32, u16, usize)> = offsets.iter().map(|(n, (g, o))| (*n, *g, *o)).collect();
-    let mut sorted = starts.clone();
+    // The catalog, if it is not compressed, and what opens an encrypted file.
+    let cat_re = Regex::new(r"/Type\s*/Catalog\b").unwrap();
+    let mut sorted: Vec<(u32, u16, usize)> = offsets.iter().map(|(n, (g, o))| (*n, *g, *o)).collect();
     sorted.sort_by_key(|s| s.2);
-    let root = sorted.iter().enumerate().find(|(i, s)| {
-        let end = sorted.get(i + 1).map_or(bytes.len(), |n| n.2);
-        cat_re.is_match(&bytes[s.2..end])
-    });
-    let (root_n, root_g, _) = *root.ok_or_else(|| bad("The document catalog is missing, so the pages cannot be found"))?.1;
+    let root = sorted.iter().enumerate().rev().find(|(i, s)| cat_re.is_match(&bytes[s.2..sorted.get(i + 1).map_or(bytes.len(), |n| n.2)]));
+    let last = |re: &str| Regex::new(re).unwrap().captures_iter(bytes).last().map(|c| c[1].to_vec());
+    let mut extra = root.map(|(_, (n, g, _))| format!("/Root {n} {g} R ").into_bytes()).unwrap_or_default();
+    match last(r"/Encrypt\s+(\d+\s+\d+\s+R)\b") {
+        Some(e) => {
+            extra.extend([b"/Encrypt ", &e[..], b" "].concat());
+            if let Some(id) = last(r"(?s-u)/ID\s*(\[\s*(?:<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\)])*\))\s*(?:<[0-9A-Fa-f\s]*>|\((?:\\.|[^\\)])*\))\s*\])") {
+                extra.extend([b"/ID ", &id[..], b" "].concat());
+            }
+        }
+        None if Regex::new(r"/Filter\s*/Standard\b").unwrap().is_match(bytes) => return Err(bad("The file is encrypted, and the part needed to read it is missing")),
+        None => {}
+    }
     // Rebuild: the original bytes, then a fresh table and trailer pointing at them.
     let mut out = bytes.to_vec();
     if !out.ends_with(b"\n") {
@@ -279,12 +310,129 @@ pub fn repair(bytes: &[u8]) -> Result<(Document, bool)> {
             None => out.extend(b"0000000000 65535 f \n"),
         }
     }
-    out.extend(format!("trailer\n<< /Size {size} /Root {root_n} {root_g} R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
-    let doc = Document::load_mem(&out).map_err(|e| bad(format!("Could not repair it: {e}")))?;
-    if doc.get_pages().is_empty() {
-        return Err(bad("Repaired, but no pages are left"));
+    out.extend([format!("trailer\n<< /Size {size} ").as_bytes(), &extra, format!(">>\nstartxref\n{xref}\n%%EOF\n").as_bytes()].concat());
+    let mut doc = Document::load_mem(&out).map_err(|e| bad(format!("Could not repair it: {e}")))?;
+    if doc.is_encrypted() {
+        return Err(GlyphbindError::PasswordRequired);
+    }
+    // Objects packed into compressed streams (PDF 1.5 and later).
+    let mut packs: Vec<(usize, ObjectId)> = doc.objects.iter().filter(|(_, o)| o.as_stream().is_ok_and(|s| s.dict.has_type(b"ObjStm"))).filter_map(|(id, _)| Some((offsets.get(&id.0)?.1, *id))).collect();
+    packs.sort();
+    for (at, id) in packs {
+        let Some(pack) = doc.objects.remove(&id).and_then(|o| lopdf::ObjectStream::new(o.as_stream().ok()?).ok()) else { continue };
+        for (i, (oid, o)) in pack.objects.into_iter().enumerate() {
+            first.entry(oid.0).and_modify(|f| *f = (*f).min((at, i + 1))).or_insert((at, i + 1));
+            if offsets.get(&oid.0).is_none_or(|(_, top)| *top < at) {
+                doc.objects.insert(oid, o);
+                doc.max_id = doc.max_id.max(oid.0);
+            }
+        }
+    }
+    doc.objects.retain(|_, o| !o.as_stream().is_ok_and(|s| s.dict.has_type(b"XRef")));
+    let of_type = |doc: &Document, t: &[u8]| {
+        let mut ids: Vec<ObjectId> = doc.objects.iter().filter(|(_, o)| o.as_dict().is_ok_and(|d| d.has_type(t))).map(|(id, _)| *id).collect();
+        ids.sort_by_key(|id| first.get(&id.0).copied().unwrap_or((usize::MAX, 0)));
+        ids
+    };
+    if doc.catalog().is_err() {
+        let id = of_type(&doc, b"Catalog").pop().unwrap_or_else(|| doc.add_object(lopdf::dictionary! { "Type" => "Catalog" }));
+        doc.trailer.set("Root", id);
+    }
+    keep_missing_numbers(&mut doc);
+    if !pages_whole(&doc) {
+        let all = of_type(&doc, b"Page");
+        let listed: Vec<ObjectId> = doc.get_pages().into_values().collect();
+        let gone: Vec<ObjectId> = listed.iter().filter(|id| !doc.objects.contains_key(id)).copied().collect();
+        if all.len() > listed.len() - gone.len() {
+            list_pages(&mut doc, &all)?;
+        } else if !gone.is_empty() {
+            // Pages that are only named in the list: empty ones, so the others keep their numbers.
+            for id in gone {
+                let content = doc.new_object_id();
+                doc.objects.insert(id, lopdf::dictionary! { "Type" => "Page", "Contents" => content }.into());
+            }
+            list_pages(&mut doc, &listed)?;
+        }
+    }
+    let n = doc.get_pages().len();
+    if n == 0 {
+        return Err(bad("No pages are left in it"));
+    }
+    if lost_pages(&doc).len() == n {
+        return Err(bad(format!("Nothing of what stood on its {n} page{} is left in it", if n == 1 { "" } else { "s" })));
     }
     Ok((doc, true))
+}
+
+/// New objects must not take the number of one that is missing: a page would show them.
+fn keep_missing_numbers(doc: &mut Document) {
+    let top = std::cell::Cell::new(doc.max_id);
+    doc.traverse_objects(|o| {
+        if let Object::Reference(id) = o {
+            top.set(top.get().max(id.0));
+        }
+    });
+    doc.max_id = top.get();
+}
+
+/// Whether the list of pages leads to pages only, with none missing.
+fn pages_whole(doc: &Document) -> bool {
+    fn walk(doc: &Document, o: &Object, depth: usize) -> Option<usize> {
+        let d = deref(doc, o).as_dict().ok()?;
+        match d.get(b"Kids").map(|k| deref(doc, k)) {
+            Ok(Object::Array(kids)) if depth < 64 => kids.iter().map(|k| walk(doc, k, depth + 1)).sum(),
+            Ok(_) => None,
+            Err(_) => (!d.has_type(b"Pages")).then_some(1),
+        }
+    }
+    doc.catalog().ok().and_then(|c| walk(doc, c.get(b"Pages").ok()?, 0)).is_some_and(|n| n > 0)
+}
+
+/// A new list of these pages, each with what it had from the old one.
+fn list_pages(doc: &mut Document, pages: &[ObjectId]) -> Result<()> {
+    let size = pages.iter().find_map(|p| crate::inspect::inherited_attr(doc, *p, b"MediaBox").cloned()).unwrap_or_else(|| vec![0.into(), 0.into(), 595.into(), 842.into()].into());
+    let list = doc.new_object_id();
+    for p in pages {
+        let own: Vec<(&[u8], Option<Object>)> = [&b"Resources"[..], b"MediaBox", b"CropBox", b"Rotate"].map(|k| (k, crate::inspect::inherited_attr(doc, *p, k).cloned())).into();
+        let d = doc.get_dictionary_mut(*p)?;
+        for (k, v) in own {
+            if let Some(v) = v.or_else(|| (k == b"MediaBox").then(|| size.clone())) {
+                if !d.has(k) {
+                    d.set(k, v);
+                }
+            }
+        }
+        d.set("Parent", list);
+    }
+    let kids: Vec<Object> = pages.iter().map(|p| (*p).into()).collect();
+    doc.objects.insert(list, lopdf::dictionary! { "Type" => "Pages", "Count" => kids.len() as i64, "Kids" => kids }.into());
+    doc.catalog_mut()?.set("Pages", list);
+    Ok(())
+}
+
+/// Pages that show nothing because their content is not in the file (after [`repair`]).
+pub fn lost_pages(doc: &Document) -> Vec<u32> {
+    let gone = |o: &Object| matches!(o, Object::Reference(id) if !doc.objects.contains_key(id));
+    let lost = |id: &ObjectId| match doc.get_dictionary(*id).and_then(|d| d.get(b"Contents")) {
+        Ok(Object::Array(parts)) => !parts.is_empty() && parts.iter().all(gone),
+        Ok(o) => gone(o),
+        Err(_) => false,
+    };
+    doc.get_pages().iter().filter(|(_, id)| lost(id)).map(|(n, _)| *n).collect()
+}
+
+/// What to tell the reader of a repaired file.
+pub fn repair_note(doc: &Document) -> String {
+    let (n, lost) = (doc.get_pages().len(), lost_pages(doc).len());
+    let s = if n == 1 { "" } else { "s" };
+    let again = "because the rest of the file is missing. Download or copy it again if you can";
+    // Some files say at their start how many pages there should be.
+    let all = doc.linearization.as_ref().map_or(0, |l| l.page_count as usize);
+    match lost {
+        0 if all > n => format!("is damaged: only {n} of {all} pages found, {again}"),
+        0 => format!("was damaged and has been repaired: {n} page{s}. Check that none is missing"),
+        _ => format!("is damaged: {n}{} page{s} found, {lost} of them empty, {again}", if all > n { format!(" of {all}") } else { String::new() }),
+    }
 }
 
 /// Several photos scanned together on one page: each photo's box, found against the
@@ -495,6 +643,63 @@ mod tests {
             let (fixed, repaired) = repair(&shifted).unwrap();
             assert!(repaired && crate::text::page_text(&fixed, 1).contains("Katol"));
         }
+    }
+
+    #[test]
+    fn pages_that_are_only_named_stay_empty() {
+        let head = "%PDF-1.4\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Count 3/Kids[3 0 R 5 0 R 7 0 R]/MediaBox[0 0 200 300]>>\nendobj\n3 0 obj\n<</Type/Page/Parent 2 0 R/Contents 4 0 R>>\nendobj\n";
+        let rest = "4 0 obj\n<</Length 3>>\nstream\nq Q\nendstream\nendobj\n5 0 obj\n<</Type/Page/Parent 2 0 R/Contents 6 0 R>>\nendobj\n";
+        let (mut d, repaired) = repair(format!("{head}{rest}").as_bytes()).unwrap();
+        assert!(repaired);
+        assert_eq!((d.get_pages().len(), lost_pages(&d)), (3, vec![2, 3]));
+        assert!(repair_note(&d).contains("3 pages found, 2 of them empty"), "{}", repair_note(&d));
+        assert_eq!(crate::stamp::page_display_size(&d, 3).unwrap(), (200.0, 300.0));
+        // What is added later is not taken for the content that is missing.
+        for _ in 0..8 {
+            d.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), b"0 0 9 9 re f".to_vec()));
+        }
+        assert_eq!(lost_pages(&d), [2, 3]);
+        // With the content of all pages gone there is nothing to open.
+        assert!(repair(head.as_bytes()).err().unwrap().to_string().contains("Nothing of what stood on its 3 pages"));
+    }
+
+    #[test]
+    fn cut_off_file_gives_the_pages_it_still_has() {
+        let mut doc = crate::pages::blank_document(300.0, 400.0);
+        for n in 1..=2 {
+            crate::pages::insert_blank_page(&mut doc, n, 300.0, 400.0).unwrap();
+        }
+        for n in 1..=3 {
+            let lines: Vec<String> = (0..12).map(|i| format!("Page {n}, line {i}: olivine, ringwoodite and wadsleyite {}", n * 7919 + i * 104729)).collect();
+            crate::stamp::add_text_block(&mut doc, n, 0.05, 0.05, &lines, &crate::stamp::TextStyle { size: 9.0, ..Default::default() }, 12.0).unwrap();
+        }
+        let whole = |d: &Document| (1..=3).all(|n| crate::text::page_text(d, n).starts_with(&format!("Page {n}, line 0")));
+        let find = |b: &[u8], w: &[u8]| b.windows(w.len()).rposition(|x| x == w).unwrap();
+        // Objects in compressed streams, and the index at the end gone.
+        let packed = crate::save_bytes(&mut doc.clone(), true).unwrap();
+        assert!(find(&packed, b"/ObjStm") > 0);
+        let (d, repaired) = repair(&packed[..find(&packed, b"/XRef") - 40]).unwrap();
+        assert!(repaired && whole(&d) && lost_pages(&d).is_empty());
+        // The list of pages gone: they come in the order of the file, with their size.
+        let mut plain = crate::save_bytes(&mut doc.clone(), false).unwrap();
+        let at = find(&plain, b"/Kids");
+        plain[at + 1..at + 5].copy_from_slice(b"Gone");
+        let (d, repaired) = repair(&plain).unwrap();
+        assert!(repaired && whole(&d));
+        assert_eq!(crate::inspect::page_box(&d, d.get_pages()[&3], b"MediaBox"), Some([0.0, 0.0, 300.0, 400.0]));
+        // Opened like any other file; the damaged one is not written over by a plain Save.
+        let f = std::env::temp_dir().join(format!("glyphbind-cut-{}.pdf", std::process::id()));
+        std::fs::write(&f, &packed[..find(&packed, b"/XRef") - 40]).unwrap();
+        let s = crate::DocumentSession::open(&f).unwrap();
+        std::fs::remove_file(&f).unwrap();
+        assert!(s.repaired && whole(&s.document) && repair_note(&s.document).contains("3 pages"));
+        // The content of a page gone.
+        let id = doc.get_pages()[&2];
+        for c in doc.get_page_contents(id) {
+            doc.objects.remove(&c);
+        }
+        assert_eq!(lost_pages(&doc), vec![2]);
+        assert!(repair_note(&doc).contains("1 of them empty"));
     }
 
     #[test]

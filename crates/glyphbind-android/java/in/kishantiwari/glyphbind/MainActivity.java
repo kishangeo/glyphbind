@@ -11,10 +11,12 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
@@ -24,9 +26,11 @@ import android.print.PrintDocumentAdapter;
 import android.print.PrintDocumentInfo;
 import android.print.PrintManager;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.speech.tts.TextToSpeech;
 import android.text.InputType;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -43,9 +47,10 @@ import java.io.OutputStream;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 public class MainActivity extends NativeActivity {
-    private static final int PICK = 1, CREATE = 2, TREE = 3;
+    private static final int PICK = 1, CREATE = 2, TREE = 3, PHOTO = 4;
     // Events for the app, one string each: a kind, then one address per line.
-    // "open" (another app handed over a document), "pick", "create", "tree", "cancel".
+    // "open" (another app handed over a document), "pick", "create", "tree", "photo", "nocamera",
+    // "cancel".
     private static final ConcurrentLinkedQueue<String> EVENTS = new ConcurrentLinkedQueue<>();
     private static volatile MainActivity current;
 
@@ -297,6 +302,59 @@ public class MainActivity extends NativeActivity {
         start(TREE, new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE));
     }
 
+    // Where the camera app puts the photo being taken: an entry of the gallery that Glyphbind
+    // made, which needs no permission (from Android 10 on) and is deleted once it is read.
+    private static volatile Uri photo;
+
+    /** Takes a photo with the camera app. */
+    public static void photo() {
+        MainActivity a = current;
+        try {
+            if (a == null || Build.VERSION.SDK_INT < 29) throw new Exception();
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, "Glyphbind scan.jpg");
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+            photo = a.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+            if (photo == null) throw new Exception();
+        } catch (Exception e) {
+            send("nocamera");
+            return;
+        }
+        start(PHOTO, new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, photo));
+    }
+
+    // Reads the photo beside the app and takes it out of the gallery again.
+    private void photoTaken(final boolean taken) {
+        final Uri u = photo;
+        photo = null;
+        if (u == null) {
+            send("cancel");
+            return;
+        }
+        new Thread(new Runnable() {
+            public void run() {
+                File dir = new File(getCacheDir(), "photo-" + System.currentTimeMillis());
+                String path = taken && dir.mkdirs() ? copyIn(u.toString(), dir.getPath()) : null;
+                try {
+                    getContentResolver().delete(u, null, null);
+                } catch (Exception ignored) {
+                }
+                send(path == null ? "cancel" : "photo\n" + path);
+            }
+        }).start();
+    }
+
+    /** A short buzz: the finger held down has selected something. */
+    public static void buzz() {
+        final MainActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            public void run() {
+                a.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            }
+        });
+    }
+
     private static void start(final int request, final Intent intent) {
         final MainActivity a = current;
         if (a == null) {
@@ -308,7 +366,8 @@ public class MainActivity extends NativeActivity {
                 try {
                     a.startActivityForResult(intent, request);
                 } catch (Exception e) {
-                    send("cancel");
+                    if (request == PHOTO) a.photoTaken(false);
+                    send(request == PHOTO ? "nocamera" : "cancel");
                 }
             }
         });
@@ -317,6 +376,10 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PHOTO) {
+            photoTaken(result == RESULT_OK);
+            return;
+        }
         if (result != RESULT_OK || data == null) {
             send("cancel");
             return;

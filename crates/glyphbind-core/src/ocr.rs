@@ -457,8 +457,9 @@ pub fn recognize_png(tesseract: &Path, png: &[u8], lang: &str) -> Result<Vec<u8>
 }
 
 /// Recognises `pages` (rendered from `snapshot`) on several pages at once.
-/// `done` counts finished pages for a progress display. Returns (page, OCR PDF) in page order.
-pub fn recognize_pages(tesseract: &Path, snapshot: &crate::render::RenderSnapshot, pages: &[u32], lang: &str, done: &std::sync::atomic::AtomicUsize) -> Result<Vec<(u32, Vec<u8>)>> {
+/// `progress` counts finished pages, and those in a script that the built-in reader does not know.
+/// Returns (page, OCR PDF) in page order.
+pub fn recognize_pages(tesseract: &Path, snapshot: &crate::render::RenderSnapshot, pages: &[u32], lang: &str, progress: &crate::library::Progress) -> Result<Vec<(u32, Vec<u8>)>> {
     use std::sync::atomic::Ordering;
     // The built-in reader reads a page's lines in parallel: one page at a time.
     let built_in = is_built_in(tesseract);
@@ -473,11 +474,15 @@ pub fn recognize_pages(tesseract: &Path, snapshot: &crate::render::RenderSnapsho
                 let read = |img: crate::render::RenderedPage| {
                     let pic = crate::reader::Picture::from_page(&img);
                     drop(img); // a phone has little memory to spare
-                    words_pdf(&crate::reader::read(&pic)?, pic.w, pic.h)
+                    let (words, unread) = crate::reader::read_page(&pic)?;
+                    if unread > 0.5 {
+                        progress.unread.fetch_add(1, Ordering::Relaxed);
+                    }
+                    words_pdf(&words, pic.w, pic.h)
                 };
                 let r = if built_in { snapshot.render_page(p, OCR_DPI / 72.0).and_then(read) } else { snapshot.render_page(p, OCR_DPI / 72.0).and_then(|img| img.to_png()).and_then(|png| recognize_png(tesseract, &png, lang))}.map_err(|e| format!("page {p}: {e}"));
                 results.lock().unwrap().push((p, r));
-                done.fetch_add(1, Ordering::Relaxed);
+                progress.done.fetch_add(1, Ordering::Relaxed);
             });
         }
     });
@@ -516,6 +521,11 @@ pub fn apply_ocr_layer(doc: &mut Document, page: u32, ocr_pdf: &[u8]) -> Result<
         .into_iter()
         .filter(|op| !(op.operator == "Do" && op.operands.first().and_then(|n| n.as_name().ok()).is_some_and(|n| images.iter().any(|i| i == n))))
         .collect();
+    // An earlier invisible text gives way to this one: every word would be found twice.
+    let words = ops.iter().any(|o| matches!(o.operator.as_str(), "Tj" | "TJ"));
+    if words && crate::text::page_glyphs(doc, page).is_ok_and(|g| g.iter().any(|g| g.invisible)) {
+        crate::text::remove_hidden_text(doc, page)?;
+    }
     let content = Content { operations: ops }.encode()?;
 
     // Bring the OCR document's objects (fonts) across, then build a form from its page.
@@ -564,23 +574,62 @@ fn ocr_page_after_renumber(ocr: &Document) -> Result<lopdf::ObjectId> {
     ocr.get_pages().get(&1).copied().ok_or_else(|| GlyphbindError::InvalidArgument("OCR output has no page".into()))
 }
 
-/// True when a page has (almost) no text layer, i.e. it probably needs OCR. A page that is one
-/// picture with text in its margins only (a publisher's "Downloaded from …" stamp, a page
-/// number) needs it too.
+/// Photographed pages as a searchable PDF: each sheet is found against its background and
+/// straightened (`find_sheets`), then its text is recognized. A page that cannot be read stays as a
+/// picture.
+pub fn scan_to_pdf(photos: &[Vec<u8>], find_sheets: bool, lang: &str) -> Result<(Document, usize)> {
+    let mut doc = crate::media::photos_to_pdf(photos)?;
+    let pages: Vec<u32> = (1..=photos.len() as u32).collect();
+    if find_sheets {
+        for p in &pages {
+            // (No sheet found: the photo is the page.)
+            let _ = crate::perspective::correct_page(&mut doc, *p, None, 200.0);
+        }
+    }
+    let seen = crate::library::Progress::default();
+    let read = engine_for(lang).and_then(|e| recognize_pages(&e, &crate::render::RenderSnapshot::from_document(&doc)?, &pages, lang, &seen));
+    for (p, layer) in read.unwrap_or_default() {
+        apply_ocr_layer(&mut doc, p, &layer)?;
+    }
+    Ok((doc, seen.unread.into_inner()))
+}
+
+/// The text a page has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextLayer {
+    /// (Almost) none.
+    None,
+    /// Only invisible text over a scan: from its publisher, or recognized before.
+    Hidden,
+    Printed,
+}
+
+/// True when a page has (almost) no text layer, i.e. it probably needs OCR.
 pub fn needs_ocr(doc: &Document, page: u32) -> bool {
-    let Ok(glyphs) = crate::text::page_glyphs(doc, page) else { return true };
+    text_layer(doc, page) == TextLayer::None
+}
+
+/// What text a page has. A page that is one picture with text in its margins only (a publisher's
+/// "Downloaded from …" stamp, a page number) has none.
+pub fn text_layer(doc: &Document, page: u32) -> TextLayer {
+    let Ok(glyphs) = crate::text::page_glyphs(doc, page) else { return TextLayer::None };
     let shown = || glyphs.iter().filter(|g| !g.text.trim().is_empty());
     if shown().count() < 10 {
-        return true;
+        return TextLayer::None;
     }
-    let Some(b) = doc.get_pages().get(&page).and_then(|id| crate::inspect::page_box(doc, *id, b"MediaBox")) else { return false };
+    let Some(b) = doc.get_pages().get(&page).map(|id| crate::stamp::page_frame(doc, *id).0) else { return TextLayer::Printed };
     let (w, h) = (b[2] - b[0], b[3] - b[1]);
     let inside = |g: &crate::text::Glyph| {
         let (x, y) = ((g.bbox[0] + g.bbox[2]) / 2.0, (g.bbox[1] + g.bbox[3]) / 2.0);
         x > b[0] + 0.08 * w && x < b[2] - 0.08 * w && y > b[1] + 0.08 * h && y < b[3] - 0.08 * h
     };
-    shown().filter(|g| inside(g)).count() < 10
-        && crate::text::page_images(doc, page).is_ok_and(|v| crate::text::picture_areas(&v).iter().any(|i| (i[2].min(b[2]) - i[0].max(b[0])) * (i[3].min(b[3]) - i[1].max(b[1])) > 0.5 * w * h))
+    // (Most pages end here, without their pictures being looked at.)
+    if shown().filter(|g| inside(g) && !g.invisible).count() >= 10
+        || !crate::text::page_images(doc, page).is_ok_and(|v| crate::text::picture_areas(&v).iter().any(|i| (i[2].min(b[2]) - i[0].max(b[0])) * (i[3].min(b[3]) - i[1].max(b[1])) > 0.5 * w * h))
+    {
+        return TextLayer::Printed;
+    }
+    if shown().filter(|g| inside(g)).count() < 10 { TextLayer::None } else { TextLayer::Hidden }
 }
 
 #[cfg(test)]
@@ -612,6 +661,31 @@ mod tests {
         let mut out = Vec::new();
         doc.save_to(&mut out).unwrap();
         out
+    }
+
+    /// A page photographed with the phone held upright: the camera stores it on its side with a note
+    /// to turn it. It stands upright in the PDF, as big as paper, and its text can be searched.
+    #[test]
+    fn a_photographed_page_becomes_a_searchable_one() {
+        let mut src = crate::pages::blank_document(612.0, 792.0);
+        crate::stamp::add_text_at(&mut src, 1, 0.1, 0.1, "Seifertite and stishovite in shocked meteorites", &crate::stamp::TextStyle { size: 20.0, ..Default::default() }).unwrap();
+        let png = crate::render::RenderSnapshot::from_document(&src).unwrap().render_page(1, 150.0 / 72.0).unwrap().to_png().unwrap();
+        let mut plain = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut plain, 90).encode_image(&image::load_from_memory(&png).unwrap().to_rgb8()).unwrap();
+        let mut lying = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut lying, 90).encode_image(&image::load_from_memory(&png).unwrap().rotate270().to_rgb8()).unwrap();
+        // The note, right after the start of the file: "turn it by 90 degrees".
+        let mut note = vec![0xFF, 0xE1, 0, 34];
+        note.extend(b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0");
+        lying.splice(2..2, note);
+        let (doc, unread) = scan_to_pdf(&[plain, lying], true, "eng").unwrap();
+        assert_eq!(unread, 0);
+        for p in [1, 2] {
+            let (w, h) = crate::stamp::page_display_size(&doc, p).unwrap();
+            assert!((h - 842.0).abs() < 60.0 && w < h, "page {p}: {w} x {h}");
+            let text = crate::text::page_text(&doc, p);
+            assert!(text.contains("stishovite in shocked"), "page {p}: {text}");
+        }
     }
 
     /// With the built-in reader, and Tesseract when installed: a page that is only a picture of text becomes searchable.
@@ -649,6 +723,22 @@ mod tests {
         apply_ocr_layer(&mut scan, 1, &pdf).unwrap();
         let hits = crate::inspect::search_text(&scan, "stishovite", 5);
         assert_eq!(hits.len(), 1, "{}", crate::text::page_text(&scan, 1));
+        // Recognized again, the new text takes the place of the old one; what can be seen stays.
+        assert_eq!(text_layer(&scan, 1), TextLayer::Hidden);
+        let st = crate::stamp::TextStyle { size: 7.0, ..Default::default() };
+        let mut again = scan.clone();
+        crate::stamp::add_text_at(&mut again, 1, 0.1, 0.97, "Downloaded by a reader", &st).unwrap();
+        apply_ocr_layer(&mut again, 1, &pdf).unwrap();
+        for word in ["stishovite", "Downloaded"] {
+            assert_eq!(crate::inspect::search_text(&again, word, 5).len(), 1, "{}", crate::text::page_text(&again, 1));
+        }
+        // A sheet twice as tall as what is shown of it is as much a scan.
+        let mut tall = again.clone();
+        let id = tall.get_pages()[&1];
+        let p = tall.get_dictionary_mut(id).unwrap();
+        p.set("CropBox", p.get(b"MediaBox").unwrap().clone());
+        p.set("MediaBox", Object::Array([-100, -3000, 3000, 3000].map(Object::Integer).to_vec()));
+        assert_eq!(text_layer(&tall, 1), TextLayer::Hidden);
         // The recognised word lies where it was drawn: upper part, left half of the page.
         let g = crate::text::page_glyphs(&scan, 1).unwrap();
         let s = g.iter().find(|g| g.text == "s").unwrap();

@@ -252,7 +252,7 @@ fn act_on(app: &mut GlyphbindApp, text: &str) {
 fn reload(app: &mut GlyphbindApp, path: &Path) {
     let (page, zoom, fw, fp) = (app.selected_page, app.zoom, app.fit_width, app.fit_page);
     match glyphbind_core::DocumentSession::open(path) {
-        Ok(s) => {
+        Ok(s) if !s.repaired => {
             app.replace_session(s);
             let n = app.page_count().max(1);
             app.zoom = zoom;
@@ -262,8 +262,8 @@ fn reload(app: &mut GlyphbindApp, path: &Path) {
             app.synctex = None;
             app.status_message = format!("Reloaded {} (changed on disk)", crate::actions::display_name(path));
         }
-        // Half-written files fail to open: the next change tries again.
-        Err(_) => {}
+        // A half-written file: the next change tries again.
+        _ => {}
     }
 }
 

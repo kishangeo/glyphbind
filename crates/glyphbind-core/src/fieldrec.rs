@@ -83,8 +83,8 @@ pub fn detect(doc: &Document, snap: &crate::render::RenderSnapshot, page: u32) -
     }).collect();
     let dark = |x: usize, y: usize| luma[y * w + x] < 140;
     let pt = SCALE as usize; // pixels per point
-    let hs = segments(&|r, c| dark(c, r), h, w, 6 * pt);
-    let vs = segments(&|r, c| dark(r, c), w, h, 6 * pt);
+    let mut hs = segments(&|r, c| dark(c, r), h, w, 6 * pt);
+    let mut vs = segments(&|r, c| dark(r, c), w, h, 6 * pt);
     // Text on the page, in pixels, so fields never cover printed words.
     let glyphs = crate::text::page_glyphs(doc, page).unwrap_or_default();
     let to_px = |x: f64, y: f64| crate::stamp::page_user_to_frac(doc, page, x, y).map(|(fx, fy)| (fx * w as f64, fy * h as f64)).unwrap_or((0.0, 0.0));
@@ -99,6 +99,17 @@ pub fn detect(doc: &Document, snap: &crate::render::RenderSnapshot, page: u32) -
         })
         .collect();
     let has_text = |r: [f64; 4]| boxes.iter().any(|(b, t, _)| t != "_" && (b[0] + b[2]) / 2.0 > r[0] && (b[0] + b[2]) / 2.0 < r[2] && (b[1] + b[3]) / 2.0 > r[1] && (b[1] + b[3]) / 2.0 < r[3]);
+    // The edge of a photo and the strokes in it are no form (but a scanned form is one picture).
+    let photos: Vec<[f64; 4]> = crate::text::page_images(doc, page)
+        .unwrap_or_default()
+        .iter()
+        .map(|i| (to_px(i.bbox[0], i.bbox[1]), to_px(i.bbox[2], i.bbox[3])))
+        .map(|(a, b)| [a.0.min(b.0) - 4.0, a.1.min(b.1) - 4.0, a.0.max(b.0) + 4.0, a.1.max(b.1) + 4.0])
+        .filter(|b| (b[2] - b[0]).min(b[3] - b[1]) > 40.0 * SCALE as f64 && (b[2] - b[0]) * (b[3] - b[1]) < 0.5 * (w * h) as f64)
+        .collect();
+    let on_photo = |x: usize, y: usize| photos.iter().any(|b| b[0] <= x as f64 && x as f64 <= b[2] && b[1] <= y as f64 && y as f64 <= b[3]);
+    hs.retain(|s| !on_photo((s.a + s.b) / 2, s.at));
+    vs.retain(|s| !on_photo(s.at, (s.a + s.b) / 2));
     // Mostly empty inside (ink from text or drawings below 2 %).
     let empty = |x0: usize, y0: usize, x1: usize, y1: usize| {
         if x1 <= x0 + 2 || y1 <= y0 + 2 {
@@ -211,7 +222,7 @@ pub fn detect(doc: &Document, snap: &crate::render::RenderSnapshot, page: u32) -
             // along the bottom of a tall cell.
             let chars: usize = inside.iter().map(|g| g.1.chars().count()).sum();
             let right_of = inside.iter().map(|(bx, _, _)| bx[2]).fold(0.0f64, f64::max) as usize + 2;
-            if !inside.is_empty() && chars <= 3 && right_of < a + (z - a) / 3 && z > right_of + 20 * pt && empty(right_of, y0, z, y1) {
+            if !inside.is_empty() && chars <= 3 && (real(w2[0]) || real(w2[1])) && right_of < a + (z - a) / 3 && z > right_of + 20 * pt && empty(right_of, y0, z, y1) {
                 let top = y1.saturating_sub(16 * pt).max(y0);
                 out.push(Candidate { page, from: frac(right_of, top), to: frac(z, y1), check_box: false, label: String::new(), comb: 0 });
                 made = true;
@@ -258,6 +269,44 @@ pub fn detect(doc: &Document, snap: &crate::render::RenderSnapshot, page: u32) -
             used[j] = true;
         }
     }
+    // A stroke is a line to fill in when it is written like one: its label left of it, a short
+    // one right under or above it, or a stack of such strokes. Any other is a rule of the layout.
+    let to_fill = |s: &Seg| {
+        let (a, b, y, p) = (s.a as f64, s.b as f64, s.at as f64, SCALE as f64);
+        // (With a stroke up or down from both ends it is the edge of a frame.)
+        let corner = |x: usize| vs.iter().any(|v| v.at.abs_diff(x) <= 3 && (v.a.abs_diff(s.at) <= 3 || v.b.abs_diff(s.at) <= 3));
+        if corner(s.a) && corner(s.b) {
+            return false;
+        }
+        let mid = |g: &[f64; 4]| (g[1] + g[3]) / 2.0;
+        let beside = boxes.iter().filter(|(g, t, z)| *z > 0.0 && t != "_" && g[2] <= a + 2.0 * p && mid(g) > y - 12.0 * p && mid(g) < y + 2.0 * p).max_by(|m, n| m.0[2].total_cmp(&n.0[2]));
+        // (A bare number is the tick label of a plot whose frame this is.)
+        // (A whole line of text left of it is the column beside, not a label.)
+        let letters = |of: &[f64; 4], z: f64| boxes.iter().filter(|(g, _, k)| *k > 0.0 && g[2] <= a + 2.0 * p && (mid(g) - mid(of)).abs() < z * 0.4).count();
+        if beside.is_some_and(|(g, t, z)| !t.ends_with(|c: char| c.is_ascii_digit()) && a - g[2] <= z * if letters(g, *z) <= 40 { 5.0 } else { 1.5 }) {
+            return true;
+        }
+        // The nearest line of text within `reach` under (or over) the stroke: where it starts and
+        // ends, and its letters.
+        let text = |under: bool, reach: f64| {
+            let near: Vec<&([f64; 4], String, f64)> = boxes.iter().filter(|(g, _, z)| *z > 0.0 && g[2] > a - 60.0 * p && g[0] < b + 60.0 * p && if under { mid(g) > y && g[1] < y + reach } else { mid(g) < y && g[3] > y - reach }).collect();
+            let first = near.iter().filter(|(g, _, _)| g[2] > a && g[0] < b).map(|(g, _, _)| mid(g)).reduce(|m, n| if under { m.min(n) } else { m.max(n) })?;
+            let line = near.iter().filter(|(g, _, z)| (mid(g) - first).abs() < z * 0.5);
+            Some(line.fold((f64::MAX, 0.0f64, 0), |(l, r, n), (g, t, _)| (l.min(g[0]), r.max(g[2]), n + t.chars().count())))
+        };
+        let under = text(true, 10.0 * p);
+        let short = b - a < 0.6 * w as f64;
+        if short && under.is_some_and(|(l, r, n)| l > a - 3.0 * p && r < b + 3.0 * p && n <= 40 && r - l < 0.7 * (b - a)) && text(false, 20.0 * p).is_none() {
+            return true;
+        }
+        if short && under.is_none() && text(false, 36.0 * p).is_some_and(|(l, _, n)| (l - a).abs() < 4.0 * p && n <= 40) {
+            return true;
+        }
+        hs.iter().any(|o| {
+            let (gap, top) = (o.at.abs_diff(s.at), o.at.min(s.at) as f64);
+            o.a.abs_diff(s.a) <= 3 && o.b.abs_diff(s.b) <= 3 && gap >= 14 * pt && gap <= 40 * pt && !has_text([a, top, b, top + gap as f64])
+        })
+    };
     // Fill-in lines: long strokes with room above and no text on them.
     for (i, s) in hs.iter().enumerate() {
         if used[i] || s.b - s.a < 24 * pt || vertical_at(s.a, s.at.saturating_sub(10 * pt), s.at) {
@@ -273,7 +322,7 @@ pub fn detect(doc: &Document, snap: &crate::render::RenderSnapshot, page: u32) -
             continue;
         }
         let r = [s.a as f64, y0 as f64 + 1.0, s.b as f64, s.at as f64];
-        if has_text(r) {
+        if has_text(r) || !to_fill(s) {
             continue;
         }
         out.push(Candidate { page, from: frac(s.a, y0 + 1), to: frac(s.b, s.at), check_box: false, label: String::new(), comb: 0 });
@@ -408,6 +457,33 @@ pub fn recognize_fields(doc: &mut Document, pages: &[u32]) -> Result<Vec<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rules_plots_and_photos_are_no_fields() {
+        let mut doc = crate::pages::blank_document(400.0, 400.0);
+        let st = crate::stamp::TextStyle { size: 10.0, ..Default::default() };
+        let mut put = |x: f64, y: f64, t: &str| crate::stamp::add_text_block(&mut doc, 1, x / 400.0, y / 400.0, &[t.to_string()], &st, 12.0).unwrap();
+        // A rule with body text under it, a plot frame with its axis numbers, a line to sign on.
+        put(20.0, 62.0, "Received 12 February 2016; accepted in revised form 26 April 2016; available online");
+        put(20.0, 146.0, "600");
+        put(120.0, 352.0, "Signature");
+        let png = {
+            let mut b = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(60, 60, image::Rgb([20, 20, 20])).write_to(&mut b, image::ImageFormat::Png).unwrap();
+            b.into_inner()
+        };
+        crate::media::add_image(&mut doc, 1, (0.6, 0.4), (0.9, 0.7), &png).unwrap();
+        let id = doc.get_pages()[&1];
+        let s = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), b"q 0 G 1 w 20 345 m 380 345 l S 45 150 100 140 re S 100 50 m 200 50 l S Q".to_vec()));
+        let old = doc.get_dictionary(id).unwrap().get(b"Contents").unwrap().clone();
+        let mut parts = old.as_array().cloned().unwrap_or_else(|_| vec![old]);
+        parts.push(s.into());
+        doc.get_dictionary_mut(id).unwrap().set("Contents", parts);
+        assert_eq!(recognize_fields(&mut doc, &[1]).unwrap().len(), 1);
+        let f = list_fields(&doc).remove(0);
+        let r = crate::inspect::page_box(&doc, f.id, b"Rect").unwrap();
+        assert!(r[0] > 95.0 && r[2] < 205.0 && r[1] < 60.0, "{r:?}");
+    }
 
     #[test]
     fn lines_boxes_and_check_boxes_become_named_fields() {

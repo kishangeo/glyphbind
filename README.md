@@ -42,7 +42,7 @@ read, review and write:
   lengths and areas in µm, counts grains and saves the statistics as CSV.
 - **Helps you review and revise.** Check a reference list for unknown DOIs and retracted
   papers, and a manuscript for missing captions, figures out of order, undefined
-  abbreviations and units written two ways. Compare versions line by line, read exact data
+  abbreviations and units written two ways. Compare versions word by word, read exact data
   out of vector plots (axes found automatically), and jump between LaTeX and the PDF with SyncTeX.
 - **Fits your tools.** Send references to Zotero, keep reading notes in an Obsidian folder,
   export highlights, tables and figures.

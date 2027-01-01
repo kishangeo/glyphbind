@@ -1,12 +1,13 @@
 // Glyphbind on iPhone and iPad: what only UIKit can do. The system's document picker and "save
-// to" screen, documents handed over by other apps, sharing, printing, the keyboard, the clipboard
-// and the voice. The Rust side (src/mobile/ios.rs) calls the gb_ functions, all on the main
+// to" screen, documents handed over by other apps, sharing, printing, the keyboard, the clipboard,
+// the document scanner and the voice. The Rust side (src/mobile/ios.rs) calls the gb_ functions, all on the main
 // thread, and takes the answers with gb_poll; glyphbind_wake tells it that there is one.
 // Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 #import <AVFAudio/AVFAudio.h>
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <VisionKit/VisionKit.h>
 
 extern void glyphbind_wake(void);
 
@@ -155,7 +156,7 @@ static void quiet(void) {
 
 // MARK: The app's delegate
 
-@interface GBGlue : NSObject <UIApplicationDelegate, UIDocumentPickerDelegate, AVSpeechSynthesizerDelegate>
+@interface GBGlue : NSObject <UIApplicationDelegate, UIDocumentPickerDelegate, VNDocumentCameraViewControllerDelegate, AVSpeechSynthesizerDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @property(nonatomic) BOOL exporting;
 @property(nonatomic) CGRect keyboard;
@@ -255,6 +256,35 @@ static GBGlue *glue;
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)c {
     send(@"cancel");
+}
+
+// MARK: The document scanner
+
+- (void)documentCameraViewController:(VNDocumentCameraViewController *)c didFinishWithScan:(VNDocumentCameraScan *)scan {
+    [c dismissViewControllerAnimated:YES completion:nil];
+    // (Writing the pages takes a moment each: beside the app.)
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableString *s = [NSMutableString stringWithString:@"photo"];
+        for (NSUInteger i = 0; i < scan.pageCount; i++) {
+            @autoreleasepool {
+                NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".jpg"]];
+                if ([UIImageJPEGRepresentation([scan imageOfPageAtIndex:i], 0.85) writeToFile:path atomically:YES]) [s appendFormat:@"\n%@", path];
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            send(s);
+        });
+    });
+}
+
+- (void)documentCameraViewControllerDidCancel:(VNDocumentCameraViewController *)c {
+    [c dismissViewControllerAnimated:YES completion:nil];
+    send(@"cancel");
+}
+
+- (void)documentCameraViewController:(VNDocumentCameraViewController *)c didFailWithError:(NSError *)error {
+    [c dismissViewControllerAnimated:YES completion:nil];
+    send(@"nocamera");
 }
 
 // MARK: The voice
@@ -417,6 +447,21 @@ bool gb_print(const char *path, const char *title) {
 /// The share sheet: Mail, Messages, AirDrop, other apps.
 bool gb_share(const char *path) {
     return present([[UIActivityViewController alloc] initWithActivityItems:@[ [NSURL fileURLWithPath:@(path)] ] applicationActivities:nil]);
+}
+
+/// The system's document scanner: finds the sheets, straightens them, several in a row.
+bool gb_photo(void) {
+    if (!VNDocumentCameraViewController.isSupported) {
+        send(@"nocamera");
+        return true;
+    }
+    VNDocumentCameraViewController *c = [VNDocumentCameraViewController new];
+    c.delegate = glue;
+    return present(c);
+}
+
+void gb_buzz(void) {
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
 }
 
 void gb_copy_text(const char *text) {

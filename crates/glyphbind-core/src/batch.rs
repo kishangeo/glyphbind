@@ -187,13 +187,17 @@ fn apply(session: &mut DocumentSession, step: &Step) -> Result<String> {
         Step::Ocr { lang } => {
             let tess = crate::ocr::engine_for(lang)?;
             let pages: Vec<u32> = (1..=d.get_pages().len() as u32).filter(|p| crate::ocr::needs_ocr(d, *p)).collect();
+            let seen = crate::library::Progress::default();
             if !pages.is_empty() {
                 let snap = crate::render::RenderSnapshot::from_document(d)?;
-                for (p, pdf) in crate::ocr::recognize_pages(&tess, &snap, &pages, lang, &Default::default())? {
+                for (p, pdf) in crate::ocr::recognize_pages(&tess, &snap, &pages, lang, &seen)? {
                     crate::ocr::apply_ocr_layer(d, p, &pdf)?;
                 }
             }
-            format!("{} page(s) recognized", pages.len())
+            match seen.unread.into_inner() {
+                0 => format!("{} page(s) recognized", pages.len()),
+                n => format!("{} page(s) recognized, but {n} could hardly be read: choose their language", pages.len()),
+            }
         }
         Step::AutoTag { lang } => {
             // An already tagged file keeps its tags; the fixes still apply.
@@ -270,6 +274,9 @@ pub fn run_batch_until(inputs: &[PathBuf], steps: &[Step], out_dir: &Path, cance
             }
             let result = (|| -> Result<PathBuf> {
                 let mut s = DocumentSession::open(input)?;
+                if s.repaired {
+                    item.notes.push(format!("The file {}", crate::edittools::repair_note(&s.document)));
+                }
                 for step in steps {
                     let note = apply(&mut s, step)?;
                     item.notes.push(format!("{}: {note}", step.label()));
@@ -394,6 +401,13 @@ mod tests {
         let out = dir.join("out");
         std::fs::create_dir_all(&out).unwrap();
         let steps = [Step::Watermark("DRAFT".into()), Step::PageNumbers, Step::Optimize];
+        // A copy without its end is processed, and said to have been damaged.
+        let cut = dir.join("cut.pdf");
+        let b = std::fs::read(&good).unwrap();
+        std::fs::write(&cut, &b[..b.windows(9).rposition(|w| w == b"startxref").unwrap()]).unwrap();
+        let r = run_batch(&[cut, good.clone()], &steps, &out);
+        assert!(r[0].output.is_some() && r[0].notes[0].contains("was damaged and has been repaired: 1 page."), "{:?}", r[0]);
+        assert!(!r[1].notes[0].contains("damaged"), "{:?}", r[1]);
         let r = run_batch(&[broken.clone(), good.clone()], &steps, &out);
         assert!(r[0].error.is_some());
         let produced = r[1].output.clone().expect("second file failed");

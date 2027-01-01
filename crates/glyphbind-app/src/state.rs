@@ -18,7 +18,7 @@ use glyphbind_core::stamp::{Anchor, TextStyle};
 use glyphbind_core::DocumentSession;
 use lopdf::Document;
 
-use crate::render_worker::{PageWorker, SnapshotWorker, ThumbWorker};
+use crate::render_worker::{PageWorker, SnapshotWorker, ThumbWorker, WordWorker};
 
 /// The tool groups on the left rail (mirrors Acrobat's tool centre).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -471,6 +471,15 @@ pub struct Comparison {
     pub total: usize,
 }
 
+/// The pages that "Recognize text" reads.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum OcrPages {
+    NoText,
+    Current,
+    /// Those without text and those whose text is hidden under the picture.
+    Scans,
+}
+
 pub enum JobResult {
     Status(String),
     /// The tables of the document (see `ui::tables`).
@@ -485,11 +494,12 @@ pub enum JobResult {
     Ocr(Result<Vec<(u32, Vec<u8>)>, String>),
     Batch(Vec<glyphbind_core::batch::BatchItem>),
     /// A scanned image; `true` = insert after the current page.
-    Scanned(Result<Vec<u8>, String>, bool),
+    /// (With the number of pages that could hardly be read.)
+    Scanned(Result<(Document, usize), String>, bool),
     /// Skew angle (degrees) found per page.
     Deskew(Vec<(u32, f64)>),
     /// Per page: share of changed pixels and the overlay image.
-    Visual(String, Vec<(u32, f64, glyphbind_core::render::RenderedPage)>),
+    Visual(String, Vec<(u32, Option<u32>, f64, glyphbind_core::render::RenderedPage)>),
     /// A PDF made from an Office file or web page.
     Created(Result<PathBuf, String>),
     /// Revocation results, one per signature; `true` = read from the file's own validation data.
@@ -518,7 +528,8 @@ pub enum JobResult {
     /// A built or loaded library index.
     Library(Option<glyphbind_core::library::Library>, String),
     /// Spelling check results.
-    Spelling(Result<Vec<glyphbind_core::spell::Misspelling>, String>),
+    /// The misspellings, and the number of words in another language that were left out.
+    Spelling(Result<(Vec<glyphbind_core::spell::Misspelling>, usize), String>),
     /// Words OCR was unsure of.
     Suspects(Result<Vec<glyphbind_core::ocr::Suspect>, String>),
     /// Crossref results: one work for a DOI, or candidates for a title search.
@@ -564,6 +575,24 @@ fn undo_limit(bytes: usize) -> usize {
 pub struct TextSelection {
     pub page: u32,
     pub lines: Vec<glyphbind_core::text::TextLine>,
+    /// Boxes of its first and last letter, where a touch screen has its handles.
+    pub ends: [[f64; 4]; 2],
+}
+
+impl TextSelection {
+    /// Whole lines; None when there are none.
+    pub fn of_lines(page: u32, lines: Vec<glyphbind_core::text::TextLine>) -> Option<Self> {
+        let (a, b) = (lines.first()?.bbox, lines.last()?.bbox);
+        Some(Self { page, ends: [[a[0], a[1], a[0] + 1.0, a[3]], [b[2] - 1.0, b[1], b[2], b[3]]], lines })
+    }
+
+    pub fn text(&self) -> String {
+        self.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
+    pub fn counts(&self) -> glyphbind_core::text::Counts {
+        glyphbind_core::text::Counts::of(self.lines.iter().map(|l| l.text.as_str()))
+    }
 }
 
 pub struct GlyphbindApp {
@@ -582,7 +611,7 @@ pub struct GlyphbindApp {
     pub link_spots: std::collections::HashMap<u32, std::sync::Arc<Vec<([f64; 4], glyphbind_core::outline::LinkTo)>>>,
     pub link_spots_gen: (u64, u64),
     /// Pages that need OCR, found a few per frame: (document, edit), pages looked at, and the ones found.
-    pub scans: ((u64, u64), u32, Vec<u32>),
+    pub scans: ((u64, u64), u32, Vec<u32>, Vec<u32>),
     pub cite_back: Option<u32>,
     /// Where on that page the view was when the citation was clicked, to return to the same spot.
     pub cite_back_spot: f32,
@@ -658,6 +687,7 @@ pub struct GlyphbindApp {
     /// A newer version found by Help → Check for updates.
     pub update: Option<glyphbind_core::update::Release>,
     pub show_shortcuts: bool,
+    pub show_words: bool,
     /// Help → Diagnostics: the report, once run.
     pub doctor: Option<Vec<glyphbind_core::doctor::Check>>,
     pub allow_quit: bool,
@@ -667,6 +697,11 @@ pub struct GlyphbindApp {
     pub edit_gen: u64,
     pub glyph_cache: Option<(u32, u64, Arc<Vec<glyphbind_core::text::Glyph>>)>,
     pub text_selection: Option<TextSelection>,
+    /// A finger choosing text, where the selected text is on screen, and two fingers moving the
+    /// page under a tool that draws with one.
+    pub hold: Option<crate::ui::touch::Hold>,
+    pub sel_rect: Option<egui::Rect>,
+    pub two_fingers: bool,
     pub replacement: String,
     /// The replace field of the floating selection toolbar is open.
     pub replace_open: bool,
@@ -714,7 +749,7 @@ pub struct GlyphbindApp {
     pub ocr_lang: String,
     /// Saved between sessions (theme, author, recent files, positions).
     pub settings: crate::settings::Settings,
-    pub ocr_all: bool,
+    pub ocr_which: OcrPages,
     pub speech: Option<crate::actions::Speech>,
     pub speech_paused: bool,
     pub image_sel: Option<(u32, usize, [f64; 4])>,
@@ -1006,7 +1041,8 @@ pub struct GlyphbindApp {
     pub scripts: Vec<(String, String)>,
     pub script_edits: Vec<String>,
     pub new_script: String,
-    pub visual: Vec<(u32, f64, glyphbind_core::render::RenderedPage)>,
+    /// Page, the page of the other file with the same text, share of changed pixels, picture.
+    pub visual: Vec<(u32, Option<u32>, f64, glyphbind_core::render::RenderedPage)>,
     pub visual_shown: Option<(usize, egui::TextureHandle)>,
     /// Trusted certificates (DER), kept in the user's settings folder.
     pub trusted: Vec<Vec<u8>>,
@@ -1084,6 +1120,9 @@ pub struct GlyphbindApp {
     /// Render-ready copy of the document; `None` while `snapshots` rebuilds it after an edit.
     pub render: Option<Arc<RenderSnapshot>>,
     pub snapshots: SnapshotWorker,
+    pub words: WordWorker,
+    /// The words of each page, and the document (`doc_serial`) they were counted in.
+    pub word_counts: (u64, Vec<glyphbind_core::text::Counts>),
     /// A copy of the open document handed back by `snapshots`, tagged with the
     /// (`doc_serial`, `edit_gen`) it matches: the next edit's undo copy, so an edit copies the
     /// document once (for the snapshot) instead of twice.
@@ -1125,6 +1164,10 @@ impl GlyphbindApp {
         crate::theme::install_fonts(egui_ctx);
         // A wheel notch moves 100 points (egui's 40 felt slow next to other PDF readers).
         egui_ctx.options_mut(|o| o.input_options.line_scroll_speed = 100.0);
+        if crate::ui::touch() {
+            // A finger held this long selects a word, as elsewhere on a phone (egui: 0.8 s).
+            egui_ctx.options_mut(|o| o.input_options.max_click_duration = 0.5);
+        }
         crate::startup_mark("fonts installed");
         let dark = settings.dark.unwrap_or(egui_ctx.global_style().visuals.dark_mode);
         crate::render_worker::NIGHT.store(settings.night, std::sync::atomic::Ordering::Relaxed);
@@ -1194,12 +1237,16 @@ impl GlyphbindApp {
             show_about: false,
             update: None,
             show_shortcuts: false,
+            show_words: false,
             doctor: None,
             allow_quit: false,
             jobs: Vec::new(),
             edit_gen: 0,
             glyph_cache: None,
             text_selection: None,
+            hold: None,
+            sel_rect: None,
+            two_fingers: false,
             replacement: String::new(),
             replace_open: false,
             show_customize: false,
@@ -1241,7 +1288,7 @@ impl GlyphbindApp {
             tesseract: None,
             ocr_lang: settings.ocr_lang.clone().unwrap_or_else(|| "eng".into()),
             settings: settings.clone(),
-            ocr_all: true,
+            ocr_which: OcrPages::NoText,
             speech: None,
             speech_paused: false,
             image_sel: None,
@@ -1506,6 +1553,8 @@ impl GlyphbindApp {
             status_message: if cfg!(mobile) { "Ready: open a PDF or start a new one.".into() } else { "Ready — open a PDF, drop one on the window, or combine files.".into() },
             render: None,
             snapshots: SnapshotWorker::new(egui_ctx.clone()),
+            words: WordWorker::new(egui_ctx.clone()),
+            word_counts: Default::default(),
             spare: None,
             render_error: None,
             page_view: PageWorker::new(egui_ctx.clone()),
@@ -1552,6 +1601,7 @@ impl GlyphbindApp {
 
     pub fn refresh_caches(&mut self) {
         self.spare = None;
+        self.words.cancel();
         self.edit_comment = None;
         self.type_box = None;
         if let Some(session) = &self.session {
@@ -1656,12 +1706,35 @@ impl GlyphbindApp {
 
     /// Installs a finished snapshot, if one arrived. Call once per frame.
     pub fn poll_snapshot(&mut self) {
+        if let Some((key, pages, doc)) = self.words.poll().filter(|c| c.0 == (self.doc_serial, self.edit_gen)) {
+            if let Some(pages) = pages {
+                self.word_counts = (self.doc_serial, pages);
+            }
+            self.spare = Some((key, doc));
+        }
         let Some((result, doc)) = self.snapshots.poll() else { return };
         match result {
             Ok(snap) => self.render = Some(Arc::new(snap)),
             Err(e) => self.render_error = Some(e),
         }
-        self.spare = Some(((self.doc_serial, self.edit_gen), doc));
+        // The words are counted in the copy; it is the spare one after that.
+        self.words.start((self.doc_serial, self.edit_gen), doc);
+    }
+
+    /// The words of the open document's pages, once they are counted. After an edit the numbers of
+    /// before stand until the new ones are there.
+    pub fn counted(&self) -> Option<&[glyphbind_core::text::Counts]> {
+        (self.word_counts.0 == self.doc_serial && self.session.is_some()).then_some(&self.word_counts.1)
+    }
+
+    /// Selects all the text of a page.
+    pub fn select_all_text(&mut self, page: u32) {
+        let lines = glyphbind_core::text::reading_lines(&self.glyphs(page));
+        self.text_selection = TextSelection::of_lines(page, lines);
+        self.status_message = match &self.text_selection {
+            Some(s) => format!("Selected the text of page {page}: {} words", s.counts().words),
+            None => "This page has no text yet: recognize it first (OCR).".into(),
+        };
     }
 
     /// A copy of the open document: the spare from the snapshot worker when it still matches,
@@ -1965,22 +2038,41 @@ impl GlyphbindApp {
         self.plot_reading = None;
     }
 
+    /// Says so when `unread` of `n` pages just recognized could hardly be read. The languages are
+    /// opened, and the next press reads the same pages again.
+    pub(crate) fn hardly_read(&mut self, unread: usize, n: usize) {
+        if unread == 0 {
+            return;
+        }
+        let what = if cfg!(target_os = "ios") {
+            "Russian, Korean, Arabic and other scripts need Glyphbind on a computer or an Android phone"
+        } else {
+            "Are they in Russian, Korean, Arabic or another script? Tick it under Scan & OCR and recognize them again"
+        };
+        self.status_message = format!("⚠ {unread} of {n} page(s) could hardly be read. {what}");
+        self.ocr_which = if n > 1 { OcrPages::Scans } else { OcrPages::Current };
+        self.open_section = Some("ocr_languages".into());
+    }
+
     /// The pages that need OCR, and whether all were looked at yet (some milliseconds of it per frame:
     /// a long paper takes seconds).
-    pub fn pages_needing_ocr(&mut self) -> (Vec<u32>, bool) {
+    pub fn pages_needing_ocr(&mut self) -> (Vec<u32>, Vec<u32>, bool) {
+        use glyphbind_core::ocr::TextLayer;
         let (key, n) = ((self.doc_serial, self.edit_gen), self.page_count());
         if self.scans.0 != key {
-            self.scans = (key, 0, vec![]);
+            self.scans = (key, 0, vec![], vec![]);
         }
-        let Some(s) = &self.session else { return (vec![], true) };
+        let Some(s) = &self.session else { return (vec![], vec![], true) };
         let start = std::time::Instant::now();
         while self.scans.1 < n && start.elapsed().as_millis() < 12 {
             self.scans.1 += 1;
-            if glyphbind_core::ocr::needs_ocr(&s.document, self.scans.1) {
-                self.scans.2.push(self.scans.1);
+            match glyphbind_core::ocr::text_layer(&s.document, self.scans.1) {
+                TextLayer::None => self.scans.2.push(self.scans.1),
+                TextLayer::Hidden => self.scans.3.push(self.scans.1),
+                TextLayer::Printed => {}
             }
         }
-        (self.scans.2.clone(), self.scans.1 >= n)
+        (self.scans.2.clone(), self.scans.3.clone(), self.scans.1 >= n)
     }
 
     /// Citations on `page` (computed once per page and edit).
@@ -2238,7 +2330,11 @@ impl GlyphbindApp {
         match DocumentSession::open(&path) {
             Ok(session) => {
                 // Just the name: a full path pushes the message off the status bar.
-                self.status_message = format!("Opened {}", crate::actions::display_name(&path));
+                let name = crate::actions::display_name(&path);
+                self.status_message = match session.repaired {
+                    true => format!("⚠ {name} {}.", glyphbind_core::edittools::repair_note(&session.document)),
+                    false => format!("Opened {name}"),
+                };
                 self.open_session(session);
             }
             Err(GlyphbindError::PasswordRequired) => {
@@ -2381,7 +2477,7 @@ impl GlyphbindApp {
                     self.status_message = if diffs.is_empty() {
                         format!("No text differences with {name}")
                     } else {
-                        format!("{changes} changed line(s) on {} page(s) compared with {name}", diffs.len())
+                        format!("{changes} change(s) on {} page(s) compared with {name}", diffs.len())
                     };
                     self.compare_result = Some(diffs);
                 }
@@ -2515,8 +2611,11 @@ impl GlyphbindApp {
                     }
                     Err(e) => self.status_message = format!("⚠ {e}"),
                 },
-                JobResult::Spelling(Ok(found)) => {
+                JobResult::Spelling(Ok((found, other))) => {
                     self.status_message = if found.is_empty() { "No spelling mistakes found".into() } else { format!("{} possible spelling mistake(s)", found.len()) };
+                    if other > 0 {
+                        self.status_message += &format!(". {other} words in passages that are no {} text, or badly read, were not checked", self.spell_lang);
+                    }
                     self.spell_results = found;
                 }
                 JobResult::Spelling(Err(e)) => self.status_message = format!("⚠ {e}"),
@@ -2564,25 +2663,26 @@ impl GlyphbindApp {
                     self.folder_searched = Some(searched);
                 }
                 JobResult::Visual(name, pages) => {
-                    let changed = pages.iter().filter(|p| p.1 > 0.0).count();
+                    let changed = pages.iter().filter(|p| p.2 > 0.0).count();
                     self.status_message = format!("Visual comparison with {name}: {changed} of {} page(s) differ", pages.len());
                     self.compare_with = name;
                     self.visual = pages;
                     self.visual_shown = None;
                 }
-                JobResult::Scanned(Ok(img), insert) => match glyphbind_core::media::images_to_pdf(&[img]) {
-                    Ok(scan) if insert && self.session.is_some() => {
-                        let at = self.selected_page;
-                        self.edit(|d| glyphbind_core::pages::insert_document(d, scan, at).map(|_| format!("Inserted the scan after page {at}")));
-                    }
-                    Ok(scan) => {
-                        self.open_session(DocumentSession::from_document(scan));
-                        self.status_message = "Scanned into a new document.".into();
-                    }
-                    Err(e) => self.status_message = format!("⚠ Scan: {e}"),
-                },
+                JobResult::Scanned(Ok((scan, unread)), insert) if insert && self.session.is_some() => {
+                    let n = scan.get_pages().len();
+                    let at = self.selected_page;
+                    self.edit(|d| glyphbind_core::pages::insert_document(d, scan, at).map(|_| format!("Inserted the scan after page {at}")));
+                    self.hardly_read(unread, n);
+                }
+                JobResult::Scanned(Ok((scan, unread)), _) => {
+                    let n = scan.get_pages().len();
+                    self.open_session(DocumentSession::from_document(scan));
+                    self.status_message = "Scanned into a new document.".into();
+                    self.hardly_read(unread, n);
+                }
                 JobResult::Ocr(Ok(pages)) => {
-                    self.ocr_progress = None;
+                    let unread = self.ocr_progress.take().map_or(0, |p| p.unread.load(std::sync::atomic::Ordering::Relaxed));
                     let n = pages.len();
                     self.edit(|d| {
                         for (p, pdf) in &pages {
@@ -2590,6 +2690,7 @@ impl GlyphbindApp {
                         }
                         Ok(format!("Recognized text on {n} page(s); they are now searchable"))
                     });
+                    self.hardly_read(unread, n);
                 }
                 JobResult::Search(hits) => {
                     self.status_message = format!("{} match(es) for \"{}\"", hits.len(), self.searched.0.trim());

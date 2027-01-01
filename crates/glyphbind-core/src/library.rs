@@ -51,10 +51,12 @@ pub struct Library {
 pub struct Progress {
     pub total: AtomicUsize,
     pub done: AtomicUsize,
+    /// Pages of which most could not be read: they are in a script the reader does not know.
+    pub unread: AtomicUsize,
 }
 
 /// Goes up when papers are read better, so that a saved index is read anew.
-const READER: u32 = 1;
+const READER: u32 = 2;
 
 /// Letters and digits only, lower case: the same page from two files compares equal
 /// even when spacing or line breaks differ.
@@ -506,7 +508,7 @@ impl Library {
 
 /// DOIs written in a text (reference lists, footers), lower case, without trailing punctuation.
 pub fn dois_in(text: &str) -> Vec<String> {
-    let re = regex::Regex::new(r#"(?i)\b10\.\d{4,9}/[^\s"<>]+"#).unwrap();
+    let re = regex::Regex::new(r#"(?i)\b10\.\d{4,9}/(?:[^\s"<>]|<\d|>\d)+"#).unwrap();
     let mut out: Vec<String> = Vec::new();
     for m in re.find_iter(text) {
         let d = m.as_str().trim_end_matches(['.', ',', ';', ':', ')', ']', '}', '\'']).to_lowercase();

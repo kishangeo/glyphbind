@@ -170,10 +170,45 @@ pub struct EmbedReport {
     pub skipped: Vec<String>,
 }
 
+/// Adobe's StandardEncoding where it differs from WinAnsiEncoding. A Type 1 font such as Times-Roman
+/// that says nothing else is written in it: 174 is "fi" there, not "®".
+const STANDARD: &str = "39 quoteright 96 quoteleft 161 exclamdown cent sterling fraction yen florin section currency quotesingle quotedblleft \
+    guillemotleft guilsinglleft guilsinglright fi fl 177 endash dagger daggerdbl periodcentered 182 paragraph bullet quotesinglbase quotedblbase \
+    quotedblright guillemotright ellipsis perthousand 191 questiondown 193 grave acute circumflex tilde macron breve dotaccent dieresis 202 ring \
+    cedilla 205 hungarumlaut ogonek caron emdash 225 AE 227 ordfeminine 232 Lslash Oslash OE ordmasculine 241 ae 245 dotlessi 248 lslash oslash oe germandbls";
+
+/// The /Encoding a Type 1 font without one, or without the encoding it starts from, has in truth, in
+/// words that also hold for a TrueType font. None where the font says it itself.
+fn spelled_out(doc: &Document, font: &lopdf::Dictionary) -> Option<Object> {
+    let type1 = font.get(b"Subtype").and_then(Object::as_name).is_ok_and(|s| s == b"Type1" || s == b"MMType1");
+    let own = font.get(b"Encoding").ok().map(|e| crate::inspect::deref(doc, e));
+    let differences = match own {
+        None => vec![],
+        Some(Object::Dictionary(e)) if !e.has(b"BaseEncoding") => e.get(b"Differences").ok().and_then(|a| crate::inspect::deref(doc, a).as_array().ok()).cloned().unwrap_or_default(),
+        Some(_) => return None,
+    };
+    if !type1 {
+        return None;
+    }
+    let mut names: std::collections::BTreeMap<i64, Vec<u8>> = std::collections::BTreeMap::new();
+    let standard = STANDARD.split_whitespace().map(|w| w.parse::<i64>().map_or_else(|_| w.into(), Object::Integer));
+    let mut code = 0;
+    for o in standard.chain(differences) {
+        match crate::inspect::deref(doc, &o) {
+            Object::Name(n) => {
+                names.insert(code, n.clone());
+                code += 1;
+            }
+            o => code = o.as_i64().unwrap_or(code),
+        }
+    }
+    let list: Vec<Object> = names.into_iter().flat_map(|(code, name)| [Object::Integer(code), Object::Name(name)]).collect();
+    Some(dictionary! { "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding", "Differences" => list }.into())
+}
+
 /// Embeds every simple font (Type 1 / TrueType) that has no font program, using the
 /// matching installed Windows font (Helvetica → Arial, Times → Times New Roman,
 /// Courier → Courier New). Widths are rewritten from the embedded font so they agree.
-// ponytail: fonts without an /Encoding get WinAnsiEncoding (differs from StandardEncoding only for quotes and accented letters).
 pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
     let mut report = EmbedReport::default();
     // A form without a field, as in many journals' papers: its fonts are never used.
@@ -194,7 +229,7 @@ pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
     let mut files: HashMap<(PathBuf, u32), ObjectId> = HashMap::new();
     for id in ids {
         let Ok(d) = doc.get_dictionary(id) else { continue };
-        let base = d.get(b"BaseFont").and_then(Object::as_name).map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
+        let base = d.get(b"BaseFont").and_then(|o| crate::inspect::deref(doc, o).as_name()).map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default();
         let Some((path, index)) = find_installed_face(&base) else {
             report.skipped.push(format!("{base} (not installed)"));
             continue;
@@ -211,8 +246,18 @@ pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
         let symbolic = norm(&base).starts_with("symbol");
         let first = d.get(b"FirstChar").ok().and_then(|o| o.as_i64().ok()).unwrap_or(0).clamp(0, 255) as u32;
         let last = d.get(b"LastChar").ok().and_then(|o| o.as_i64().ok()).unwrap_or(255).clamp(first as i64, 255) as u32;
-        let has_encoding = d.has(b"Encoding");
+        let mut d = d.clone();
+        if !symbolic {
+            if let Some(e) = spelled_out(doc, &d) {
+                d.set("Encoding", e);
+            } else if !d.has(b"Encoding") {
+                d.set("Encoding", Object::Name(b"WinAnsiEncoding".to_vec()));
+            }
+        }
         let encoding = d.get_font_encoding(doc).ok();
+        // (lopdf drops the whole /Differences, without a word, for one name it does not know: "uni00AD".)
+        let names = if matches!(encoding, Some(lopdf::Encoding::OneByteEncoding(_))) { crate::text::different_names(doc, &d) } else { HashMap::new() };
+        let before: Vec<Object> = d.get(b"Widths").ok().and_then(|w| crate::inspect::deref(doc, w).as_array().ok()).cloned().unwrap_or_default();
         let upem = face.units_per_em().max(1) as f64;
         let scale = |v: f64| (v * 1000.0 / upem).round() as i64;
         // (From code 0: journals keep "fi" and "fl" below 32, and without a width the next letters fell on them.)
@@ -221,11 +266,20 @@ pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
                 let gid = if symbolic {
                     char::from_u32(0xF000 + code).and_then(|c| face.glyph_index(c)).or_else(|| char::from_u32(code).and_then(|c| face.glyph_index(c)))
                 } else {
-                    let text = encoding.as_ref().and_then(|e| e.bytes_to_string(&[code as u8]).ok()).unwrap_or_else(|| (code as u8 as char).to_string());
+                    let text = match names.get(&(code as u8)) {
+                        Some(n) if n == b"minus" => "−".to_string(),
+                        Some(n) => crate::text::glyph_name_to_text(n).unwrap_or_default(),
+                        None if !names.is_empty() => crate::text::win_ansi_char(code as u8).map(String::from).unwrap_or_default(),
+                        None => encoding.as_ref().and_then(|e| e.bytes_to_string(&[code as u8]).ok()).unwrap_or_else(|| (code as u8 as char).to_string()),
+                    };
                     let ligature = [("ff", 'ﬀ'), ("fi", 'ﬁ'), ("fl", 'ﬂ'), ("ffi", 'ﬃ'), ("ffl", 'ﬄ')].iter().find(|(s, _)| *s == text).map(|(_, c)| *c);
                     ligature.or_else(|| text.chars().next()).and_then(|c| face.glyph_index(c))
                 };
-                Object::Integer(scale(face.glyph_hor_advance(gid.unwrap_or(GlyphId(0))).unwrap_or(0) as f64))
+                // (A letter that this font does not have keeps its room.)
+                match before.get((code - first) as usize) {
+                    Some(w) if gid.is_none() => w.clone(),
+                    _ => Object::Integer(scale(face.glyph_hor_advance(gid.unwrap_or(GlyphId(0))).unwrap_or(0) as f64)),
+                }
             })
             .collect();
         let bb = face.global_bounding_box();
@@ -253,7 +307,6 @@ pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
         if let Ok(fd) = doc.get_dictionary_mut(descriptor) {
             fd.set(if cff { "FontFile3" } else { "FontFile2" }, file_id);
         }
-        let Ok(d) = doc.get_dictionary_mut(id) else { continue };
         d.set("Subtype", Object::Name(if cff { b"Type1".to_vec() } else { b"TrueType".to_vec() }));
         d.set("BaseFont", Object::Name(ps_name.clone().into_bytes()));
         d.set("FirstChar", first as i64);
@@ -262,9 +315,8 @@ pub fn embed_missing_fonts(doc: &mut Document) -> EmbedReport {
         d.set("FontDescriptor", descriptor);
         if symbolic {
             d.remove(b"Encoding");
-        } else if !has_encoding {
-            d.set("Encoding", Object::Name(b"WinAnsiEncoding".to_vec()));
         }
+        doc.objects.insert(id, Object::Dictionary(d));
         let shown = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
         report.embedded.push(format!("{base} → {shown}"));
     }
@@ -317,6 +369,50 @@ mod tests {
         let font = doc.objects.values().filter_map(|o| o.as_dict().ok()).find(|d| d.has(b"BaseFont")).unwrap();
         assert_eq!(font.get(b"FirstChar").unwrap().as_i64().unwrap(), 0);
         assert!((500..620).contains(&font.get(b"Widths").unwrap().as_array().unwrap()[2].as_i64().unwrap()));
+    }
+
+    /// Codes of the file's own, one of them under a name that lopdf does not know.
+    #[test]
+    fn own_codes_keep_their_width() {
+        let mut doc = page_with_font("Times-Roman");
+        for d in doc.objects.values_mut().filter_map(|o| o.as_dict_mut().ok()).filter(|d| d.has(b"BaseFont")) {
+            d.set("FirstChar", 0);
+            d.set("LastChar", 4);
+            d.set("Widths", vec![722.into(), 278.into(), 333.into(), 564.into(), 123.into()]);
+            d.set("Encoding", dictionary! { "Type" => "Encoding", "BaseEncoding" => "WinAnsiEncoding", "Differences" => vec![0.into(), "A".into(), "lslash".into(), "uni00AD".into(), "minus".into(), "nosuchletter".into()] });
+        }
+        if embed_missing_fonts(&mut doc).embedded.is_empty() {
+            return; // no such font on this system
+        }
+        let font = doc.objects.values().filter_map(|o| o.as_dict().ok()).find(|d| d.has(b"BaseFont")).unwrap();
+        let widths: Vec<i64> = font.get(b"Widths").unwrap().as_array().unwrap().iter().map(|w| w.as_i64().unwrap()).collect();
+        assert!(widths.iter().zip([722, 278, 333, 564, 123]).all(|(a, b)| (a - b).abs() < 3), "{widths:?}");
+    }
+
+    /// Times-Roman that names no encoding: code 174 is "fi", 177 an en dash; 127 is a letter of its own.
+    #[test]
+    fn standard_letters_stay_what_they_are() {
+        for own in [None, Some(vec![127.into(), Object::Name(b"mu".to_vec()), 176.into(), Object::Name(b"agrave".to_vec())])] {
+            let mut doc = page_with_font("Times-Roman");
+            for d in doc.objects.values_mut().filter_map(|o| o.as_dict_mut().ok()).filter(|d| d.has(b"BaseFont")) {
+                d.set("Subtype", Object::Name(b"Type1".to_vec()));
+                d.remove(b"Encoding");
+                if let Some(own) = &own {
+                    d.set("Encoding", dictionary! { "Type" => "Encoding", "Differences" => own.clone() });
+                }
+            }
+            if embed_missing_fonts(&mut doc).embedded.is_empty() {
+                return; // no such font on this system
+            }
+            let font = doc.objects.values().filter_map(|o| o.as_dict().ok()).find(|d| d.has(b"BaseFont")).unwrap();
+            let e = font.get(b"Encoding").unwrap().as_dict().unwrap();
+            let list = e.get(b"Differences").unwrap().as_array().unwrap();
+            let name = |code: i64| list.as_chunks::<2>().0.iter().find(|p| p[0].as_i64().unwrap() == code).map(|p| String::from_utf8_lossy(p[1].as_name().unwrap()).into_owned());
+            assert_eq!([174, 175, 177, 96].map(|c| name(c).unwrap()), ["fi", "fl", "endash", "quoteleft"]);
+            assert_eq!((name(127), name(176)), if own.is_some() { (Some("mu".into()), Some("agrave".into())) } else { (None, None) });
+            // The width of "fi", not that of "®".
+            assert!((500..620).contains(&font.get(b"Widths").unwrap().as_array().unwrap()[174].as_i64().unwrap()));
+        }
     }
 
     #[test]

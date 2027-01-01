@@ -19,7 +19,6 @@ SRC = os.path.join(HERE, "USER_MANUAL.md")
 DOCX = os.path.join(HERE, "USER_MANUAL.docx")
 PDF = os.path.join(HERE, "USER_MANUAL.pdf")
 LOGO = os.path.join(HERE, "..", "assets", "logo", "glyphbind-wordmark.png")
-INDIGO = RGBColor(0x43, 0x38, 0xCA)
 
 
 PICTO = r"[←-⯿🀀-🫿■-◿]"
@@ -36,7 +35,7 @@ def _symbol_cmap():
 SYMBOLS = _symbol_cmap()
 
 
-def plain(par, text, bold=False):
+def plain(par, text, bold=False, italic=False):
     """Text, with pictographs in the monochrome Segoe UI Symbol (Word would otherwise
     embed the 4 MB colour emoji font). Pictographs that font lacks are left out, since any
     one of them pulls in the whole emoji font."""
@@ -47,6 +46,7 @@ def plain(par, text, bold=False):
             continue
         r = par.add_run(chunk)
         r.bold = bold or None
+        r.italic = italic or None
         if re.match(PICTO, chunk):
             rpr = r._element.get_or_add_rPr()
             fonts = OxmlElement("w:rFonts")
@@ -56,16 +56,16 @@ def plain(par, text, bold=False):
 
 
 def runs(par, text):
-    """Adds text with **bold** and `code` spans."""
-    for part in re.split(r"(\*\*[^*]+\*\*|`[^`]+`)", text):
+    """Adds text with **bold**, *italic* and `code` spans."""
+    for part in re.split(r"(\*\*[^*]+\*\*|`[^`]+`|(?<![*\w])\*(?![*\s])[^*]+\*(?![*\w]))", text):
         if not part:
             continue
         if part.startswith("**"):
             plain(par, part[2:-2], bold=True)
         elif part.startswith("`"):
-            r = par.add_run(part[1:-1])
-            r.font.name = "Consolas"
-            r.font.size = Pt(9.5)
+            par.add_run(part[1:-1])
+        elif part.startswith("*") and len(part) > 2 and part.endswith("*"):
+            plain(par, part[1:-1], italic=True)
         else:
             plain(par, part)
 
@@ -86,12 +86,17 @@ def build():
     for side in ("left_margin", "right_margin"):
         setattr(sec, side, Cm(2.2))
     sec.top_margin = sec.bottom_margin = Cm(2.0)
-    st = d.styles["Normal"]
-    st.font.name = "Calibri"
-    st.font.size = Pt(10.5)
-    for name, size in (("Heading 1", 18), ("Heading 2", 14), ("Heading 3", 12)):
-        d.styles[name].font.color.rgb = INDIGO
-        d.styles[name].font.size = Pt(size)
+    # Times New Roman, black: the title and the main headings 14 pt, everything else 12 pt.
+    for name, size in (("Normal", 12), ("Title", 14), ("Heading 1", 14), ("Heading 2", 14), ("Heading 3", 12)):
+        font = d.styles[name].font
+        font.name, font.size, font.color.rgb = "Times New Roman", Pt(size), RGBColor(0, 0, 0)
+        fonts = d.styles[name].element.rPr.rFonts
+        for a in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
+            fonts.attrib.pop(qn("w:" + a), None)  # (the theme's font would win)
+        for a in ("w:eastAsia", "w:cs"):
+            fonts.set(qn(a), "Times New Roman")
+        if name != "Normal":
+            font.bold, font.italic = True, name == "Heading 3"
 
     lines = open(SRC, encoding="utf-8").read().splitlines()
     i = 0
@@ -105,9 +110,7 @@ def build():
                 code.append(lines[j])
                 j += 1
             p = d.add_paragraph()
-            r = p.add_run("\n".join(code))
-            r.font.name = "Consolas"
-            r.font.size = Pt(9)
+            p.add_run("\n".join(code))
             p.paragraph_format.left_indent = Cm(0.5)
             i = j + 1
             continue
@@ -127,7 +130,6 @@ def build():
                     cell.text = ""
                     runs(cell.paragraphs[0], text.replace("\\|", "|"))
                     for run in cell.paragraphs[0].runs:
-                        run.font.size = Pt(9.5)
                         if r_i == 0:
                             run.bold = True
                     if r_i == 0:
@@ -146,6 +148,10 @@ def build():
                 d.add_heading(text, level)
             i += 1
             continue
+        if re.match(r"^(\s*[-*]|\d+\.) ", line):
+            while i + 1 < len(lines) and re.match(r"^ +(?![-*] )\S", lines[i + 1]):
+                i += 1
+                line += " " + lines[i].strip()
         if re.match(r"^\s*[-*] ", line):
             p = d.add_paragraph(style="List Bullet")
             runs(p, re.sub(r"^\s*[-*] ", "", line))
@@ -158,8 +164,6 @@ def build():
             runs(p, f"{num}.	{rest}")
         elif line.strip() == "":
             pass
-        elif line.startswith("  ") and d.paragraphs:
-            runs(d.paragraphs[-1], " " + line.strip())
         else:
             # Join wrapped lines of one paragraph.
             text = line

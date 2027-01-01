@@ -53,6 +53,8 @@ fn image_dict(w: u32, h: u32, cs: &str) -> Dictionary {
 
 /// Adds a JPEG or PNG as an image XObject. Returns its id and pixel size.
 pub fn embed_image(doc: &mut Document, data: &[u8]) -> Result<(ObjectId, u32, u32)> {
+    let turned = upright(data);
+    let data = turned.as_deref().unwrap_or(data);
     if data.starts_with(&[0xFF, 0xD8]) {
         let (w, h, comps, adobe) = jpeg_info(data).ok_or_else(|| bad("Unreadable JPEG"))?;
         let cs = match comps {
@@ -183,8 +185,34 @@ pub fn add_image_with_opacity(doc: &mut Document, page: u32, from: (f64, f64), t
     Ok(())
 }
 
+/// A phone stores a photo as the camera sees it, with a note how to turn it (EXIF) that a PDF does
+/// not know: the photo turned that way. None when it is upright already.
+fn upright(data: &[u8]) -> Option<Vec<u8>> {
+    use image::ImageDecoder;
+    if !data.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut d = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(data)).ok()?;
+    let turn = d.orientation().ok().filter(|t| *t != image::metadata::Orientation::NoTransforms)?;
+    let mut img = image::DynamicImage::from_decoder(d).ok()?;
+    img.apply_orientation(turn);
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92).encode_image(&img).ok()?;
+    Some(out)
+}
+
 /// A new PDF with one page per image (96 dpi, so photos are not huge).
 pub fn images_to_pdf(images: &[Vec<u8>]) -> Result<Document> {
+    image_pages(images, |_| 0.75)
+}
+
+/// A new PDF with one page per photographed sheet, as long as A4 paper.
+pub fn photos_to_pdf(photos: &[Vec<u8>]) -> Result<Document> {
+    image_pages(photos, |longest| 842.0 / longest as f64)
+}
+
+/// `size` gives the points a pixel is on the page, from the longer side of the picture.
+fn image_pages(images: &[Vec<u8>], size: impl Fn(u32) -> f64) -> Result<Document> {
     if images.is_empty() {
         return Err(bad("No images given"));
     }
@@ -193,7 +221,8 @@ pub fn images_to_pdf(images: &[Vec<u8>]) -> Result<Document> {
     let mut kids = Vec::new();
     for data in images {
         let (img, w, h) = embed_image(&mut doc, data)?;
-        let (pw, ph) = (w as f64 * 0.75, h as f64 * 0.75);
+        let pt = size(w.max(h).max(1));
+        let (pw, ph) = (w as f64 * pt, h as f64 * pt);
         let content = doc.add_object(Stream::new(Dictionary::new(), format!("q {pw:.3} 0 0 {ph:.3} 0 0 cm /Im0 Do Q").into_bytes()));
         let page = doc.add_object(Dictionary::from_iter(vec![
             ("Type", Object::Name(b"Page".to_vec())),
@@ -349,10 +378,32 @@ fn stream_filters(s: &Stream) -> Vec<Vec<u8>> {
     }
 }
 
-/// Number of colour components of an image's colour space, and an RGB palette for /Indexed.
-fn cmyk_to_rgb(data: &[u8]) -> Vec<u8> {
-    let part = |v: u8, k: u8| ((255 - v as u16) * (255 - k as u16) / 255) as u8;
-    data.as_chunks::<4>().0.iter().flat_map(|c| [part(c[0], c[3]), part(c[1], c[3]), part(c[2], c[3])]).collect()
+/// CMYK samples (0 = no ink) as the colours the page shows. The plain formula, (1 - C)(1 - K), is far too
+/// dark and garish for that, so these lie between the colours that PDFium shows for the 5 × 5 × 5 × 5
+/// mixtures of 0, 25, 50, 75 and 100 % of each ink.
+pub(crate) fn cmyk_to_rgb(data: &[u8]) -> Vec<u8> {
+    static SHOWN: &[u8; 1875] = include_bytes!("../assets/cmyk.bin");
+    let colour = |inks: &[u8; 4]| {
+        if *inks == [0; 4] {
+            return [255; 3];
+        }
+        let at = inks.map(|v| (v as usize * 4 / 255).min(3)); // the step below, and how far above it:
+        let above: [f32; 4] = std::array::from_fn(|j| inks[j] as f32 * 4.0 / 255.0 - at[j] as f32);
+        let mut rgb = [0.5f32; 3];
+        for corner in 0..16 {
+            let (mut i, mut share) = (0, 1.0);
+            for (j, step) in [375, 75, 15, 3].into_iter().enumerate() {
+                let up = corner >> j & 1;
+                i += (at[j] + up) * step;
+                share *= if up == 1 { above[j] } else { 1.0 - above[j] };
+            }
+            for (c, v) in rgb.iter_mut().enumerate() {
+                *v += share * SHOWN[i + c] as f32;
+            }
+        }
+        rgb.map(|v| v as u8)
+    };
+    data.as_chunks::<4>().0.iter().flat_map(colour).collect()
 }
 
 /// The colour space of a palette image with its colours (as RGB) put through `conv` into `space`:
@@ -387,6 +438,7 @@ fn cmyk_jpeg(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     Some((w as u32, h as u32, px))
 }
 
+/// Number of colour components of an image's colour space, and an RGB palette for /Indexed.
 fn color_info(doc: &Document, s: &Stream) -> Option<(usize, Option<Vec<u8>>)> {
     let cs = deref(doc, s.dict.get(b"ColorSpace").ok()?);
     match cs {
@@ -599,6 +651,7 @@ fn decode_pixels(doc: &Document, s: &Stream) -> Result<(u32, u32, u8, Vec<u8>)> 
         shades.push(match c[..] {
             [g] => [g; 3],
             [r, g, b] if !matches!(deref(doc, alt), Object::Array(a) if a.first().and_then(|o| o.as_name().ok()) == Some(b"Lab")) => [r, g, b],
+            [0, 0, 0, k] => [255 - k; 3], // black ink alone stays a gray picture
             [_, _, _, _] => cmyk_to_rgb(&c).try_into().map_err(|_| unsupported())?,
             _ => return Err(unsupported()),
         });
@@ -984,7 +1037,7 @@ pub fn monochrome_images(doc: &mut Document, scans: bool) -> Result<DownsampleRe
     // Largest share of a page each image covers.
     let mut cover: std::collections::HashMap<ObjectId, f64> = std::collections::HashMap::new();
     for (page, pid) in doc.get_pages() {
-        let mb = crate::inspect::page_box(doc, pid, b"MediaBox").unwrap_or([0.0, 0.0, 612.0, 792.0]);
+        let mb = crate::stamp::page_frame(doc, pid).0;
         let area = ((mb[2] - mb[0]) * (mb[3] - mb[1])).abs().max(1.0);
         for img in page_images(doc, page)? {
             if let Some(id) = img.id {
@@ -1341,6 +1394,15 @@ mod ccitt_tests {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn press_inks_look_as_on_the_page() {
+        // Paper, the solid inks, two of them together, and a brown between the steps of the table.
+        let shown = |c: [u8; 4]| cmyk_to_rgb(&c);
+        assert_eq!([[0, 0, 0, 0], [255, 0, 0, 0], [0, 255, 0, 0], [0, 0, 255, 0], [0, 255, 255, 0], [0, 0, 0, 255]].map(shown), [vec![255, 255, 255], vec![0, 174, 239], vec![236, 0, 140], vec![255, 242, 0], vec![237, 29, 36], vec![35, 31, 32]]);
+        let brown = shown([80, 140, 200, 60]);
+        assert!(brown[0] > brown[1] && brown[1] > brown[2] && (130..160).contains(&brown[0]), "{brown:?}");
+    }
 
     #[test]
     fn pictures_in_one_ink_keep_their_look() {

@@ -42,6 +42,8 @@ for (const block of read("CHANGELOG.md").split(/^## /m).slice(1)) {
   releases.push({ version: m[1], date: m[2], items });
 }
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// The **bold**, *slanted* and `code` of the change list.
+const md = (s) => esc(s).split(/(`[^`]+`)/).map((t, i) => i % 2 ? `<code>${t.slice(1, -1)}</code>` : t.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/(^|[\s(])\*([^\s*][^*]*?)\*(?=[\s.,;:)]|$)/g, "$1<em>$2</em>")).join("");
 const nice = (d) => new Date(d + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const gh = repo ? `https://github.com/${repo}` : "";
 
@@ -60,7 +62,7 @@ if (releases.length) {
       return `
       <article class="release${i === 0 ? " latest" : ""} reveal">
         <header><h3>${esc(r.version)}${i === 0 ? ' <span class="tag">Latest</span>' : ""}</h3><time datetime="${r.date}">${nice(r.date)}</time>${link}</header>
-        <ul>${r.items.map((x) => `\n          <li>${esc(x)}</li>`).join("")}
+        <ul>${r.items.map((x) => `\n          <li>${md(x)}</li>`).join("")}
         </ul>
       </article>`;
     })
