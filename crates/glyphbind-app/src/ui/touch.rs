@@ -3,7 +3,7 @@
 //! Author: Kishan Tiwari <kishantiwari@iitkgp.ac.in>
 
 use egui::{pos2, vec2, Color32, CursorIcon, Id, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
-use glyphbind_core::text::{select_over, word_at};
+use glyphbind_core::text::{line_at, select_over, word_at};
 
 use super::viewer::{apply_selection, frac, user_rect, SelAction};
 use crate::state::{ClickTool, GlyphbindApp, TextSelection};
@@ -39,6 +39,13 @@ pub fn select_word(app: &mut GlyphbindApp, page: u32, img: Rect, p: Pos2) -> Opt
     let word = on_page(app, page, img, p).and_then(|p| word_at(&app.glyphs(page), p))?;
     select(app, page, &word);
     Some(word)
+}
+
+/// Selects the line at a spot of the screen, in its column.
+pub fn select_line(app: &mut GlyphbindApp, page: u32, img: Rect, p: Pos2) {
+    if let Some(line) = on_page(app, page, img, p).and_then(|p| line_at(&app.glyphs(page), p)) {
+        select(app, page, &line);
+    }
 }
 
 /// Choosing text with a finger on the page shown in `img`: true while that is going on.
@@ -114,11 +121,15 @@ fn lens(ui: &Ui, app: &GlyphbindApp, page: u32, img: Rect, picture: egui::Textur
 /// The two handles at the ends of the selected text: drops that hang from it and lean apart, so
 /// that they cover neither a short word nor each other.
 fn handles(ui: &Ui, app: &mut GlyphbindApp, page: u32, img: Rect) {
-    let Some(ends) = app.text_selection.as_ref().filter(|s| s.page == page).map(|s| s.ends) else { return };
+    let Some(sel) = app.text_selection.as_ref().filter(|s| s.page == page) else { return };
+    let ends = sel.ends;
+    // (Arabic and Hebrew begin at the right.)
+    let rtl = |c: Option<char>| c.is_some_and(glyphbind_core::text::is_rtl);
+    let (first, last) = (sel.lines.first().and_then(|l| l.text.chars().next()), sel.lines.last().and_then(|l| l.text.chars().next_back()));
     let color = theme::accent(app.dark);
-    for (i, side) in [(0, -1.0_f32), (1, 1.0)] {
+    for (i, side) in [(0, if rtl(first) { 1.0_f32 } else { -1.0 }), (1, if rtl(last) { -1.0 } else { 1.0 })] {
         let Some(r) = user_rect(app, page, ends[i], img) else { continue };
-        let x = if i == 0 { r.left() } else { r.right() };
+        let x = if side < 0.0 { r.left() } else { r.right() };
         let knob = pos2(x + side * 8.0, r.bottom() + 9.0);
         // (A finger needs more room than the drop.)
         let resp = ui.interact(Rect::from_center_size(knob + vec2(side * 4.0, 4.0), vec2(44.0, 44.0)), Id::unique(("text_handle", i)), Sense::drag());

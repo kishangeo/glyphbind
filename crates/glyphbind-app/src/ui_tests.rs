@@ -2225,8 +2225,12 @@ fn find_goes_from_match_to_match() {
         // Every hit in turn, then round to the first: the marked place is the word, and in view.
         let mut seen = Vec::new();
         for _ in 0..4 {
-            for _ in 0..12 {
+            // (Longer where the page is drawn slowly, as in Android's emulator.)
+            for k in 0..400 {
                 h.frame();
+                if k >= 12 && h.app.jump_to.is_none() {
+                    break;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             let (page, r, _) = h.app.cite_flash.expect("no place shown");

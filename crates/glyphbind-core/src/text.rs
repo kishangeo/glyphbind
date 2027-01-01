@@ -2290,7 +2290,7 @@ fn line_with(gs: &[&Glyph], f: &Frame, scripts: &[i8]) -> (TextLine, Scripts) {
 }
 
 /// Letters of Hebrew and Arabic (Persian, Urdu …), which are written from right to left.
-pub(crate) fn is_rtl(c: char) -> bool {
+pub fn is_rtl(c: char) -> bool {
     matches!(c, '\u{590}'..='\u{65f}' | '\u{66e}'..='\u{6ef}' | '\u{6fa}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')
 }
 
@@ -3149,6 +3149,14 @@ pub struct Stretch {
     pub ends: [[f64; 4]; 2],
 }
 
+/// A line's glyphs, given from left to right, as they are read.
+fn as_read<'g>(line: Vec<&'g Glyph>) -> Vec<&'g Glyph> {
+    if !line.iter().any(|g| g.text.contains(is_rtl)) {
+        return line;
+    }
+    reading_order(&line.iter().map(|g| g.text.as_str()).collect::<Vec<_>>()).into_iter().map(|k| line[k]).collect()
+}
+
 /// The page's text that runs the way the text nearest to `at` does, glyph after glyph in reading
 /// order, each with the number of its line.
 fn in_reading_order(glyphs: &[Glyph], at: (f64, f64)) -> Option<(Vec<(usize, &Glyph)>, Frame)> {
@@ -3156,7 +3164,7 @@ fn in_reading_order(glyphs: &[Glyph], at: (f64, f64)) -> Option<(Vec<(usize, &Gl
     let near = |v: &[&Glyph]| v.iter().map(|g| beside(g, at)).fold(f64::MAX, f64::min);
     let main = by_direction(&refs).into_iter().min_by(|a, b| near(a).total_cmp(&near(b)))?;
     let f = Frame::of(&main);
-    let flat = reading_groups(&main, &f).into_iter().enumerate().flat_map(|(i, l)| l.into_iter().map(move |g| (i, g))).collect();
+    let flat = reading_groups(&main, &f).into_iter().enumerate().flat_map(|(i, l)| as_read(l).into_iter().map(move |g| (i, g))).collect();
     Some((flat, f))
 }
 
@@ -3183,20 +3191,39 @@ pub fn select_over(glyphs: &[Glyph], points: &[(f64, f64)]) -> Option<Stretch> {
     let (flat, f) = in_reading_order(glyphs, *points.first()?)?;
     let at: Vec<usize> = points.iter().filter_map(|p| nearest(&flat, *p)).collect();
     let (a, b) = (*at.iter().min()?, *at.iter().max()?);
-    let lines: Vec<TextLine> = flat[a..=b].chunk_by(|x, y| x.0 == y.0).map(|l| make_line(&l.iter().map(|g| g.1).collect::<Vec<_>>(), &f)).filter(|l| !l.text.is_empty()).collect();
+    let lines: Vec<TextLine> = flat[a..=b].chunk_by(|x, y| x.0 == y.0).map(|l| make_line(&from_left(l.iter().map(|g| g.1).collect(), &f), &f)).filter(|l| !l.text.is_empty()).collect();
     (!lines.is_empty()).then_some(Stretch { lines, ends: [flat[a].1.bbox, flat[b].1.bbox] })
+}
+
+/// [`as_read`] undone.
+fn from_left<'g>(mut line: Vec<&'g Glyph>, f: &Frame) -> Vec<&'g Glyph> {
+    if line.iter().any(|g| g.text.contains(is_rtl)) {
+        line.sort_by(|a, b| f.span(a).0.total_cmp(&f.span(b).0));
+    }
+    line
+}
+
+/// The glyph of `flat` at `p`; none where there is no text (further than a line away).
+fn under(flat: &[(usize, &Glyph)], p: (f64, f64)) -> Option<usize> {
+    nearest(flat, p).filter(|i| beside(flat[*i].1, p).sqrt() <= flat[*i].1.size.max(6.0))
+}
+
+/// The line at `p`, in its column: the middles of its first and last glyph, for [`select_over`].
+pub fn line_at(glyphs: &[Glyph], p: (f64, f64)) -> Option<[(f64, f64); 2]> {
+    let (flat, _) = in_reading_order(glyphs, p)?;
+    let n = flat[under(&flat, p)?].0;
+    let mut line = flat.iter().filter(|g| g.0 == n).map(|g| g.1.center());
+    let first = line.next()?;
+    Some([first, line.last().unwrap_or(first)])
 }
 
 /// The word at `p`: the middles of its first and last glyph, for [`select_over`]. The brackets
 /// and stops around it are left out. None where there is no text (further than a line away).
 pub fn word_at(glyphs: &[Glyph], p: (f64, f64)) -> Option<[(f64, f64); 2]> {
-    let (flat, _) = in_reading_order(glyphs, p)?;
-    let i = nearest(&flat, p)?;
-    if beside(flat[i].1, p).sqrt() > flat[i].1.size.max(6.0) {
-        return None;
-    }
-    let line: Vec<&Glyph> = flat.iter().filter(|g| g.0 == flat[i].0).map(|g| g.1).collect();
-    let i = i - flat.iter().position(|g| g.0 == flat[i].0)?;
+    let (flat, f) = in_reading_order(glyphs, p)?;
+    let (n, g) = flat[under(&flat, p)?];
+    let line = from_left(flat.iter().filter(|g| g.0 == n).map(|g| g.1).collect(), &f);
+    let i = line.iter().position(|o| std::ptr::eq(*o, g))?;
     let visible = word_gap(&line);
     let starts = |k: usize| line[k].starts_word(line[k - 1], gap_before(&line, k), visible);
     let mut a = (1..=i).rev().find(|k| starts(*k)).unwrap_or(0);
@@ -3347,7 +3374,7 @@ fn matches(glyphs: &[Glyph], query: &str, opts: SearchOptions) -> (Vec<(char, us
     // (Hebrew and Arabic: line by line, as they are read; files have them in any order.)
     let read_from_right = |lines: Vec<Vec<&Glyph>>| {
         let place: HashMap<*const Glyph, usize> = glyphs.iter().enumerate().map(|(i, g)| (std::ptr::from_ref(g), i)).collect();
-        lines.into_iter().flat_map(|l| reading_order(&l.iter().map(|g| g.text.as_str()).collect::<Vec<_>>()).into_iter().map(|k| place[&std::ptr::from_ref(l[k])]).collect::<Vec<_>>()).collect::<Vec<usize>>()
+        lines.into_iter().flat_map(as_read).map(|g| place[&std::ptr::from_ref(g)]).collect::<Vec<usize>>()
     };
     let order: Vec<usize> = if needle.iter().any(|c| is_rtl(*c)) { read_from_right(reading_glyph_lines(glyphs)) } else { (0..glyphs.len()).collect() };
     let flat: Vec<(char, usize)> = order
@@ -3809,6 +3836,12 @@ mod tests {
         let s = select_over(&g, &[a[0], a[1], b[0], b[1]]).unwrap();
         assert_eq!(s.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["olivine), here", "Fe-rich ringwoodite"]);
         assert!(s.ends[0][1] > s.ends[1][1]);
+        // A line of one column, not of the page.
+        let column = |x: u32| (0..12).map(|k| format!("1 0 0 1 {x} {} Tm (Ringwoodite formed in the melt {k}) Tj ", 700 - 12 * k)).collect::<String>();
+        let g = page_glyphs(&page(&format!("BT /F1 8 Tf {}{}ET", column(60), column(330)), courier()), 1).unwrap();
+        let line = |p| line_at(&g, p).and_then(|w| select_over(&g, &w)).map(|s| s.lines.iter().map(|l| (l.text.clone(), l.bbox[0].round())).collect::<Vec<_>>());
+        assert_eq!(line((100.0, 678.0)), Some(vec![("Ringwoodite formed in the melt 2".to_string(), 60.0)]));
+        assert_eq!(line((400.0, 678.0)), Some(vec![("Ringwoodite formed in the melt 2".to_string(), 330.0)]));
     }
 
     #[test]
@@ -3894,9 +3927,9 @@ mod tests {
     fn right_to_left_words_are_marked_however_they_are_drawn() {
         let mut ops = String::new();
         // "مقاله پژوهشی" and "صفر": the letters of each word from the left, the right word first.
-        for (w, x) in [("هلاقم", 300.0), ("یشهوژپ", 262.0), ("رفص", 240.0)] {
+        for (w, x, y) in [("هلاقم", 300.0, 700), ("یشهوژپ", 262.0, 700), ("رفص", 240.0, 700), ("هاگشناد", 290.0, 688), ("یروش", 262.0, 688)] {
             let hex: String = w.encode_utf16().map(|u| format!("{u:04X}")).collect();
-            ops += &format!("1 0 0 1 {x} 700 Tm <{hex}> Tj ");
+            ops += &format!("1 0 0 1 {x} {y} Tm <{hex}> Tj ");
         }
         let mut d = page("", dictionary! { "Type" => "Font", "Subtype" => "Type0" });
         let map = d.add_object(Stream::new(dictionary! {}, b"1 beginbfrange <0000> <FFFF> <0000> endbfrange".to_vec()));
@@ -3907,12 +3940,18 @@ mod tests {
         let p = d.get_object_mut(pid).unwrap().as_dict_mut().unwrap();
         p.set("Contents", c);
         p.set("Resources", dictionary! { "Font" => dictionary! { "F1" => font } });
-        assert_eq!(page_text(&d, 1).trim(), "مقاله پژوهشی صفر");
+        assert_eq!(page_text(&d, 1).trim(), "مقاله پژوهشی صفر\nدانشگاه شوری");
         let g = page_glyphs(&d, 1).unwrap();
         for (w, from, to) in [("پژوهشی", 262.0, 292.0), ("صفر", 240.0, 255.0), ("مقاله پژوهشی", 262.0, 325.0), ("وهش", 267.0, 282.0)] {
             let b = find_on_page(&g, w);
             assert!(b.len() == 1 && (b[0][0] - from).abs() < 0.1 && (b[0][2] - to).abs() < 0.1, "{w}: {b:?}");
         }
+        // Selected from one word to another: to the left end of the first line, and on from the
+        // right end of the next.
+        let over = |p: &[(f64, f64)]| select_over(&g, p).unwrap().lines.into_iter().map(|l| l.text).collect::<Vec<_>>();
+        assert_eq!(over(&[(274.5, 703.0), (307.0, 691.0)]), ["هشی صفر", "دانش"]);
+        assert_eq!(over(&word_at(&g, (277.0, 703.0)).unwrap()), ["پژوهشی"]);
+        assert_eq!(over(&line_at(&g, (277.0, 703.0)).unwrap()), ["مقاله پژوهشی صفر"]);
     }
 
     /// The hidden text of a scan, as Tesseract writes it: word after word from the right, in a mirror.

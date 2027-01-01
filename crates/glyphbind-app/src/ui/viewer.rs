@@ -1704,7 +1704,7 @@ fn page_input(ui: &mut Ui, app: &mut GlyphbindApp, page: u32, shown: &egui::Resp
         }
         // Three clicks: the whole line.
         if shown.triple_clicked() && tool == ClickTool::SelectText {
-            select_text(app, page, (0.0, frac(img, pos).1), (1.0, frac(img, pos).1));
+            super::touch::select_line(app, page, img, pos);
             return;
         }
         let hit = app.annotations.iter().filter(|a| a.page == page && !a.contents.is_empty()).find(|a| user_rect(app, page, a.rect, img).is_some_and(|r| r.expand(1.0).contains(pos)));
